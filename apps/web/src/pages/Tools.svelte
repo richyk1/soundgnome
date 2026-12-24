@@ -336,7 +336,7 @@
   let lfmSecret = $state('');
   let lfmToken: string | null = $state(null);
   let lfmAuthUrl: string | null = $state(null);
-  const LFM_PENDING = 'soundgnome:lastfm:pending';
+  const LFM_PENDING = 'soundome:lastfm:pending';
   function savePending(url: string, token: string) {
     lfmAuthUrl = url;
     lfmToken = token;

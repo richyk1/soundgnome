@@ -6,8 +6,8 @@
 //! Run it against a repo checkout with:
 //!
 //! ```sh
-//! SOUNDGNOME_CONFIG_PATH=$PWD/config.toml \
-//! SOUNDGNOME__DATABASE__URL=$PWD/data/soundgnome.db \
+//! SOUNDOME_CONFIG_PATH=$PWD/config.toml \
+//! SOUNDOME__DATABASE__URL=$PWD/data/soundome.db \
 //!   cargo test -p fetcher --test soundcloud_likes -- --ignored --nocapture
 //! ```
 

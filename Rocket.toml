@@ -8,6 +8,6 @@ data-form = "2 GiB"
 form = "10 MiB"
 
 [global.databases.sqlite]
-# url = "data/soundgnome.db"
+# url = "data/soundome.db"
 pool_size = 10
 timeout = 5

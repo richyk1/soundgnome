@@ -1,6 +1,6 @@
 # Spotify integration
 
-Spotify is a single connection that powers everything Spotify-related in Soundgnome:
+Spotify is a single connection that powers everything Spotify-related in Soundome:
 
 - **Audio download** — tracks whose source is Spotify are downloaded directly from Spotify (via librespot), not matched on YouTube.
 - **Liked Songs sync** — list and download the signed-in account's Liked Songs.
@@ -41,11 +41,11 @@ A Spotify-sourced track is downloaded straight from Spotify as Ogg Vorbis (320 k
 
 ### Liked Songs
 
-Click **Sync my Liked Songs** on the Spotify card (or submit `https://open.spotify.com/collection/tracks`). Soundgnome creates a Liked Songs playlist and downloads every liked track not already in your library, as a background task you can follow on the **Tasks** page.
+Click **Sync my Liked Songs** on the Spotify card (or submit `https://open.spotify.com/collection/tracks`). Soundome creates a Liked Songs playlist and downloads every liked track not already in your library, as a background task you can follow on the **Tasks** page.
 
 ### Metadata enrichment (tagger)
 
-Even when the source is SoundCloud or YouTube Music, Soundgnome can query Spotify during enrichment for a better match. This reuses the same connection's Web API token and is controlled by `tagger.metadata_providers`:
+Even when the source is SoundCloud or YouTube Music, Soundome can query Spotify during enrichment for a better match. This reuses the same connection's Web API token and is controlled by `tagger.metadata_providers`:
 
 ```toml
 [tagger]

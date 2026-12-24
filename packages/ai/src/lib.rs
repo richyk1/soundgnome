@@ -5,18 +5,18 @@ use async_trait::async_trait;
 use backends::{ollama::OllamaAI, openrouter::OpenRouterAI};
 use config::Config;
 use serde::{Deserialize, Serialize};
-use shared::{errors::Error, models::SimplifiedTrack, types::SoundgnomeResult};
+use shared::{errors::Error, models::SimplifiedTrack, types::SoundomeResult};
 
 #[async_trait]
 pub trait AIBackend {
-    async fn generate(&self, prompt: &str) -> SoundgnomeResult<String>;
+    async fn generate(&self, prompt: &str) -> SoundomeResult<String>;
     async fn generate_with_data<
         T: schemars::JsonSchema + for<'de> Deserialize<'de> + Serialize + Send,
     >(
         &self,
         prompt: &str,
         data: T,
-    ) -> SoundgnomeResult<T>;
+    ) -> SoundomeResult<T>;
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -29,7 +29,7 @@ pub enum AIBackendInstance {
 
 #[async_trait]
 impl AIBackend for AIBackendInstance {
-    async fn generate(&self, prompt: &str) -> SoundgnomeResult<String> {
+    async fn generate(&self, prompt: &str) -> SoundomeResult<String> {
         match self {
             AIBackendInstance::OpenRouter(b) => b.generate(prompt).await,
             AIBackendInstance::Ollama(b) => b.generate(prompt).await,
@@ -58,7 +58,7 @@ impl AIBackend for AIBackendInstance {
         &self,
         prompt: &str,
         data: T,
-    ) -> SoundgnomeResult<T> {
+    ) -> SoundomeResult<T> {
         match self {
             AIBackendInstance::OpenRouter(b) => b.generate_with_data(prompt, data).await,
             AIBackendInstance::Ollama(b) => b.generate_with_data(prompt, data).await,
@@ -112,7 +112,7 @@ pub struct AIClient;
 
 impl AIClient {
     #[allow(clippy::new_ret_no_self)]
-    pub fn new() -> SoundgnomeResult<AIBackendInstance> {
+    pub fn new() -> SoundomeResult<AIBackendInstance> {
         let ai_config = Config::get().ai.clone();
 
         if !ai_config.enabled {
@@ -173,7 +173,7 @@ impl AIClient {
 /// persisted). Errors if AI is disabled or no backend is configured, so callers
 /// can surface that to the user. Same prompt/rules as the batch SoundCloud
 /// cleanup, in single-object mode.
-pub async fn clean_track_metadata(track: SimplifiedTrack) -> SoundgnomeResult<SimplifiedTrack> {
+pub async fn clean_track_metadata(track: SimplifiedTrack) -> SoundomeResult<SimplifiedTrack> {
     let client = AIClient::new()?;
     let prompt = prompts::clean_track_title_and_artist_name(true)?;
     client.generate_with_data(&prompt, track).await

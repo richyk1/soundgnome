@@ -102,13 +102,13 @@ pub struct GeneralConfig {
     /// Files submitted via `POST /api/library/ingest` without an explicit path
     /// are resolved relative to this directory.
     /// Defaults to `./ingest`.
-    /// ENV: SOUNDGNOME__GENERAL__INGEST_DIR
+    /// ENV: SOUNDOME__GENERAL__INGEST_DIR
     #[serde(default = "GeneralConfig::default_ingest_dir")]
     pub ingest_dir: String,
 
     /// Max parallel workers preparing files (tag-read + hash + fingerprint) during
     /// batch ingest. 0 = auto (CPU count, clamped). The DB commit stays serial.
-    /// ENV: SOUNDGNOME__GENERAL__INGEST_CONCURRENCY
+    /// ENV: SOUNDOME__GENERAL__INGEST_CONCURRENCY
     #[serde(default = "GeneralConfig::default_ingest_concurrency")]
     pub ingest_concurrency: usize,
 }
@@ -190,7 +190,7 @@ impl Default for DatabaseConfig {
 
 impl DatabaseConfig {
     fn default_url() -> String {
-        "./data/soundgnome.db".to_string()
+        "./data/soundome.db".to_string()
     }
 }
 
@@ -267,7 +267,7 @@ pub struct TaggerConfig {
     /// Defaults to `["spotify", "musicbrainz", "bandcamp"]` so that Spotify's
     /// richer metadata (cover art, ISRC, track_number) takes priority over
     /// MusicBrainz when ingesting files from disk.
-    /// ENV: SOUNDGNOME__TAGGER__INGEST_METADATA_PROVIDERS
+    /// ENV: SOUNDOME__TAGGER__INGEST_METADATA_PROVIDERS
     #[serde(default = "TaggerConfig::default_ingest_providers")]
     pub ingest_metadata_providers: Vec<String>,
 }
@@ -314,20 +314,20 @@ pub struct DownloaderConfig {
     /// `--audio-format`. Only tagger-writable codecs are supported: `"mp3"`,
     /// `"flac"`, `"m4a"` (aac). Untaggable targets (opus, wav, ...) would fail
     /// finalization, so avoid them.
-    /// ENV: SOUNDGNOME__DOWNLOADER__AUDIO_FORMAT
+    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_FORMAT
     #[serde(default = "DownloaderConfig::default_audio_format")]
     pub audio_format: String,
 
     /// yt-dlp `--audio-quality` value (`"0"` = best VBR ... `"9"` = worst).
     /// Only applied when `audio_format` forces a transcode.
-    /// ENV: SOUNDGNOME__DOWNLOADER__AUDIO_QUALITY
+    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_QUALITY
     #[serde(default = "DownloaderConfig::default_audio_quality")]
     pub audio_quality: String,
 
     /// Prefer a SoundCloud uploader's downloadable original file (often FLAC)
     /// over the streamed transcodes. Requires `cookies_file` — SoundCloud only
     /// exposes originals to authenticated clients.
-    /// ENV: SOUNDGNOME__DOWNLOADER__PREFER_ORIGINAL
+    /// ENV: SOUNDOME__DOWNLOADER__PREFER_ORIGINAL
     #[serde(default = "DownloaderConfig::default_prefer_original")]
     pub prefer_original: bool,
 
@@ -335,21 +335,21 @@ pub struct DownloaderConfig {
     /// better audio, for example a lossless original that was not offered (or
     /// not reachable) the first time. Costs one metadata request per already
     /// owned track during a sync.
-    /// ENV: SOUNDGNOME__DOWNLOADER__UPGRADE_EXISTING
+    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
     #[serde(default = "DownloaderConfig::default_upgrade_existing")]
     pub upgrade_existing: bool,
 
     /// How much better a lossy source must be before it replaces a lossy file,
     /// as a ratio of the stored bitrate. Lossless always wins regardless.
     /// Keeps a 161 vs 160 kbps difference from causing pointless churn.
-    /// ENV: SOUNDGNOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
+    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
     #[serde(default = "DownloaderConfig::default_upgrade_bitrate_margin")]
     pub upgrade_bitrate_margin: f32,
 
     /// Match Spotify tracks on YouTube when Spotify audio is not connected.
     /// Off by default: a YouTube match is a different recording at a different
     /// quality, so substituting one silently is worse than failing.
-    /// ENV: SOUNDGNOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY
+    /// ENV: SOUNDOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY
     #[serde(default)]
     pub allow_youtube_for_spotify: bool,
 
@@ -358,13 +358,13 @@ pub struct DownloaderConfig {
     /// downloading a lower tier — for Premium users who refuse anything below 256k.
     /// When `false` (default), 256k is still preferred but the download falls back
     /// to the next best taggable audio (e.g. 130k AAC) rather than failing.
-    /// ENV: SOUNDGNOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
+    /// ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
     #[serde(default)]
     pub youtube_require_256k: bool,
 
     /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`.
     /// Enables SoundCloud original (FLAC) downloads and age/region-gated content.
-    /// ENV: SOUNDGNOME__DOWNLOADER__COOKIES_FILE
+    /// ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
     pub cookies_file: Option<String>,
 }
 
@@ -487,10 +487,10 @@ pub enum ProxyStrategy {
 #[allow(unused)]
 pub struct ServerConfig {
     /// IP address or hostname to bind. E.g. "0.0.0.0" or "127.0.0.1".
-    /// ENV: SOUNDGNOME__SERVER__HOST
+    /// ENV: SOUNDOME__SERVER__HOST
     pub host: Option<String>,
     /// TCP port to listen on.
-    /// ENV: SOUNDGNOME__SERVER__PORT
+    /// ENV: SOUNDOME__SERVER__PORT
     pub port: Option<u16>,
 }
 

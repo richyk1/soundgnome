@@ -284,7 +284,7 @@ pub async fn get_all(
 ) -> Result<Json<Vec<TrackDto>>, crate::utils::error::Error> {
     let services = Arc::clone(services);
     db.run(
-        move |conn| -> shared::types::SoundgnomeResult<(Vec<Track>, Vec<(i32, Rating)>)> {
+        move |conn| -> shared::types::SoundomeResult<(Vec<Track>, Vec<(i32, Rating)>)> {
             let tracks = services.track_service.get_all(conn)?;
             let ratings = services.track_service.get_ratings(conn)?;
             Ok((tracks, ratings))
@@ -323,7 +323,7 @@ pub async fn get(
 ) -> Result<Json<TrackDto>, crate::utils::error::Error> {
     let services = Arc::clone(services);
     db.run(
-        move |conn| -> shared::types::SoundgnomeResult<(Track, Option<Rating>)> {
+        move |conn| -> shared::types::SoundomeResult<(Track, Option<Rating>)> {
             let track = services.track_service.get_by_id(conn, id)?;
             let rating = services
                 .track_service
@@ -362,7 +362,7 @@ pub async fn update(
     let services = Arc::clone(services);
     let body = body.into_inner();
 
-    db.run(move |conn| -> shared::types::SoundgnomeResult<Track> {
+    db.run(move |conn| -> shared::types::SoundomeResult<Track> {
         let old_track = services.track_service.get_by_id(conn, id)?;
         let mut track = old_track.clone();
 
@@ -525,7 +525,7 @@ pub async fn set_rating(
     let services = Arc::clone(services);
     let rating = body.into_inner().rating;
     let result = db
-        .run(move |conn| -> shared::types::SoundgnomeResult<Track> {
+        .run(move |conn| -> shared::types::SoundomeResult<Track> {
             services.track_service.set_rating(conn, id, rating)?;
             services.track_service.get_by_id(conn, id)
         })

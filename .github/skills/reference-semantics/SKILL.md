@@ -1,12 +1,12 @@
 ---
 name: reference-semantics
-description: 'Use when: changing Track, Album, Artist, Playlist, Reference, ReferenceType, deduplication merge logic, transpose logic, or Diesel repository reference handling in Soundgnome.'
+description: 'Use when: changing Track, Album, Artist, Playlist, Reference, ReferenceType, deduplication merge logic, transpose logic, or Diesel repository reference handling in Soundome.'
 argument-hint: 'Describe the reference-related behavior to add, preserve, or fix.'
 ---
 
 # Reference Semantics
 
-Use this skill when changes affect how Soundgnome stores, merges, replaces, or interprets references.
+Use this skill when changes affect how Soundome stores, merges, replaces, or interprets references.
 
 ## Core model
 

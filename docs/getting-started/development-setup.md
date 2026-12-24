@@ -8,13 +8,13 @@ Rust backend. No PostgreSQL, Redis, or separate database service is required.
 Install Node.js 24 and pnpm 10.8.0, then clone the repository:
 
 ```bash
-git clone https://github.com/richyk1/soundgnome.git
-cd soundgnome
+git clone https://github.com/richyk1/soundome.git
+cd soundome
 pnpm install --frozen-lockfile
-SOUNDGNOME_API_URL=http://worker:8100 pnpm web:dev
+SOUNDOME_API_URL=http://worker:8100 pnpm web:dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api` to `SOUNDGNOME_API_URL`; without
+Open `http://localhost:5173`. Vite proxies `/api` to `SOUNDOME_API_URL`; without
 that variable it uses `http://localhost:8000`. The machine must be able to reach
 the configured server (for example, through the tailnet for `worker`).
 
@@ -52,14 +52,14 @@ This starts:
 
 ## Runtime configuration and database
 
-The server reads `config.toml` and `SOUNDGNOME__...` environment overrides. A local
+The server reads `config.toml` and `SOUNDOME__...` environment overrides. A local
 `.env` file is optional for the server; the CLI still requires one. Provider
 credentials are only needed for integrations you use. See
 [configuration.md](configuration.md).
 
 SQLite is bundled with the backend. Startup creates the configured database file
 and applies embedded migrations automatically. The default in the example config
-is `./data/soundgnome.db`; the server injects that path into Rocket's database
+is `./data/soundome.db`; the server injects that path into Rocket's database
 configuration. `diesel_cli` is only needed for manual migration/schema development:
 
 ```bash

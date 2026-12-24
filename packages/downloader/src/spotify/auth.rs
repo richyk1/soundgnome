@@ -19,7 +19,7 @@
 use config::Config;
 use librespot_core::{authentication::Credentials, cache::Cache, config::SessionConfig, Session};
 use serde::{Deserialize, Serialize};
-use shared::{errors::Error, http::HttpClientBuilder, types::SoundgnomeResult};
+use shared::{errors::Error, http::HttpClientBuilder, types::SoundomeResult};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use tokio::sync::Mutex;
@@ -45,7 +45,7 @@ fn cache_dir() -> PathBuf {
 
 /// The credentials cache. Only the credentials path is set: we never keep a
 /// local audio cache, downloads are streamed straight to the staging file.
-pub fn build_cache() -> SoundgnomeResult<Cache> {
+pub fn build_cache() -> SoundomeResult<Cache> {
     Cache::new(Some(cache_dir()), None::<PathBuf>, None::<PathBuf>, None)
         .map_err(|e| Error::Custom(format!("librespot cache init failed: {e}")))
 }
@@ -64,7 +64,7 @@ static SESSION: LazyLock<Mutex<Option<Session>>> = LazyLock::new(|| Mutex::new(N
 /// Reconnects only when there is no session yet or the previous one has been
 /// invalidated. Errors when no credentials are cached, so callers can fall back
 /// to the YouTube download path.
-pub async fn session() -> SoundgnomeResult<Session> {
+pub async fn session() -> SoundomeResult<Session> {
     let mut guard = SESSION.lock().await;
 
     if let Some(existing) = guard.as_ref() {
@@ -140,7 +140,7 @@ fn pending_path() -> PathBuf {
     cache_dir().join("pending_login.json")
 }
 
-fn store_pending(pending: &PendingLogin) -> SoundgnomeResult<()> {
+fn store_pending(pending: &PendingLogin) -> SoundomeResult<()> {
     let path = pending_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -152,7 +152,7 @@ fn store_pending(pending: &PendingLogin) -> SoundgnomeResult<()> {
         .map_err(|e| Error::Custom(format!("Cannot store the pending login: {e}")))
 }
 
-fn read_pending() -> SoundgnomeResult<PendingLogin> {
+fn read_pending() -> SoundomeResult<PendingLogin> {
     let raw = std::fs::read_to_string(pending_path())
         .map_err(|_| Error::Custom("No Spotify login is in progress. Start again.".to_string()))?;
     serde_json::from_str(&raw).map_err(|e| Error::Custom(format!("Unreadable pending login: {e}")))
@@ -163,7 +163,7 @@ fn read_pending() -> SoundgnomeResult<PendingLogin> {
 /// No callback listener is run: the registered redirect points at the server
 /// host's loopback, unreachable from a remote browser. The user pastes the
 /// redirect URL back into the UI, which calls [`complete_login`].
-pub fn begin_login() -> SoundgnomeResult<String> {
+pub fn begin_login() -> SoundomeResult<String> {
     let verifier = random_string(64);
     let challenge = pkce_challenge(&verifier);
     let state = random_string(16);
@@ -178,7 +178,7 @@ pub fn begin_login() -> SoundgnomeResult<String> {
 
 /// Finish the flow from the URL Spotify redirected the browser to (a full
 /// `127.0.0.1:8898/login?code=...&state=...` address, or a bare code).
-pub async fn complete_login(redirect: &str) -> SoundgnomeResult<String> {
+pub async fn complete_login(redirect: &str) -> SoundomeResult<String> {
     let redirect = redirect.trim();
     let params = query_params(redirect);
 
@@ -216,7 +216,7 @@ pub async fn complete_login(redirect: &str) -> SoundgnomeResult<String> {
 
 /// Exchange the code, store a reusable credentials blob, and keep the Web API
 /// half of the same approval.
-async fn finish_login(code: &str, verifier: &str) -> SoundgnomeResult<String> {
+async fn finish_login(code: &str, verifier: &str) -> SoundomeResult<String> {
     let token = exchange_code(code, verifier).await?;
 
     // The same approval also covers the library scopes, so hand the tokens to
@@ -322,7 +322,7 @@ fn percent_decode(value: &str) -> String {
 }
 
 /// Trade the authorization code for an access token.
-async fn exchange_code(code: &str, verifier: &str) -> SoundgnomeResult<TokenResponse> {
+async fn exchange_code(code: &str, verifier: &str) -> SoundomeResult<TokenResponse> {
     let response = HttpClientBuilder::get_reqwest_client()?
         .post("https://accounts.spotify.com/api/token")
         .form(&[
@@ -412,7 +412,7 @@ mod tests {
 }
 
 /// Forget the stored credentials. Succeeds when there was nothing to remove.
-pub fn clear() -> SoundgnomeResult<()> {
+pub fn clear() -> SoundomeResult<()> {
     // Drop the shared session too, so a later reconnect cannot reuse the
     // now-disconnected account. `try_lock` because this is a sync fn; if a
     // download holds the lock the stale session is invalidated on next use.

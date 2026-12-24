@@ -32,8 +32,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.png', 'apple-touch-icon.png'],
       manifest: {
-        name: 'Soundgnome',
-        short_name: 'Soundgnome',
+        name: 'Soundome',
+        short_name: 'Soundome',
         description: 'Personal music library manager',
         theme_color: '#000000',
         background_color: '#000000',
@@ -104,8 +104,8 @@ export default defineConfig({
     host: '0.0.0.0',
     proxy: {
       // Override when the API runs elsewhere or on another port, e.g. a remote
-      // box where 8000 is already taken: SOUNDGNOME_API_URL=http://localhost:8100
-      '/api': process.env.SOUNDGNOME_API_URL ?? 'http://localhost:8000',
+      // box where 8000 is already taken: SOUNDOME_API_URL=http://localhost:8100
+      '/api': process.env.SOUNDOME_API_URL ?? 'http://localhost:8000',
     },
   },
 })

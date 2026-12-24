@@ -1,10 +1,10 @@
-# Soundgnome custom agents
+# Soundome custom agents
 
 This directory contains repository-specific custom agents.
 
 ## Current agents
 
-- `Soundgnome maintainer`: broad implementation and architecture-sensitive work across crates.
+- `Soundome maintainer`: broad implementation and architecture-sensitive work across crates.
 - `test`: focused testing and validation work.
 
 ## Selection guidance

@@ -34,7 +34,7 @@
   <div class="pwa-update-prompt">
     <div class="pwa-update-content">
       <h3>Update available</h3>
-      <p>A new version of Soundgnome is available.</p>
+      <p>A new version of Soundome is available.</p>
       <div class="pwa-update-actions">
         <button class="btn-secondary" on:click={handleDismiss}>
           Later

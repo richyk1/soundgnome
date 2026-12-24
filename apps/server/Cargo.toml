@@ -1,16 +1,16 @@
 [package]
-name = "soundgnome-server"
-description = "Soundgnome server"
+name = "soundome-server"
+description = "Soundome server"
 version = "0.3.0"
 edition = "2021"
 authors = [
     "Bartholomé Gili <dev.bartho@gmail.com>",
     "Richard Kasendu",
 ]
-repository = "https://github.com/richyk1/soundgnome"
+repository = "https://github.com/richyk1/soundome"
 readme = "README.md"
 keywords = [
-    "soundgnome",
+    "soundome",
     "music",
     "server",
     "api"

@@ -1,4 +1,4 @@
-# Soundgnome Web Frontend - PWA Support
+# Soundome Web Frontend - PWA Support
 
 This frontend application includes Progressive Web App (PWA) support for installation as a native-like application. Navigations and API requests require a network connection so authentication remains enforced.
 

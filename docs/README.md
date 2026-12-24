@@ -1,4 +1,4 @@
-# Soundgnome documentation
+# Soundome documentation
 
 This directory is the main documentation hub for the repository. The content is organized by purpose so it is easier to navigate from onboarding to architecture, workflows, and operations.
 

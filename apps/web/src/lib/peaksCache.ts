@@ -11,7 +11,7 @@
  * because the web tsconfig targets es2023, which predates it.
  */
 
-const DB_NAME = 'soundgnome';
+const DB_NAME = 'soundome';
 const STORE = 'peaks';
 const VERSION = 1;
 

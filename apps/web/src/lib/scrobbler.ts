@@ -13,8 +13,8 @@ import {
 } from './api';
 import type { PlayerTrack } from './player';
 
-const ENABLED_KEY = 'soundgnome:scrobble:enabled';
-const QUEUE_KEY = 'soundgnome:scrobble:queue';
+const ENABLED_KEY = 'soundome:scrobble:enabled';
+const QUEUE_KEY = 'soundome:scrobble:queue';
 const SCROBBLE_AFTER_SECS = 240; // 4 minutes
 const MIN_TRACK_SECS = 30;
 

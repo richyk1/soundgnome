@@ -8,11 +8,11 @@ web
 
 ## Users
 
-Open-source self-hosters who run Soundgnome (Docker image `ghcr.io/richyk1/soundgnome`) on their own machine to build and keep a personal music library. They manage the server themselves, then use the web app day to day from a phone (iPhone Safari and the Home Screen app are the primary scene) and from a desktop browser. The UI must make sense to someone who did not write it.
+Open-source self-hosters who run Soundome (Docker image `ghcr.io/richyk1/soundome`) on their own machine to build and keep a personal music library. They manage the server themselves, then use the web app day to day from a phone (iPhone Safari and the Home Screen app are the primary scene) and from a desktop browser. The UI must make sense to someone who did not write it.
 
 ## Product Purpose
 
-Soundgnome centralizes, downloads, tags, and organizes music from Spotify, SoundCloud, YouTube, YouTube Music, and local files into one library, and plays it back. Success: a user submits a source URL, gets a correctly tagged file in the library, avoids duplicate imports, and resolves ambiguous matches from the web UI without losing the staged audio.
+Soundome centralizes, downloads, tags, and organizes music from Spotify, SoundCloud, YouTube, YouTube Music, and local files into one library, and plays it back. Success: a user submits a source URL, gets a correctly tagged file in the library, avoids duplicate imports, and resolves ambiguous matches from the web UI without losing the staged audio.
 
 ## Positioning
 
@@ -34,7 +34,7 @@ The library stays a plain `Artist/Album/Track` folder tree the user owns, never 
 
 ## Brand Commitments
 
-- Name: Soundgnome.
+- Name: Soundome.
 - Visual reference made binding by the user: Stencil (stencil.so), "retro yet professional, clean".
 - Pixel-art icon set across the app.
 - A new pixel gnome mark replaces the headphone logo and app icons.

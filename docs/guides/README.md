@@ -1,6 +1,6 @@
 # Guides
 
-Step-by-step guides for common Soundgnome workflows.
+Step-by-step guides for common Soundome workflows.
 
 ## Sources
 

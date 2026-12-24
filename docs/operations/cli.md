@@ -1,10 +1,10 @@
-# Soundgnome CLI
+# Soundome CLI
 
-The Soundgnome CLI is a command-line client for the Soundgnome API. It does not connect to the database or the domain layer directly — all operations go through the HTTP API exposed by the server.
+The Soundome CLI is a command-line client for the Soundome API. It does not connect to the database or the domain layer directly — all operations go through the HTTP API exposed by the server.
 
 ## Requirements
 
-- The Soundgnome server must be running and reachable.
+- The Soundome server must be running and reachable.
 - No additional local setup is needed beyond building the binary.
 
 ## Build
@@ -22,17 +22,17 @@ The binary is placed at `target/debug/cli` or `target/release/cli`.
 | Source | Description |
 |---|---|
 | `--api-url <url>` | Server base URL, passed explicitly per invocation. |
-| `SOUNDGNOME_API_URL` | Environment variable — overrides the default when set. |
+| `SOUNDOME_API_URL` | Environment variable — overrides the default when set. |
 | default | `http://localhost:8000` |
 
-The `.env` file at the repository root is loaded automatically when present (via `dotenvy`). You can set `SOUNDGNOME_API_URL` there for local development.
+The `.env` file at the repository root is loaded automatically when present (via `dotenvy`). You can set `SOUNDOME_API_URL` there for local development.
 
 ## Command reference
 
 ### Global flag
 
 ```
-soundgnome [--api-url <url>] <command>
+soundome [--api-url <url>] <command>
 ```
 
 ### `library search`
@@ -40,7 +40,7 @@ soundgnome [--api-url <url>] <command>
 Search library entities with optional filters.
 
 ```bash
-soundgnome library search <entity> [options]
+soundome library search <entity> [options]
 ```
 
 `<entity>` can be one of:
@@ -71,16 +71,16 @@ Examples:
 
 ```bash
 # Find tracks matching a text query
-soundgnome library search tracks --query "acid" --limit 20
+soundome library search tracks --query "acid" --limit 20
 
 # JSON output for scripting
-soundgnome library search playlists --source spotify --format json
+soundome library search playlists --source spotify --format json
 
 # JSONL output
-soundgnome library search artists --query "tek" --format jsonl
+soundome library search artists --query "tek" --format jsonl
 
 # Tracks requiring validation and already downloaded
-soundgnome library search tracks --needs-validation --has-file
+soundome library search tracks --needs-validation --has-file
 ```
 
 ### `library playlist list`
@@ -88,7 +88,7 @@ soundgnome library search tracks --needs-validation --has-file
 List all playlists in the library.
 
 ```bash
-soundgnome library playlist list [--format <table|json|jsonl>]
+soundome library playlist list [--format <table|json|jsonl>]
 ```
 
 Output:
@@ -105,7 +105,7 @@ Output:
 Download the local tracks of a playlist to a directory via HTTP streaming.
 
 ```bash
-soundgnome library playlist download <playlist> [--output <dir>] [--flat] [--sync] [--manifest <path>]
+soundome library playlist download <playlist> [--output <dir>] [--flat] [--sync] [--manifest <path>]
 ```
 
 | Argument / flag | Description |
@@ -141,19 +141,19 @@ When a track has no local file on the server, or the server returns a non-2xx re
 
 ```bash
 # Download by numeric ID into ~/music/tekno
-soundgnome library playlist download 1 --output ~/music/tekno
+soundome library playlist download 1 --output ~/music/tekno
 
 # Download by partial name, flat layout
-soundgnome library playlist download "late night" --output /tmp/export --flat
+soundome library playlist download "late night" --output /tmp/export --flat
 
 # Sync mode: only missing files are downloaded
-soundgnome library playlist download 3 --output /tmp/export --sync
+soundome library playlist download 3 --output /tmp/export --sync
 
 # Custom manifest path
-soundgnome library playlist download 3 --manifest /tmp/export/report.json
+soundome library playlist download 3 --manifest /tmp/export/report.json
 
 # Point at a remote server
-soundgnome --api-url http://192.168.1.10:8000 library playlist download 3
+soundome --api-url http://192.168.1.10:8000 library playlist download 3
 ```
 
 ## How track download works

@@ -43,7 +43,7 @@ pnpm run preview
 
 ### Desktop
 - Look for "Install app" button in address bar
-- Or: Menu (⋮) → "Install Soundgnome"
+- Or: Menu (⋮) → "Install Soundome"
 
 ### Mobile (Android)
 - Menu (⋮) → "Install app"

@@ -23,7 +23,7 @@ use shared::{
         Album, AlbumType, Artist, Platform, Playlist, PlaylistTrack, Reference, ReferenceType,
         Track,
     },
-    types::SoundgnomeResult,
+    types::SoundomeResult,
 };
 
 use super::session;
@@ -33,7 +33,7 @@ use super::session;
 const MARKET: &str = "FR";
 
 // ================================================================================================
-// Raw response shapes (only the fields Soundgnome consumes)
+// Raw response shapes (only the fields Soundome consumes)
 // ================================================================================================
 
 #[derive(Deserialize)]
@@ -243,7 +243,7 @@ fn map_playlist_item(
 // HTTP
 // ================================================================================================
 
-async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> SoundgnomeResult<T> {
+async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> SoundomeResult<T> {
     let token = session::access_token().await?;
     let client = HttpClientBuilder::get_reqwest_client()?;
 
@@ -272,7 +272,7 @@ async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> Sou
 // Public API
 // ================================================================================================
 
-pub async fn get_track(id: &str, track_ref: ReferenceType) -> SoundgnomeResult<Track> {
+pub async fn get_track(id: &str, track_ref: ReferenceType) -> SoundomeResult<Track> {
     let track: SpTrack = api_get(&format!("tracks/{id}"), &[("market", MARKET)]).await?;
     Ok(map_track(&track, None, track_ref))
 }
@@ -281,7 +281,7 @@ pub async fn search_tracks(
     query: &str,
     limit: u32,
     track_ref: ReferenceType,
-) -> SoundgnomeResult<Vec<Track>> {
+) -> SoundomeResult<Vec<Track>> {
     let limit = limit.to_string();
     let res: SpTracksSearch = api_get(
         "search",
@@ -301,7 +301,7 @@ pub async fn search_tracks(
         .collect())
 }
 
-pub async fn get_playlist(id: &str, source_url: &str) -> SoundgnomeResult<Playlist> {
+pub async fn get_playlist(id: &str, source_url: &str) -> SoundomeResult<Playlist> {
     // `fields` keeps the payload tiny and dodges rspotify's historical panic on
     // playlists that omit `tracks`.
     let meta: SpPlaylistMeta =
@@ -318,7 +318,7 @@ pub async fn get_playlist(id: &str, source_url: &str) -> SoundgnomeResult<Playli
 pub async fn get_playlist_tracks(
     id: &str,
     track_ref: ReferenceType,
-) -> SoundgnomeResult<Vec<PlaylistTrack>> {
+) -> SoundomeResult<Vec<PlaylistTrack>> {
     let mut all = Vec::new();
     let mut offset: u32 = 0;
     let limit: u32 = 50;
@@ -350,12 +350,12 @@ pub async fn get_playlist_tracks(
     Ok(all)
 }
 
-pub async fn get_artist(id: &str) -> SoundgnomeResult<Artist> {
+pub async fn get_artist(id: &str) -> SoundomeResult<Artist> {
     let artist: SpArtist = api_get(&format!("artists/{id}"), &[]).await?;
     Ok(map_artist(&artist))
 }
 
-pub async fn get_artist_tracks(id: &str, track_ref: ReferenceType) -> SoundgnomeResult<Vec<Track>> {
+pub async fn get_artist_tracks(id: &str, track_ref: ReferenceType) -> SoundomeResult<Vec<Track>> {
     let mut all = Vec::new();
     let mut offset: u32 = 0;
     let limit: u32 = 50;
@@ -397,7 +397,7 @@ pub async fn get_artist_tracks(id: &str, track_ref: ReferenceType) -> Soundgnome
     Ok(all)
 }
 
-pub async fn search_artists(query: &str, limit: u32) -> SoundgnomeResult<Vec<Artist>> {
+pub async fn search_artists(query: &str, limit: u32) -> SoundomeResult<Vec<Artist>> {
     let limit = limit.to_string();
     let res: SpArtistsSearch = api_get(
         "search",
@@ -432,12 +432,12 @@ pub async fn artist_icon(name: &str) -> Option<String> {
         .and_then(|artist| artist.images.into_iter().next().map(|image| image.url))
 }
 
-pub async fn get_album(id: &str) -> SoundgnomeResult<Album> {
+pub async fn get_album(id: &str) -> SoundomeResult<Album> {
     let album: SpAlbum = api_get(&format!("albums/{id}"), &[]).await?;
     Ok(map_album(&album))
 }
 
-pub async fn search_albums(query: &str, limit: u32) -> SoundgnomeResult<Vec<Album>> {
+pub async fn search_albums(query: &str, limit: u32) -> SoundomeResult<Vec<Album>> {
     let limit = limit.to_string();
     let res: SpAlbumsSearch = api_get(
         "search",
@@ -452,7 +452,7 @@ pub async fn search_albums(query: &str, limit: u32) -> SoundgnomeResult<Vec<Albu
     Ok(res.albums.items.iter().map(map_album).collect())
 }
 
-pub async fn get_album_tracks(id: &str, track_ref: ReferenceType) -> SoundgnomeResult<Vec<Track>> {
+pub async fn get_album_tracks(id: &str, track_ref: ReferenceType) -> SoundomeResult<Vec<Track>> {
     // Album context (tracks from the listing omit their own album field).
     let album: SpAlbum = api_get(&format!("albums/{id}"), &[]).await?;
 

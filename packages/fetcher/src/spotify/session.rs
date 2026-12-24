@@ -3,7 +3,7 @@
 //! App credentials (see `auth`) only reach the public catalogue. Reading a
 //! user's own library needs their consent, which means the authorization code
 //! flow. PKCE is used rather than the classic flow so the client secret never
-//! leaves the server, and so the same code would work if Soundgnome ever shipped
+//! leaves the server, and so the same code would work if Soundome ever shipped
 //! a public client id.
 //!
 //! Written against `reqwest` rather than rspotify's client: rspotify is
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use config::Config;
 use serde::{Deserialize, Serialize};
-use shared::{errors::Error, http::HttpClientBuilder, types::SoundgnomeResult};
+use shared::{errors::Error, http::HttpClientBuilder, types::SoundomeResult};
 
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const ME_URL: &str = "https://api.spotify.com/v1/me";
@@ -38,7 +38,7 @@ pub struct MintedToken {
 /// fragile OAuth refresh token, which Spotify revokes if it is refreshed from
 /// anywhere else.
 type TokenMinter = Box<
-    dyn Fn() -> Pin<Box<dyn Future<Output = SoundgnomeResult<MintedToken>> + Send>> + Send + Sync,
+    dyn Fn() -> Pin<Box<dyn Future<Output = SoundomeResult<MintedToken>> + Send>> + Send + Sync,
 >;
 
 static MINTER: OnceLock<TokenMinter> = OnceLock::new();
@@ -55,7 +55,7 @@ pub fn set_token_minter(minter: TokenMinter) {
 /// by the downloader. Preferred over the throttled `/me/tracks` Web API since
 /// it uses the session's login5 auth against a different endpoint.
 type LikedProvider = Box<
-    dyn Fn() -> Pin<Box<dyn Future<Output = SoundgnomeResult<Vec<SavedTrack>>> + Send>>
+    dyn Fn() -> Pin<Box<dyn Future<Output = SoundomeResult<Vec<SavedTrack>>> + Send>>
         + Send
         + Sync,
 >;
@@ -130,7 +130,7 @@ fn session_path() -> std::path::PathBuf {
 /// Prefers minting from the connected librespot session (the single token
 /// source); falls back to a stored OAuth refresh token when no minter is
 /// registered.
-pub async fn access_token() -> SoundgnomeResult<String> {
+pub async fn access_token() -> SoundomeResult<String> {
     if let Some(minter) = MINTER.get() {
         {
             let cache = WEB_TOKEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -189,7 +189,7 @@ async fn session_from_response(
     response: reqwest::Response,
     previous: Option<&SpotifySession>,
     issued_by: String,
-) -> SoundgnomeResult<SpotifySession> {
+) -> SoundomeResult<SpotifySession> {
     let status = response.status();
     let body: serde_json::Value = response
         .json()
@@ -327,7 +327,7 @@ pub async fn store_user_token(
     refresh_token: String,
     expires_in: u64,
     client_id: String,
-) -> SoundgnomeResult<()> {
+) -> SoundomeResult<()> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -348,7 +348,7 @@ pub async fn store_user_token(
 /// Every liked track, newest first.
 ///
 /// Read-only: this lists what the account has saved and downloads nothing.
-pub async fn saved_tracks() -> SoundgnomeResult<Vec<SavedTrack>> {
+pub async fn saved_tracks() -> SoundomeResult<Vec<SavedTrack>> {
     if let Some(cached) = cached_likes() {
         tracing::debug!("Serving {} liked tracks from cache", cached.len());
         return Ok(cached);
@@ -393,7 +393,7 @@ pub fn clear_likes_cache() {
     *cache = None;
 }
 
-async fn fetch_saved_tracks() -> SoundgnomeResult<(Vec<SavedTrack>, bool)> {
+async fn fetch_saved_tracks() -> SoundomeResult<(Vec<SavedTrack>, bool)> {
     let token = access_token().await?;
     let client = HttpClientBuilder::get_reqwest_client()?;
 
@@ -538,7 +538,7 @@ pub fn stored_session() -> Option<SpotifySession> {
     serde_json::from_str(&fs::read_to_string(session_path()).ok()?).ok()
 }
 
-fn store_session(session: &SpotifySession) -> SoundgnomeResult<()> {
+fn store_session(session: &SpotifySession) -> SoundomeResult<()> {
     let body = serde_json::to_string_pretty(session)
         .map_err(|e| Error::Custom(format!("Cannot serialise the session: {}", e)))?;
     write_private(&session_path(), &body)
@@ -546,7 +546,7 @@ fn store_session(session: &SpotifySession) -> SoundgnomeResult<()> {
 }
 
 /// Forget the login. App credentials are left alone.
-pub fn clear_session() -> SoundgnomeResult<()> {
+pub fn clear_session() -> SoundomeResult<()> {
     clear_likes_cache();
     for path in [session_path()] {
         match fs::remove_file(&path) {

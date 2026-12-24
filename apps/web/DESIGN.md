@@ -1,5 +1,5 @@
 ---
-name: Soundgnome
+name: Soundome
 description: A self-hosted music library that reads like a well-made instrument panel.
 colors:
   night-ground: "#000000"
@@ -133,13 +133,13 @@ components:
     size: "18px"
 ---
 
-# Design System: Soundgnome
+# Design System: Soundome
 
 ## Overview
 
 **Creative North Star: "The Instrument Panel"**
 
-Soundgnome is a music library that reads like a well-made instrument panel, not a streaming storefront. Retro yet professional, clean: a bare ground (pure black at night, white paper by day), hairline alpha rules carrying all structure, data set in Geist Mono, and pixel art as the only ornament. Every missing cover becomes a deterministic pixel sprite; every icon sits on a 24-unit pixel grid.
+Soundome is a music library that reads like a well-made instrument panel, not a streaming storefront. Retro yet professional, clean: a bare ground (pure black at night, white paper by day), hairline alpha rules carrying all structure, data set in Geist Mono, and pixel art as the only ornament. Every missing cover becomes a deterministic pixel sprite; every icon sits on a 24-unit pixel grid.
 
 Density is operational: thousands of items in virtualized grids, two columns on a phone, six on desktop, with state readable at a glance (amber needs review, cyan is running or playing). The system refuses the category default: no glossy gradient cards, no blurred glass, no rounded pills.
 

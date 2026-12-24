@@ -8,11 +8,11 @@
 # Usage:
 #   scripts/dev-sync.sh              # watch and sync on every save
 #   scripts/dev-sync.sh --once       # single sync, then exit
-#   SOUNDGNOME_REMOTE=box scripts/dev-sync.sh
+#   SOUNDOME_REMOTE=box scripts/dev-sync.sh
 set -euo pipefail
 
-REMOTE="${SOUNDGNOME_REMOTE:-worker}"
-REMOTE_PATH="${SOUNDGNOME_REMOTE_PATH:-dev/soundome/}"
+REMOTE="${SOUNDOME_REMOTE:-worker}"
+REMOTE_PATH="${SOUNDOME_REMOTE_PATH:-dev/soundome/}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 EXCLUDES=(

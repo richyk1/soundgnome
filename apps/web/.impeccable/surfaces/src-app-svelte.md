@@ -5,7 +5,7 @@ primary_target: "src/App.svelte"
 related_targets: ["src/pages/Library.svelte","src/lib/AudioPlayer.svelte","src/pages/Home.svelte","src/pages/Tools.svelte"]
 ---
 
-# Surface: Soundgnome web app (shell, library, player, tools)
+# Surface: Soundome web app (shell, library, player, tools)
 
 Mode: Operate. Phone-first (iPhone Safari and the Home Screen app); desktop must stay excellent.
 Audience and job: open-source self-hosters browsing, playing, downloading, ingesting, and reviewing their own music library.

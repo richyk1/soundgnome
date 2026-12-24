@@ -66,7 +66,7 @@
   let eqStyle = $state('');
 
   // -- Playback normalization (ReplayGain-style, non-destructive) --------------
-  const NORMALIZE_KEY = 'soundgnome:normalize:v1';
+  const NORMALIZE_KEY = 'soundome:normalize:v1';
   function loadNormalize(): boolean {
     try {
       const v = localStorage.getItem(NORMALIZE_KEY);
@@ -196,7 +196,7 @@
 
 
   // -- Persistence: keep the queue + current track across page reloads --------
-  const STORAGE_KEY = 'soundgnome:player:v1';
+  const STORAGE_KEY = 'soundome:player:v1';
   interface PersistedPlayer {
     current: PlayerTrack | null;
     queue: PlayerTrack[];

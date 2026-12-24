@@ -10,10 +10,10 @@ use rocket_okapi::{
 };
 
 use shared::{init_globals, utils::logs::init_logger};
-use soundgnome_server::utils::{
+use soundome_server::utils::{
     cancellation::CancellationRegistry, database::Db, task_executor::TaskExecutor,
 };
-use soundgnome_server::{
+use soundome_server::{
     middlewares::{cache_control::CacheControl, cors::Cors},
     routes::{self, errors},
 };
@@ -316,7 +316,7 @@ fn rocket() -> _ {
             match services_for_warm.track_service.get_all_finalized(conn) {
                 Ok(tracks) => {
                     for track in &tracks {
-                        let _ = soundgnome_server::utils::quality_cache::probe(track);
+                        let _ = soundome_server::utils::quality_cache::probe(track);
                     }
                     tracing::info!("Quality cache warmed for {} track(s)", tracks.len());
                 }
@@ -390,26 +390,26 @@ fn rocket() -> _ {
     }
 
     // Rocket — build a figment from the standard Rocket.toml / ROCKET_* sources,
-    // then layer any SOUNDGNOME__SERVER__* overrides on top.
+    // then layer any SOUNDOME__SERVER__* overrides on top.
     let figment = {
-        let soundgnome_cfg = Config::get();
+        let soundome_cfg = Config::get();
         let mut f = rocket::Config::figment();
         // host
-        if let Some(host) = &soundgnome_cfg.server.host {
+        if let Some(host) = &soundome_cfg.server.host {
             f = f.merge(("address", host.as_str()));
         }
         // port
-        if let Some(port) = soundgnome_cfg.server.port {
+        if let Some(port) = soundome_cfg.server.port {
             f = f.merge(("port", port));
         }
         // rocket database
         // let db: rocket::figment::value::Map<_, rocket::figment::value::Value>  = rocket::figment::util::map! {
-        //     "url" => soundgnome_cfg.database.url.as_str().into(),
+        //     "url" => soundome_cfg.database.url.as_str().into(),
         //     "pool_size" => 10.into(),
         //     "timeout" => 5.into(),
         // };
         // f = f.merge(("databases.sqlite", db));
-        f = f.merge(("databases.sqlite.url", soundgnome_cfg.database.url.as_str()));
+        f = f.merge(("databases.sqlite.url", soundome_cfg.database.url.as_str()));
 
         f
     };

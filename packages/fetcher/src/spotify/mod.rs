@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use shared::{
     errors::Error,
     models::{Album, Artist, Playlist, PlaylistTrack, ReferenceType, Track},
-    types::SoundgnomeResult,
+    types::SoundomeResult,
 };
 
 use crate::Source;
@@ -47,7 +47,7 @@ impl Spotify {
 
     /// Extracts the id from a spotify url
     /// (e.g. https://open.spotify.com/track/xxxxxxx?si=yyyyyyy -> xxxxxxx).
-    fn url_to_id(url: &str) -> SoundgnomeResult<String> {
+    fn url_to_id(url: &str) -> SoundomeResult<String> {
         let id = url
             .rsplit('/')
             .next()
@@ -72,16 +72,16 @@ impl Default for Spotify {
 
 #[async_trait]
 impl Source for Spotify {
-    async fn get_track_from_url(&self, url: &str) -> SoundgnomeResult<Track> {
+    async fn get_track_from_url(&self, url: &str) -> SoundomeResult<Track> {
         let id = Self::url_to_id(url)?;
         webapi::get_track(&id, ReferenceType::Source).await
     }
 
-    async fn get_tracks_from_query(&self, query: &str) -> SoundgnomeResult<Vec<Track>> {
+    async fn get_tracks_from_query(&self, query: &str) -> SoundomeResult<Vec<Track>> {
         webapi::search_tracks(query, 20, ReferenceType::Source).await
     }
 
-    async fn get_playlist_from_url(&self, url: &str) -> SoundgnomeResult<Playlist> {
+    async fn get_playlist_from_url(&self, url: &str) -> SoundomeResult<Playlist> {
         let id = Self::url_to_id(url)?;
         webapi::get_playlist(&id, url).await
     }
@@ -89,40 +89,40 @@ impl Source for Spotify {
     async fn get_playlist_tracks_from_url(
         &self,
         url: &str,
-    ) -> SoundgnomeResult<Vec<PlaylistTrack>> {
+    ) -> SoundomeResult<Vec<PlaylistTrack>> {
         let id = Self::url_to_id(url)?;
         webapi::get_playlist_tracks(&id, ReferenceType::Source).await
     }
 
-    async fn get_artist_from_url(&self, url: &str) -> SoundgnomeResult<Artist> {
+    async fn get_artist_from_url(&self, url: &str) -> SoundomeResult<Artist> {
         let id = Self::url_to_id(url)?;
         webapi::get_artist(&id).await
     }
 
-    async fn get_artist_tracks_from_url(&self, url: &str) -> SoundgnomeResult<Vec<Track>> {
+    async fn get_artist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<Track>> {
         let id = Self::url_to_id(url)?;
         webapi::get_artist_tracks(&id, ReferenceType::Source).await
     }
 
-    async fn get_artists_from_query(&self, search: &str) -> SoundgnomeResult<Vec<Artist>> {
+    async fn get_artists_from_query(&self, search: &str) -> SoundomeResult<Vec<Artist>> {
         webapi::search_artists(search, 20).await
     }
 
-    async fn get_album_from_url(&self, url: &str) -> SoundgnomeResult<Album> {
+    async fn get_album_from_url(&self, url: &str) -> SoundomeResult<Album> {
         let id = Self::url_to_id(url)?;
         webapi::get_album(&id).await
     }
 
-    async fn get_albums_from_query(&self, search: &str) -> SoundgnomeResult<Vec<Album>> {
+    async fn get_albums_from_query(&self, search: &str) -> SoundomeResult<Vec<Album>> {
         webapi::search_albums(search, 20).await
     }
 
-    async fn get_album_tracks_from_url(&self, url: &str) -> SoundgnomeResult<Vec<Track>> {
+    async fn get_album_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<Track>> {
         let id = Self::url_to_id(url)?;
         webapi::get_album_tracks(&id, ReferenceType::Source).await
     }
 
-    async fn clean_track_metadata(&self, _track: &mut Track) -> SoundgnomeResult<()> {
+    async fn clean_track_metadata(&self, _track: &mut Track) -> SoundomeResult<()> {
         Ok(())
     }
 
@@ -130,7 +130,7 @@ impl Source for Spotify {
         &self,
         _tracks: &mut Vec<&mut Track>,
         _on_batch: Option<&mut (dyn FnMut(usize, usize) + Send)>,
-    ) -> SoundgnomeResult<()> {
+    ) -> SoundomeResult<()> {
         Ok(())
     }
 

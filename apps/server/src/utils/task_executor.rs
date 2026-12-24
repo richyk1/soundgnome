@@ -2,7 +2,7 @@
 //!
 //! The executor owns a single worker thread that pulls `QueuedJob`s from a FIFO
 //! channel and runs them one at a time. Its purpose is to guarantee that
-//! Soundgnome only ever runs **one** heavy job at a time, which:
+//! Soundome only ever runs **one** heavy job at a time, which:
 //!
 //! - avoids SQLite `database is locked` errors caused by two writers racing
 //!   for the exclusive database lock on concurrent playlist syncs,
@@ -30,7 +30,7 @@ use config::Config;
 use domain::services::ServiceLayer;
 use shared::errors::Error;
 use shared::models::Track;
-use shared::types::SoundgnomeResult;
+use shared::types::SoundomeResult;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
@@ -65,7 +65,7 @@ pub enum QueuedJob {
     /// caller blocks on the response.
     SingleTrack {
         url: String,
-        responder: oneshot::Sender<SoundgnomeResult<Track>>,
+        responder: oneshot::Sender<SoundomeResult<Track>>,
     },
     /// One-shot: (re)embed cover art into every library file in place.
     EmbedArtwork {
@@ -97,7 +97,7 @@ impl TaskExecutor {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<QueuedJob>();
 
         std::thread::Builder::new()
-            .name("soundgnome-task-executor".to_string())
+            .name("soundome-task-executor".to_string())
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -149,7 +149,7 @@ impl TaskExecutor {
     /// resolves once the worker has processed the job. Awaiting this receiver
     /// naturally blocks the HTTP handler until the queue reaches this job,
     /// which is the intended behavior — no download ever bypasses the queue.
-    pub fn enqueue_single_track(&self, url: String) -> oneshot::Receiver<SoundgnomeResult<Track>> {
+    pub fn enqueue_single_track(&self, url: String) -> oneshot::Receiver<SoundomeResult<Track>> {
         let (responder, rx) = oneshot::channel();
         self.send(QueuedJob::SingleTrack { url, responder });
         rx
@@ -308,7 +308,7 @@ fn finalize_task(
     registry: &Arc<CancellationRegistry>,
     conn: &mut diesel::SqliteConnection,
     task_id: i32,
-    result: SoundgnomeResult<()>,
+    result: SoundomeResult<()>,
 ) {
     match result {
         Ok(()) => {

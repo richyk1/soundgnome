@@ -21,7 +21,7 @@
   class="help-dialog"
 >
   <div class="dialog-header">
-    <h2>Soundgnome help</h2>
+    <h2>Soundome help</h2>
     <button class="dialog-close" onclick={onClose} aria-label="Close">
       <i class="pxi pxi-close" aria-hidden="true"></i>
     </button>

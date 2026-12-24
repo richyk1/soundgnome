@@ -26,7 +26,7 @@ use librespot_metadata::{audio::file::AudioFileFormat, Metadata, Track as Spotif
 use shared::{
     errors::Error,
     models::{Platform, Reference, ReferenceType, Track},
-    types::SoundgnomeResult,
+    types::SoundomeResult,
 };
 
 use crate::Provider;
@@ -58,7 +58,7 @@ pub struct Spotify;
 
 /// Extract the base62 track id from a source/provider value, accepting an
 /// `open.spotify.com/track/<id>` URL, a `spotify:track:<id>` URI, or a bare id.
-fn extract_track_id(value: &str) -> SoundgnomeResult<String> {
+fn extract_track_id(value: &str) -> SoundomeResult<String> {
     if let Some(rest) = value.strip_prefix("spotify:track:") {
         return Ok(rest.to_string());
     }
@@ -84,7 +84,7 @@ fn extract_track_id(value: &str) -> SoundgnomeResult<String> {
 /// `/me/tracks` Web API. The first page comes back as a protobuf `Context`;
 /// subsequent pages are JSON fetched via `next_page_url`. Resolves per-track
 /// metadata (skipping any that fail).
-pub async fn liked_tracks() -> SoundgnomeResult<Vec<fetcher::spotify::session::SavedTrack>> {
+pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::SavedTrack>> {
     let session = auth::session().await?;
     let user = session.username();
     let spclient = session.spclient();
@@ -232,7 +232,7 @@ pub fn register_liked_provider() {
 impl Provider for Spotify {
     /// The provider *is* the Spotify track: no matching is needed, so this just
     /// echoes the source as a Spotify provider reference.
-    async fn search(&self, track: &Track) -> SoundgnomeResult<Reference> {
+    async fn search(&self, track: &Track) -> SoundomeResult<Reference> {
         let source = track
             .get_source()
             .ok_or_else(|| Error::Custom("track source not defined".to_string()))?;
@@ -251,7 +251,7 @@ impl Provider for Spotify {
         url: &str,
         file_name: &str,
         base_library_dir: PathBuf,
-    ) -> SoundgnomeResult<PathBuf> {
+    ) -> SoundomeResult<PathBuf> {
         let track_id = extract_track_id(url)?;
         let spotify_id = SpotifyId::from_base62(&track_id)
             .map_err(|e| Error::Custom(format!("invalid Spotify track id '{track_id}': {e:?}")))?;
@@ -303,7 +303,7 @@ async fn fetch_ogg(
     spotify_id: SpotifyId,
     file_id: FileId,
     ogg_path: &std::path::Path,
-) -> SoundgnomeResult<()> {
+) -> SoundomeResult<()> {
     let key = session
         .audio_key()
         .request(spotify_id, file_id)
@@ -317,7 +317,7 @@ async fn fetch_ogg(
     let write_path = ogg_path.to_path_buf();
     // Decrypt + drain on a blocking thread: `AudioDecrypt`'s Read blocks the
     // caller while the async fetch task (driven by `session`) fills buffers.
-    tokio::task::spawn_blocking(move || -> SoundgnomeResult<()> {
+    tokio::task::spawn_blocking(move || -> SoundomeResult<()> {
         let mut decrypted = AudioDecrypt::new(Some(key), audio);
         decrypted
             .seek(SeekFrom::Start(SPOTIFY_OGG_HEADER_END))

@@ -66,7 +66,7 @@ export interface EqState {
   gains: number[];
 }
 
-const STORAGE_KEY = 'soundgnome:eq:v2';
+const STORAGE_KEY = 'soundome:eq:v2';
 
 export function flatGains(): number[] {
   return GRAPHIC_FREQS.map(() => 0);

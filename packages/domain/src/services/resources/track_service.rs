@@ -4,7 +4,7 @@ use diesel::{Connection, SqliteConnection};
 use shared::{
     errors::Error,
     models::{Album, AlbumType, Artist, Reference, ReferenceType, Track},
-    types::SoundgnomeResult,
+    types::SoundomeResult,
 };
 
 use crate::ports::repositories::{AlbumRepository, ArtistRepository, TrackRepository};
@@ -51,7 +51,7 @@ impl TrackService {
 
     // CRUD
 
-    pub fn get_by_id(&self, conn: &mut SqliteConnection, id: i32) -> SoundgnomeResult<Track> {
+    pub fn get_by_id(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<Track> {
         self.track_repo.get_by_id(conn, id)
     }
 
@@ -60,24 +60,24 @@ impl TrackService {
         conn: &mut SqliteConnection,
         id: i32,
         rating: Option<shared::models::Rating>,
-    ) -> SoundgnomeResult<()> {
+    ) -> SoundomeResult<()> {
         self.track_repo.set_rating(conn, id, rating)
     }
 
     pub fn get_ratings(
         &self,
         conn: &mut SqliteConnection,
-    ) -> SoundgnomeResult<Vec<(i32, shared::models::Rating)>> {
+    ) -> SoundomeResult<Vec<(i32, shared::models::Rating)>> {
         self.track_repo.get_ratings(conn)
     }
 
-    pub fn get_all(&self, conn: &mut SqliteConnection) -> SoundgnomeResult<Vec<Track>> {
+    pub fn get_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>> {
         self.track_repo.get_all(conn)
     }
 
     /// Tracks that have a non-null `file_path` (finalized library files, excluding
     /// staged `needs_validation` entries).
-    pub fn get_all_finalized(&self, conn: &mut SqliteConnection) -> SoundgnomeResult<Vec<Track>> {
+    pub fn get_all_finalized(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>> {
         self.track_repo.get_all_finalized(conn)
     }
 
@@ -85,7 +85,7 @@ impl TrackService {
         &self,
         conn: &mut SqliteConnection,
         new_track: &Track,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         self.track_repo.create(conn, new_track)
     }
 
@@ -94,7 +94,7 @@ impl TrackService {
         conn: &mut SqliteConnection,
         id: i32,
         updated_track: &Track,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         self.track_repo.update(conn, id, updated_track)
     }
 
@@ -103,7 +103,7 @@ impl TrackService {
     /// After removing the track row, checks whether its album and each of its
     /// artists have become orphans (no remaining tracks).  Orphaned albums and
     /// artists are deleted automatically inside the same transaction.
-    pub fn delete_by_id(&self, conn: &mut SqliteConnection, id: i32) -> SoundgnomeResult<()> {
+    pub fn delete_by_id(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
         delete_track_with_cascade(
             conn,
             id,
@@ -126,7 +126,7 @@ impl TrackService {
         conn: &mut SqliteConnection,
         min_secs: i32,
         max_secs: i32,
-    ) -> SoundgnomeResult<Vec<(i32, String)>> {
+    ) -> SoundomeResult<Vec<(i32, String)>> {
         self.track_repo
             .fingerprint_candidates(conn, min_secs, max_secs)
     }
@@ -135,22 +135,22 @@ impl TrackService {
         &self,
         conn: &mut SqliteConnection,
         limit: i64,
-    ) -> SoundgnomeResult<Vec<Track>> {
+    ) -> SoundomeResult<Vec<Track>> {
         self.track_repo.get_recent(conn, limit)
     }
 
     pub fn get_pending_validations(
         &self,
         conn: &mut SqliteConnection,
-    ) -> SoundgnomeResult<Vec<Track>> {
+    ) -> SoundomeResult<Vec<Track>> {
         self.track_repo.get_pending_validations(conn)
     }
 
-    pub fn count(&self, conn: &mut SqliteConnection) -> SoundgnomeResult<i64> {
+    pub fn count(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
         self.track_repo.count(conn)
     }
 
-    pub fn count_pending_validations(&self, conn: &mut SqliteConnection) -> SoundgnomeResult<i64> {
+    pub fn count_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
         self.track_repo.count_pending_validations(conn)
     }
 
@@ -160,7 +160,7 @@ impl TrackService {
         conn: &mut SqliteConnection,
         id: i32,
         patch: ValidationPatch,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         conn.transaction(|tx| {
             let mut track = self.track_repo.get_by_id(tx, id)?;
 
@@ -258,7 +258,7 @@ impl TrackService {
         &self,
         conn: &mut SqliteConnection,
         track: &Track,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         conn.transaction(|tx| {
             // 1) Album (+ artistes + références album)
             let album_id_opt = if let Some(album) = &track.album {
@@ -408,7 +408,7 @@ impl TrackService {
     }
 
     /// Delete track file
-    pub fn delete_track_file(&self, track: &Track) -> SoundgnomeResult<bool> {
+    pub fn delete_track_file(&self, track: &Track) -> SoundomeResult<bool> {
         let file_deleted = if let Some(file_path) = &track.file_path {
             std::fs::remove_file(file_path).is_ok()
         } else {
@@ -452,7 +452,7 @@ impl TrackService {
         conn: &mut SqliteConnection,
         track_id: i32,
         reference: Reference,
-    ) -> SoundgnomeResult<Vec<Reference>> {
+    ) -> SoundomeResult<Vec<Reference>> {
         self.track_repo
             .create_references(conn, track_id, &[reference])?;
         let track = self.track_repo.get_by_id(conn, track_id)?;
@@ -464,7 +464,7 @@ impl TrackService {
         &self,
         conn: &mut SqliteConnection,
         ref_id: i32,
-    ) -> SoundgnomeResult<()> {
+    ) -> SoundomeResult<()> {
         self.track_repo.delete_reference(conn, ref_id)
     }
 }

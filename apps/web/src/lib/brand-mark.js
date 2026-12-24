@@ -1,4 +1,4 @@
-// The Soundgnome mark: a pixel gnome whose hat and beard are one waveform
+// The Soundome mark: a pixel gnome whose hat and beard are one waveform
 // mirrored around the brim, its zero line. One character per pixel:
 // h hat, b brim and beard, n nose, '.' empty. Shared by BrandMark.svelte and
 // scripts/generate-all-icons.mjs so the logo and app icons never drift.

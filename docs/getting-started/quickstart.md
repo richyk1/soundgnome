@@ -1,6 +1,6 @@
 # Quick start
 
-This page walks you through the first minutes with Soundgnome: starting the server, downloading your first track, and understanding what just happened.
+This page walks you through the first minutes with Soundome: starting the server, downloading your first track, and understanding what just happened.
 
 ## Before you begin
 
@@ -34,7 +34,7 @@ Open `http://localhost:5173` in your browser.
 
 ### Supported URL types
 
-| What you paste | What Soundgnome does |
+| What you paste | What Soundome does |
 |---|---|
 | A YouTube Music track URL (`music.youtube.com/watch?...`) | Downloads the track immediately |
 | A SoundCloud track URL (`soundcloud.com/artist/title`) | Downloads the track immediately |
@@ -45,7 +45,7 @@ Open `http://localhost:5173` in your browser.
 
 ## What happens next
 
-After you submit a URL, Soundgnome runs the following steps automatically:
+After you submit a URL, Soundome runs the following steps automatically:
 
 1. **Fetch metadata** — title, artists, album, cover art from the source.
 2. **Enrich** — queries MusicBrainz (and optionally Bandcamp and Spotify) to find a canonical match.

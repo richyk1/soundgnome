@@ -7,7 +7,7 @@ use fetcher::Source;
 use shared::{
     errors::Error,
     models::{Reference, Track},
-    types::SoundgnomeResult,
+    types::SoundomeResult,
 };
 
 use crate::{utils::ytdlp::download_with_ytdlp, Matcher, Provider};
@@ -54,7 +54,7 @@ fn is_drm_error(stderr: &str) -> bool {
 
 #[async_trait]
 impl Provider for SoundCloud {
-    async fn search(&self, track: &Track) -> SoundgnomeResult<Reference> {
+    async fn search(&self, track: &Track) -> SoundomeResult<Reference> {
         // 1. Create search query
         let search_query = self.create_search_query(track.clone());
 

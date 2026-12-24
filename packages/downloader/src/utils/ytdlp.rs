@@ -1,6 +1,6 @@
 use config::{models::DownloaderConfig, Config};
 use serde::Deserialize;
-use shared::{errors::Error, http::ProxyRotator, types::SoundgnomeResult};
+use shared::{errors::Error, http::ProxyRotator, types::SoundomeResult};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -82,7 +82,7 @@ const MIN_SABR_BITRATE_BPS: u64 = 200_000;
 /// the true quality is only known after downloading: a file under
 /// `MIN_SABR_BITRATE_BPS` means no 256k master was obtained (throttle, SABR
 /// degradation, or no such master); delete it and error rather than archive it.
-async fn ensure_sabr_quality(path: &Path) -> SoundgnomeResult<()> {
+async fn ensure_sabr_quality(path: &Path) -> SoundomeResult<()> {
     let path_str = path
         .to_str()
         .ok_or_else(|| Error::InvalidPath(path.to_path_buf()))?;
@@ -127,7 +127,7 @@ pub struct AvailableQuality {
 /// This is one metadata request, roughly a second, and it is what makes
 /// upgrade decisions possible: a file already in the library is only worth
 /// re-fetching when the source now offers something better.
-pub async fn probe_available_quality(url: &str) -> SoundgnomeResult<AvailableQuality> {
+pub async fn probe_available_quality(url: &str) -> SoundomeResult<AvailableQuality> {
     let config = Config::get();
     let cookies = config.resolved_cookies_file();
 
@@ -169,7 +169,7 @@ pub async fn probe_available_quality(url: &str) -> SoundgnomeResult<AvailableQua
     })
 }
 
-/// Containers that carry lossless audio but cannot hold the tags Soundgnome
+/// Containers that carry lossless audio but cannot hold the tags Soundome
 /// writes. Uploaders most often offer WAV, so these must not be rejected.
 const UNTAGGABLE_LOSSLESS: [&str; 3] = ["wav", "aiff", "aif"];
 
@@ -313,7 +313,7 @@ fn build_download_args(
 /// Minimal shape of a single JSON object emitted by
 /// `yt-dlp "ytsearchN:<query>" --dump-json --skip-download --flat-playlist`.
 /// yt-dlp emits many more fields (thumbnails, view_count, description, ...);
-/// only the ones Soundgnome actually needs are modeled here, the rest are
+/// only the ones Soundome actually needs are modeled here, the rest are
 /// ignored by serde.
 #[derive(Debug, Deserialize)]
 struct YtDlpSearchEntry {
@@ -328,7 +328,7 @@ struct YtDlpSearchEntry {
     duration: Option<f64>,
 }
 
-/// A single YouTube search result, already narrowed down to what Soundgnome needs.
+/// A single YouTube search result, already narrowed down to what Soundome needs.
 #[derive(Debug, Clone)]
 pub struct YtDlpSearchResult {
     pub id: String,
@@ -348,7 +348,7 @@ pub struct YtDlpSearchResult {
 pub async fn search_with_ytdlp(
     query: &str,
     limit: usize,
-) -> SoundgnomeResult<Vec<YtDlpSearchResult>> {
+) -> SoundomeResult<Vec<YtDlpSearchResult>> {
     let search_spec = format!("ytsearch{}:{}", limit, query);
 
     let stdout = run_ytdlp_with_retry(|| {
@@ -394,7 +394,7 @@ pub async fn search_with_ytdlp(
 /// `build_args` is called fresh on every attempt so that a rotating proxy
 /// (see `ProxyRotator`) can pick a different upstream IP on retry instead of
 /// repeating the same request that just got rate-limited.
-async fn run_ytdlp_with_retry<F>(mut build_args: F) -> SoundgnomeResult<Vec<u8>>
+async fn run_ytdlp_with_retry<F>(mut build_args: F) -> SoundomeResult<Vec<u8>>
 where
     F: FnMut() -> Vec<String>,
 {
@@ -454,7 +454,7 @@ fn is_transient_error(stderr: &str) -> bool {
 
 /// Spawn `yt-dlp` with the given args and return its captured stdout.
 /// Maps a non-zero exit code to `Error::ExitCode` carrying the captured stderr.
-async fn run_ytdlp(args: &[String]) -> SoundgnomeResult<Vec<u8>> {
+async fn run_ytdlp(args: &[String]) -> SoundomeResult<Vec<u8>> {
     let mut child = Command::new("yt-dlp")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

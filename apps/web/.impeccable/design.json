@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-10-08T00:00:00Z",
-  "title": "Design System: Soundgnome",
+  "title": "Design System: Soundome",
   "extensions": {
     "colorMeta": {
       "night-ground": {
@@ -419,7 +419,7 @@
   ],
   "narrative": {
     "northStar": "The Instrument Panel",
-    "overview": "Soundgnome is a music library that reads like a well-made instrument panel, not a streaming storefront. Retro yet professional, clean: a bare ground (pure black at night, white paper by day), hairline alpha rules carrying all structure, data set in Geist Mono, and pixel art as the only ornament. Every missing cover becomes a deterministic pixel sprite; every icon sits on a 24-unit pixel grid.\n\nDensity is operational: thousands of items in virtualized grids, two columns on a phone, six on desktop, with state readable at a glance (amber needs review, cyan is running or playing). The system refuses the category default: no glossy gradient cards, no blurred glass, no rounded pills.",
+    "overview": "Soundome is a music library that reads like a well-made instrument panel, not a streaming storefront. Retro yet professional, clean: a bare ground (pure black at night, white paper by day), hairline alpha rules carrying all structure, data set in Geist Mono, and pixel art as the only ornament. Every missing cover becomes a deterministic pixel sprite; every icon sits on a 24-unit pixel grid.\n\nDensity is operational: thousands of items in virtualized grids, two columns on a phone, six on desktop, with state readable at a glance (amber needs review, cyan is running or playing). The system refuses the category default: no glossy gradient cards, no blurred glass, no rounded pills.",
     "keyCharacteristics": [
       "Black/white ground with near-black/near-white surfaces and alpha hairlines.",
       "Geist for the interface, Geist Mono for counts, durations, dates, and small uppercase control labels.",

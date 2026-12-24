@@ -16,7 +16,7 @@ use std::path::Path;
 
 use config::Config;
 use serde::{Deserialize, Serialize};
-use shared::{errors::Error, http::HttpClientBuilder, types::SoundgnomeResult};
+use shared::{errors::Error, http::HttpClientBuilder, types::SoundomeResult};
 
 const API_ROOT: &str = "https://ws.audioscrobbler.com/2.0/";
 const AUTH_URL: &str = "https://www.last.fm/api/auth/";
@@ -34,7 +34,7 @@ pub fn stored_credentials() -> Option<Credentials> {
     serde_json::from_str(&raw).ok()
 }
 
-pub fn store_credentials(api_key: &str, api_secret: &str) -> SoundgnomeResult<()> {
+pub fn store_credentials(api_key: &str, api_secret: &str) -> SoundomeResult<()> {
     let creds = Credentials {
         api_key: api_key.trim().to_string(),
         api_secret: api_secret.trim().to_string(),
@@ -49,11 +49,11 @@ pub fn store_credentials(api_key: &str, api_secret: &str) -> SoundgnomeResult<()
         .map_err(|e| Error::Custom(format!("Failed to store Last.fm credentials: {e}")))
 }
 
-pub fn clear_credentials() -> SoundgnomeResult<()> {
+pub fn clear_credentials() -> SoundomeResult<()> {
     remove_if_exists(&Config::get().lastfm_credentials_path())
 }
 
-fn creds_or_err() -> SoundgnomeResult<Credentials> {
+fn creds_or_err() -> SoundomeResult<Credentials> {
     stored_credentials().ok_or_else(|| Error::Custom("Last.fm API credentials are not set".into()))
 }
 
@@ -70,17 +70,17 @@ pub fn stored_session() -> Option<Session> {
     serde_json::from_str(&raw).ok()
 }
 
-fn store_session(session: &Session) -> SoundgnomeResult<()> {
+fn store_session(session: &Session) -> SoundomeResult<()> {
     let json = serde_json::to_string(session)?;
     write_private(&Config::get().lastfm_session_path(), &json)
         .map_err(|e| Error::Custom(format!("Failed to store Last.fm session: {e}")))
 }
 
-pub fn clear_session() -> SoundgnomeResult<()> {
+pub fn clear_session() -> SoundomeResult<()> {
     remove_if_exists(&Config::get().lastfm_session_path())
 }
 
-fn session_or_err() -> SoundgnomeResult<Session> {
+fn session_or_err() -> SoundomeResult<Session> {
     stored_session().ok_or_else(|| Error::Custom("Last.fm is not connected".into()))
 }
 
@@ -102,7 +102,7 @@ fn sign(params: &BTreeMap<String, String>, secret: &str) -> String {
 // ── API calls ─────────────────────────────────────────────────────────────────
 
 /// Last.fm returns HTTP 200 even for API errors, carrying `{error, message}`.
-fn check_api_error(value: &serde_json::Value) -> SoundgnomeResult<()> {
+fn check_api_error(value: &serde_json::Value) -> SoundomeResult<()> {
     if let Some(code) = value.get("error").and_then(|e| e.as_u64()) {
         let message = value
             .get("message")
@@ -114,7 +114,7 @@ fn check_api_error(value: &serde_json::Value) -> SoundgnomeResult<()> {
 }
 
 /// `auth.getToken` — a request token the user then approves via [`authorize_url`].
-pub async fn get_token() -> SoundgnomeResult<String> {
+pub async fn get_token() -> SoundomeResult<String> {
     let creds = creds_or_err()?;
     let mut params = BTreeMap::new();
     params.insert("api_key".to_string(), creds.api_key.clone());
@@ -146,7 +146,7 @@ pub async fn get_token() -> SoundgnomeResult<String> {
 }
 
 /// The URL the user opens to approve the token.
-pub fn authorize_url(token: &str) -> SoundgnomeResult<String> {
+pub fn authorize_url(token: &str) -> SoundomeResult<String> {
     let creds = creds_or_err()?;
     Ok(format!(
         "{AUTH_URL}?api_key={}&token={}",
@@ -156,7 +156,7 @@ pub fn authorize_url(token: &str) -> SoundgnomeResult<String> {
 
 /// `auth.getSession` — exchange an approved token for a (non-expiring) session
 /// key, which is then stored.
-pub async fn get_session(token: &str) -> SoundgnomeResult<Session> {
+pub async fn get_session(token: &str) -> SoundomeResult<Session> {
     let creds = creds_or_err()?;
     let mut params = BTreeMap::new();
     params.insert("api_key".to_string(), creds.api_key.clone());
@@ -205,7 +205,7 @@ pub async fn get_session(token: &str) -> SoundgnomeResult<Session> {
 
 /// POST a signed write call (`params` excludes `format`/`api_sig`), returning the
 /// parsed JSON so the caller can inspect it.
-async fn post_signed(mut params: BTreeMap<String, String>) -> SoundgnomeResult<serde_json::Value> {
+async fn post_signed(mut params: BTreeMap<String, String>) -> SoundomeResult<serde_json::Value> {
     let creds = creds_or_err()?;
     let sig = sign(&params, &creds.api_secret);
     params.insert("api_sig".to_string(), sig);
@@ -232,7 +232,7 @@ pub async fn update_now_playing(
     track: &str,
     album: Option<&str>,
     duration: Option<u32>,
-) -> SoundgnomeResult<()> {
+) -> SoundomeResult<()> {
     let session = session_or_err()?;
     let creds = creds_or_err()?;
     let mut params = BTreeMap::new();
@@ -261,7 +261,7 @@ pub struct ScrobbleItem {
 }
 
 /// `track.scrobble` — record up to 50 plays in one signed batch.
-pub async fn scrobble(items: &[ScrobbleItem]) -> SoundgnomeResult<()> {
+pub async fn scrobble(items: &[ScrobbleItem]) -> SoundomeResult<()> {
     if items.is_empty() {
         return Ok(());
     }
@@ -286,16 +286,16 @@ pub async fn scrobble(items: &[ScrobbleItem]) -> SoundgnomeResult<()> {
 }
 
 /// `track.love` — mark a track as loved on the connected account.
-pub async fn love(artist: &str, track: &str) -> SoundgnomeResult<()> {
+pub async fn love(artist: &str, track: &str) -> SoundomeResult<()> {
     love_call("track.love", artist, track).await
 }
 
 /// `track.unlove` — remove a previously loved track (idempotent on Last.fm).
-pub async fn unlove(artist: &str, track: &str) -> SoundgnomeResult<()> {
+pub async fn unlove(artist: &str, track: &str) -> SoundomeResult<()> {
     love_call("track.unlove", artist, track).await
 }
 
-async fn love_call(method: &str, artist: &str, track: &str) -> SoundgnomeResult<()> {
+async fn love_call(method: &str, artist: &str, track: &str) -> SoundomeResult<()> {
     let session = session_or_err()?;
     let creds = creds_or_err()?;
     let mut params = BTreeMap::new();
@@ -321,7 +321,7 @@ fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     file.write_all(contents.as_bytes())
 }
 
-fn remove_if_exists(path: &Path) -> SoundgnomeResult<()> {
+fn remove_if_exists(path: &Path) -> SoundomeResult<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -2,7 +2,7 @@ use id3::TagLike;
 use shared::{
     errors::Error,
     models::{Album, Artist, Track},
-    types::SoundgnomeResult,
+    types::SoundomeResult,
 };
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 // ================================================================================================
 
 const SOUNDOME_ID_KEY: &str = "SOUNDOME_ID";
-const MP4_MEAN: &str = "com.soundgnome";
+const MP4_MEAN: &str = "com.soundome";
 const MP4_NAME: &str = "ID";
 
 // ================================================================================================
@@ -21,7 +21,7 @@ const MP4_NAME: &str = "ID";
 /**
  * Reads the tag from a file and returns a converted Track object.
  */
-pub fn get_track_from_file(file_path: &PathBuf) -> SoundgnomeResult<Track> {
+pub fn get_track_from_file(file_path: &PathBuf) -> SoundomeResult<Track> {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::probe::Probe;
 
@@ -93,7 +93,7 @@ pub fn make_thumbnail(bytes: &[u8], max_px: u32) -> Option<Vec<u8>> {
  * Also writes the SOUNDOME_ID custom tag when `track.soundome_id` is set.
  * Optionally writes cover art when `cover_bytes` is provided.
  */
-pub fn tag_file_with_track(file_path: &PathBuf, track: &Track) -> SoundgnomeResult<()> {
+pub fn tag_file_with_track(file_path: &PathBuf, track: &Track) -> SoundomeResult<()> {
     tag_file_with_track_and_cover(file_path, track, None)
 }
 
@@ -102,7 +102,7 @@ pub fn tag_file_with_track_and_cover(
     file_path: &PathBuf,
     track: &Track,
     cover_bytes: Option<&[u8]>,
-) -> SoundgnomeResult<()> {
+) -> SoundomeResult<()> {
     // Ogg carries Vorbis comments, which audiotags cannot write.
     if crate::ogg::handles(file_path) {
         return crate::ogg::tag_file(file_path, track, cover_bytes, track.soundome_id.as_deref());
@@ -157,8 +157,8 @@ pub fn tag_file_with_track_and_cover(
 /// |-----------|------------------------|
 /// | MP3 / ID3 | `TXXX:SOUNDOME_ID`     |
 /// | FLAC      | Vorbis comment         |
-/// | MP4 / M4A | `----:com.soundgnome:ID` |
-pub fn write_soundome_id_tag(file_path: &PathBuf, soundome_id: &str) -> SoundgnomeResult<()> {
+/// | MP4 / M4A | `----:com.soundome:ID` |
+pub fn write_soundome_id_tag(file_path: &PathBuf, soundome_id: &str) -> SoundomeResult<()> {
     let ext = file_path
         .extension()
         .and_then(|e| e.to_str())
@@ -203,7 +203,7 @@ pub fn read_soundome_id_from_file(file_path: &PathBuf) -> Option<String> {
 // Format-specific helpers
 // ================================================================================================
 
-fn write_soundome_id_id3(file_path: &PathBuf, soundome_id: &str) -> SoundgnomeResult<()> {
+fn write_soundome_id_id3(file_path: &PathBuf, soundome_id: &str) -> SoundomeResult<()> {
     let mut tag = id3::Tag::read_from_path(file_path).unwrap_or_else(|e| {
         tracing::warn!(
             "Could not read existing ID3 tags from {:?}, will create new tag: {}",
@@ -234,7 +234,7 @@ fn read_soundome_id_id3(file_path: &PathBuf) -> Option<String> {
     value
 }
 
-fn write_soundome_id_flac(file_path: &PathBuf, soundome_id: &str) -> SoundgnomeResult<()> {
+fn write_soundome_id_flac(file_path: &PathBuf, soundome_id: &str) -> SoundomeResult<()> {
     let mut tag = metaflac::Tag::read_from_path(file_path)
         .map_err(|e| Error::Custom(format!("Failed to read FLAC tags: {}", e)))?;
 
@@ -255,7 +255,7 @@ fn read_soundome_id_flac(file_path: &PathBuf) -> Option<String> {
         .cloned()
 }
 
-fn write_soundome_id_mp4(file_path: &PathBuf, soundome_id: &str) -> SoundgnomeResult<()> {
+fn write_soundome_id_mp4(file_path: &PathBuf, soundome_id: &str) -> SoundomeResult<()> {
     let mut tag = mp4ameta::Tag::read_from_path(file_path)
         .map_err(|e| Error::Custom(format!("Failed to read MP4 tags: {}", e)))?;
 
@@ -325,7 +325,7 @@ fn apply_track_to_tag(tag: &mut lofty::tag::Tag, track: &Track) {
         tag.set_disk(disc_number as u32);
     }
 
-    tag.set_comment("Downloaded by Soundgnome\n---".to_string());
+    tag.set_comment("Downloaded by Soundome\n---".to_string());
 }
 
 /// Split a raw artist string on the standard multi-artist tag delimiters (`/` for

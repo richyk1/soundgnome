@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use diesel::SqliteConnection;
-use shared::{models::SyncSchedule, types::SoundgnomeResult};
+use shared::{models::SyncSchedule, types::SoundomeResult};
 
 use crate::{ports::repositories::SyncScheduleRepository, schedule::calculate_next_run};
 
@@ -14,7 +14,7 @@ impl SyncScheduleService {
         Self { repo }
     }
 
-    pub fn get_all(&self, conn: &mut SqliteConnection) -> SoundgnomeResult<Vec<SyncSchedule>> {
+    pub fn get_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<SyncSchedule>> {
         self.repo.get_all(conn)
     }
 
@@ -22,7 +22,7 @@ impl SyncScheduleService {
         &self,
         conn: &mut SqliteConnection,
         id: i32,
-    ) -> SoundgnomeResult<SyncSchedule> {
+    ) -> SoundomeResult<SyncSchedule> {
         self.repo.get_by_id(conn, id)
     }
 
@@ -33,7 +33,7 @@ impl SyncScheduleService {
         label: Option<String>,
         interval_seconds: Option<i32>,
         cron_expression: Option<String>,
-    ) -> SoundgnomeResult<SyncSchedule> {
+    ) -> SoundomeResult<SyncSchedule> {
         let now = chrono::Utc::now().naive_utc();
         let next_run = calculate_next_run(now, interval_seconds, cron_expression.as_deref())?;
         let schedule = SyncSchedule {
@@ -55,19 +55,19 @@ impl SyncScheduleService {
         conn: &mut SqliteConnection,
         id: i32,
         schedule: &SyncSchedule,
-    ) -> SoundgnomeResult<SyncSchedule> {
+    ) -> SoundomeResult<SyncSchedule> {
         self.repo.update(conn, id, schedule)
     }
 
-    pub fn delete(&self, conn: &mut SqliteConnection, id: i32) -> SoundgnomeResult<()> {
+    pub fn delete(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
         self.repo.delete(conn, id)
     }
 
-    pub fn get_due(&self, conn: &mut SqliteConnection) -> SoundgnomeResult<Vec<SyncSchedule>> {
+    pub fn get_due(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<SyncSchedule>> {
         self.repo.get_due(conn)
     }
 
-    pub fn mark_ran(&self, conn: &mut SqliteConnection, id: i32) -> SoundgnomeResult<()> {
+    pub fn mark_ran(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
         self.repo.mark_ran(conn, id)
     }
 }

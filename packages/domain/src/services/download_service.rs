@@ -13,7 +13,7 @@ use shared::models::ReferenceType;
 use shared::{
     errors::Error,
     models::{Album, AlbumType, Artist, Platform, Playlist, Reference, TaskTrackValidation, Track},
-    types::SoundgnomeResult,
+    types::SoundomeResult,
     utils::enums::Match,
     utils::fs::sanitize_filename,
 };
@@ -304,7 +304,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         task_id: Option<i32>,
-    ) -> SoundgnomeResult<ArtworkBackfillSummary> {
+    ) -> SoundomeResult<ArtworkBackfillSummary> {
         let tracks = self.track_service.get_all_finalized(conn)?;
         let total = tracks.len();
         let mut s = ArtworkBackfillSummary {
@@ -444,7 +444,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         task_id: Option<i32>,
-    ) -> SoundgnomeResult<FingerprintBackfillSummary> {
+    ) -> SoundomeResult<FingerprintBackfillSummary> {
         let tracks = self.track_service.get_all_finalized(conn)?;
         let total = tracks.len();
         let mut s = FingerprintBackfillSummary {
@@ -555,7 +555,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         apply: bool,
         loose: bool,
-    ) -> SoundgnomeResult<DedupeReport> {
+    ) -> SoundomeResult<DedupeReport> {
         use std::collections::HashMap;
 
         // Stored fingerprints, keyed by track id (one query for the whole library).
@@ -801,7 +801,7 @@ impl DownloadService {
         &self,
         url: &str,
         conn: &mut SqliteConnection,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         // Strip tracking/share query params (e.g. `si`, `utm_*`) so two submissions
         // of the same link that only differ by tracking noise dedupe correctly
         // against the `external_url` check right below.
@@ -941,7 +941,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         task_id: Option<i32>,
         cancel_flag: Option<Arc<AtomicBool>>,
-    ) -> SoundgnomeResult<Vec<Track>> {
+    ) -> SoundomeResult<Vec<Track>> {
         // Strip tracking/share query params so two syncs of "the same" playlist
         // link (e.g. with vs without `?si=...&utm_source=...`) curate to the same
         // `source_url` instead of `PlaylistService::upsert` creating a duplicate
@@ -1178,7 +1178,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         task_id: Option<i32>,
         cancel_flag: Option<Arc<AtomicBool>>,
-    ) -> SoundgnomeResult<Vec<Track>> {
+    ) -> SoundomeResult<Vec<Track>> {
         // Strip tracking/share query params for consistency with the other
         // `*_from_url` entry points (see `sync_playlist_from_url`).
         let curated_url = curate_source_url(url);
@@ -1338,7 +1338,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         task_id: Option<i32>,
         cancel_flag: Option<Arc<AtomicBool>>,
-    ) -> SoundgnomeResult<Vec<Track>> {
+    ) -> SoundomeResult<Vec<Track>> {
         // Strip tracking/share query params for consistency with the other
         // `*_from_url` entry points (see `sync_playlist_from_url`).
         let curated_url = curate_source_url(url);
@@ -1502,7 +1502,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         ingest_dir: &Path,
         task_id: i32,
-    ) -> SoundgnomeResult<usize> {
+    ) -> SoundomeResult<usize> {
         let audio_extensions = ["mp3", "flac", "m4a", "mp4", "aac", "ogg", "opus", "wav"];
 
         // When ingesting the shared server dir, skip the `_uploads` staging subtree:
@@ -1556,7 +1556,7 @@ impl DownloadService {
         let mut inflight: std::collections::VecDeque<(
             usize,
             PathBuf,
-            tokio::task::JoinHandle<SoundgnomeResult<PreparedIngest>>,
+            tokio::task::JoinHandle<SoundomeResult<PreparedIngest>>,
         )> = std::collections::VecDeque::new();
         let mut next_idx = 0usize;
         while next_idx < files.len() && inflight.len() < concurrency {
@@ -1666,7 +1666,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         file_path: &Path,
-    ) -> SoundgnomeResult<(Track, IngestOutcome)> {
+    ) -> SoundomeResult<(Track, IngestOutcome)> {
         let prepared = prepare_ingest_file(file_path)?;
         self.commit_ingest(conn, prepared).await
     }
@@ -1684,7 +1684,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         prepared: PreparedIngest,
-    ) -> SoundgnomeResult<(Track, IngestOutcome)> {
+    ) -> SoundomeResult<(Track, IngestOutcome)> {
         let PreparedIngest {
             mut track,
             file_path,
@@ -1804,7 +1804,7 @@ impl DownloadService {
     /// The staged filename is prefixed with a UUID to guarantee uniqueness even when
     /// multiple files share the same original name (e.g. two different `track.mp3`
     /// from different ingest sessions).
-    fn stage_local_file(&self, source: &Path) -> SoundgnomeResult<PathBuf> {
+    fn stage_local_file(&self, source: &Path) -> SoundomeResult<PathBuf> {
         let staging_dir = PathBuf::from(&Config::get().general.temp_download_dir);
         std::fs::create_dir_all(&staging_dir)
             .map_err(|e| Error::Custom(format!("Could not create staging dir: {e}")))?;
@@ -1834,7 +1834,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         id: i32,
-    ) -> SoundgnomeResult<Vec<tagger::enricher::MatchCandidate>> {
+    ) -> SoundomeResult<Vec<tagger::enricher::MatchCandidate>> {
         let track = self.track_service.get_by_id(conn, id)?;
         let candidates = tagger::enricher::get_candidates_for_track(&track).await;
         Ok(candidates)
@@ -1850,7 +1850,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         id: i32,
         patch: ValidationPatch,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         // 1. Load current track from DB
         let mut track = self.track_service.get_by_id(conn, id)?;
 
@@ -1989,7 +1989,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         id: i32,
-    ) -> SoundgnomeResult<Vec<tagger::enricher::MatchCandidate>> {
+    ) -> SoundomeResult<Vec<tagger::enricher::MatchCandidate>> {
         let track = self.track_service.get_by_id(conn, id)?;
         let results = downloader::search_youtube_candidates(&track).await?;
 
@@ -2034,7 +2034,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         artist_id: i32,
-    ) -> SoundgnomeResult<Option<Artist>> {
+    ) -> SoundomeResult<Option<Artist>> {
         let mut artist = self.artist_service.get_by_id(conn, artist_id)?;
         let fetcher = Fetcher::new().await;
 
@@ -2075,7 +2075,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         album_id: i32,
-    ) -> SoundgnomeResult<Option<Album>> {
+    ) -> SoundomeResult<Option<Album>> {
         let mut album = self.album_service.get_by_id(conn, album_id)?;
         let fetcher = Fetcher::new().await;
 
@@ -2162,7 +2162,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         track: Track,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         let mut track = track;
 
         // Step 1: Enrich metadata
@@ -2329,7 +2329,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         track: &mut Track,
         for_ingest: bool,
-    ) -> SoundgnomeResult<(bool, Option<Track>)> {
+    ) -> SoundomeResult<(bool, Option<Track>)> {
         // Check if album/artists with same source ref url exist in DB and associate them
         let existing_album = track.album.as_ref().and_then(|a| {
             a.get_source()
@@ -2433,7 +2433,7 @@ impl DownloadService {
     /// Returns the downloaded track with updated references and file_path
     /// Searches for the best download URL and downloads the track to the staging folder.
     /// The staging path is stored in `track.file_path`.
-    async fn download_track(&self, track: &mut Track) -> SoundgnomeResult<PathBuf> {
+    async fn download_track(&self, track: &mut Track) -> SoundomeResult<PathBuf> {
         // Get the best download URL
         let provider_ref = downloader::search(track).await?;
         tracing::info!(
@@ -2468,7 +2468,7 @@ impl DownloadService {
     /// `Platform::Spotify` branch) instead of immediately requiring manual YouTube selection.
     ///
     /// The track's `Source` reference is left untouched — SoundCloud is still where the user
-    /// asked Soundgnome to import from. Only the resolved `Provider` reference and staged
+    /// asked Soundome to import from. Only the resolved `Provider` reference and staged
     /// `file_path` are attached, and only on success.
     ///
     /// Returns `Some(path)` when the fallback download succeeded. Returns `None` when there is
@@ -2628,7 +2628,7 @@ impl DownloadService {
         mut existing_track: Track,
         track: &Track,
         file_path: &Path,
-    ) -> SoundgnomeResult<(Track, IngestOutcome)> {
+    ) -> SoundomeResult<(Track, IngestOutcome)> {
         tracing::info!(
             "Ingest: duplicate of existing track {}, comparing quality",
             existing_track.display()
@@ -2680,7 +2680,7 @@ impl DownloadService {
         &self,
         track: &mut Track,
         file_path: &Path,
-    ) -> SoundgnomeResult<()> {
+    ) -> SoundomeResult<()> {
         // Assign a SOUNDOME_ID if the track does not already have one.
         if track.soundome_id.is_none() {
             track.soundome_id = Some(Uuid::new_v4().to_string());
@@ -2733,7 +2733,7 @@ impl DownloadService {
         &self,
         old_track: &Track,
         new_track: &mut Track,
-    ) -> SoundgnomeResult<bool> {
+    ) -> SoundomeResult<bool> {
         // Check if the track has a file to update
         let mut file_path = match &old_track.file_path {
             Some(path) => path.clone(),
@@ -2849,7 +2849,7 @@ impl DownloadService {
     /// broken, resyncable entry rather than a validation candidate. Staged
     /// (`needs_validation`) rows and rows still pointing at cleaned-up staging
     /// files are excluded.
-    pub fn list_missing_files(&self, conn: &mut SqliteConnection) -> SoundgnomeResult<Vec<Track>> {
+    pub fn list_missing_files(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>> {
         Ok(self
             .track_service
             .get_all_finalized(conn)?
@@ -2872,7 +2872,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         existing: Track,
         mut track: Track,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         let new_is_better = self.track_service.is_better_quality(&existing, &track);
 
         let discarded = if new_is_better {
@@ -2909,7 +2909,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         track: &Track,
-    ) -> SoundgnomeResult<Track> {
+    ) -> SoundomeResult<Track> {
         let inserted_track = self.track_service.create_or_update(conn, track)?;
         tracing::info!("Saved track in the database");
         Ok(inserted_track)
@@ -2936,7 +2936,7 @@ impl DownloadService {
 
 /// Stream a file through SHA-256 and return the lowercase hex digest. Used to
 /// detect byte-identical re-uploads during ingest.
-fn sha256_file(path: &Path) -> SoundgnomeResult<String> {
+fn sha256_file(path: &Path) -> SoundomeResult<String> {
     let mut file = std::fs::File::open(path)
         .map_err(|e| Error::Custom(format!("Failed to open {path:?}: {e}")))?;
     let mut hasher = Sha256::new();
@@ -2970,7 +2970,7 @@ struct PreparedIngest {
 /// Pure, blocking per-file work: read tags, infer the track number, hash the raw
 /// bytes, and compute the acoustic fingerprint. No DB, no network — safe to run
 /// on a blocking thread so many files decode at once.
-fn prepare_ingest_file(file_path: &Path) -> SoundgnomeResult<PreparedIngest> {
+fn prepare_ingest_file(file_path: &Path) -> SoundomeResult<PreparedIngest> {
     let mut track = tagger::file::get_track_from_file(&file_path.to_path_buf())
         .map_err(|e| Error::Custom(format!("Failed to read audio tags: {e}")))?;
     if track.track_number.is_none() {
@@ -3065,7 +3065,7 @@ const METADATA_DEDUP_DURATION_SECS: i32 = 20;
 /// Decode `path` to 44.1 kHz stereo PCM via ffmpeg and compute its Chromaprint
 /// acoustic fingerprint. Decoding leans on the ffmpeg binary already required for
 /// downloads, so every ingestable format (opus, m4a, ...) is handled uniformly.
-fn compute_fingerprint(path: &Path) -> SoundgnomeResult<Vec<u32>> {
+fn compute_fingerprint(path: &Path) -> SoundomeResult<Vec<u32>> {
     let output = std::process::Command::new("ffmpeg")
         .args([
             "-hide_banner",

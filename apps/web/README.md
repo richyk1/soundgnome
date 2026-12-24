@@ -1,6 +1,6 @@
-# Soundgnome web app
+# Soundome web app
 
-This package contains the Svelte admin interface for Soundgnome.
+This package contains the Svelte admin interface for Soundome.
 
 ## Responsibilities
 
@@ -13,7 +13,7 @@ This package contains the Svelte admin interface for Soundgnome.
 
 ## Runtime model
 
-- Development: Vite serves the SPA on `http://localhost:5173` and proxies API traffic to Rocket. Set `SOUNDGNOME_API_URL` when Rocket runs on a different host or port.
+- Development: Vite serves the SPA on `http://localhost:5173` and proxies API traffic to Rocket. Set `SOUNDOME_API_URL` when Rocket runs on a different host or port.
 - Production build: static assets are emitted into `data/web/` and served by the Rocket server.
 - PWA: static assets are precached, but navigations and API calls remain network-only to preserve authentication.
 

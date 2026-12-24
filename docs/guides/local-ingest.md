@@ -1,6 +1,6 @@
 # Local file ingest
 
-If you already have audio files on disk, Soundgnome can import them into your library: it reads the existing tags, enriches the metadata, deduplicates against what you already have, re-tags consistently, and moves the file into the `Artist/Album/Track` layout.
+If you already have audio files on disk, Soundome can import them into your library: it reads the existing tags, enriches the metadata, deduplicates against what you already have, re-tags consistently, and moves the file into the `Artist/Album/Track` layout.
 
 ## How it works
 
@@ -67,12 +67,12 @@ This starts a background task. Monitor progress in the Tasks tab.
 GET /api/library/ingest/files
 ```
 
-Returns a list of audio files with their currently embedded tags — useful for checking what Soundgnome will read before committing.
+Returns a list of audio files with their currently embedded tags — useful for checking what Soundome will read before committing.
 
 ### From the CLI
 
 ```bash
-soundgnome ingest /path/to/track.flac
+soundome ingest /path/to/track.flac
 ```
 
 The server must be running. The file is sent via the API.
@@ -98,7 +98,7 @@ ingest_metadata_providers = ["musicbrainz", "spotify", "bandcamp"]
 
 ## Deduplication during ingest
 
-If a track already in your library matches the incoming file by title and artist similarity, Soundgnome compares the audio quality of both files. The better file is kept; the other is discarded. References (source and metadata URLs) are merged rather than overwritten.
+If a track already in your library matches the incoming file by title and artist similarity, Soundome compares the audio quality of both files. The better file is kept; the other is discarded. References (source and metadata URLs) are merged rather than overwritten.
 
 This means you can safely ingest a folder of tracks without worrying about creating duplicates — if you already have a higher-quality version, the ingest will keep yours.
 
@@ -108,16 +108,16 @@ Tracks successfully ingested appear in the **Library** tab immediately. Tracks t
 
 ## Library scan (reconcile files vs database)
 
-If you have moved, renamed, or deleted files outside of Soundgnome, the scan command reconciles the filesystem with the database:
+If you have moved, renamed, or deleted files outside of Soundome, the scan command reconciles the filesystem with the database:
 
 ```bash
-soundgnome scan
+soundome scan
 ```
 
 Or with a dry run to see what would change without modifying anything:
 
 ```bash
-soundgnome scan --dry-run
+soundome scan --dry-run
 ```
 
 The scan uses the `SOUNDOME_ID` custom tag (written into every file at finalization) to recognise files even if they have been moved. It reports each file as one of:
@@ -130,6 +130,6 @@ The scan uses the `SOUNDOME_ID` custom tag (written into every file at finalizat
 | `missing` | Database row exists but file not found anywhere |
 | `orphan` | File has a `SOUNDOME_ID` but no matching database row |
 | `legacy_match` | Matched via MusicBrainz ID only (no `SOUNDOME_ID` tag yet) |
-| `unmanaged` | File in the library directory, unknown to Soundgnome |
+| `unmanaged` | File in the library directory, unknown to Soundome |
 
-Unmanaged files can be imported using `soundgnome ingest` or `POST /api/library/ingest`.
+Unmanaged files can be imported using `soundome ingest` or `POST /api/library/ingest`.
