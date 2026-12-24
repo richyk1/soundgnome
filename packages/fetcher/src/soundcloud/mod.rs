@@ -1,5 +1,4 @@
 pub mod auth;
-
 mod mappers;
 
 use ai::AIBackend;
@@ -22,14 +21,8 @@ use shared::{
 
 use crate::Source;
 
-/// Hard stop for likes pagination. At 50 entries per page this covers 50k
-/// likes, well past any real account, and prevents an unbounded loop if
-/// SoundCloud ever returns a self-referential `next_href`.
 const MAX_LIKES_PAGES: u32 = 1000;
 
-/// Pull the opaque pagination cursor out of a `next_href` returned by
-/// api-v2. The value is percent-encoded in the URL and must be handed back
-/// decoded, since the client re-encodes query parameters itself.
 fn next_cursor(next_href: &str) -> Option<String> {
     reqwest::Url::parse(next_href)
         .ok()?
@@ -43,19 +36,12 @@ pub struct Soundcloud {
     client: SoundCloudClient,
 }
 
-/// A liked track plus the extras SoundCloud only exposes on the like feed.
 pub struct LikedTrack {
     pub track: Track,
-    /// Peaks JSON for the SoundCloud waveform, ready to fetch from the browser.
     pub waveform_url: Option<String>,
 }
 
 impl Soundcloud {
-    /// Maximum number of tracks sent to the AI in a single curation request.
-    /// Keeping this small helps the model maintain track boundaries and avoids
-    /// "leaking" artist names across unrelated tracks in the same batch.
-    const AI_CLEANUP_BATCH_SIZE: usize = 10;
-
     const TRACK_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)(?:[a-z0-9\-_]{1,25}))\/(?:(?:(?!sets|playlist|stats|settings|logout|notifications|you|messages)(?:[a-z0-9\-_]{1,100}))(?:\/s\-[a-zA-Z0-9\-_]{1,10})?)(?:\?.*)?$";
     const PLAYLIST_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)[a-z0-9\-_]{1,25})\/sets\/[a-z0-9\-_]{1,100}(?:\?.*)?$";
     const ARTIST_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)[a-z0-9\-_]{1,25})\/?(?:\?.*)?$";
@@ -66,9 +52,6 @@ impl Soundcloud {
     }
 
     pub async fn new() -> SoundomeResult<Self> {
-        // The stored session token is what makes private endpoints such as
-        // "my likes" reachable; without it the client stays anonymous and those
-        // return 401.
         let auth_token = auth::stored_token();
         if auth_token.is_some() {
             tracing::debug!("SoundCloud client using stored session token");
@@ -92,13 +75,8 @@ impl Soundcloud {
         Ok(Self { client })
     }
 
-    /// SoundCloud's own URL for the signed-in user's likes. Treating it as a
-    /// playlist URL means the whole existing sync pipeline (tasks, schedules,
-    /// progress, M3U8 export) works on likes with no new plumbing.
     pub const LIKES_URL: &'static str = "https://soundcloud.com/you/likes";
 
-    /// True for the likes pseudo-playlist, in the few spellings a user might
-    /// paste (with or without scheme, `www.`, trailing slash, or query).
     pub fn is_likes_url(url: &str) -> bool {
         let trimmed = Self::sanitize_url(url)
             .trim_end_matches('/')
@@ -113,16 +91,12 @@ impl Soundcloud {
         )
     }
 
-    /// The liked tracks as domain models, without touching the database or
-    /// downloading anything. Backs the read-only Likes view.
     pub async fn list_liked_tracks(&self) -> Result<Vec<LikedTrack>, Error> {
         Ok(self
             .get_all_liked_tracks()
             .await?
             .into_iter()
             .map(|basic_track| {
-                // SoundCloud precomputes the waveform and serves the peaks from
-                // a public CDN, so the UI can draw it without decoding audio.
                 let waveform_url =
                     Some(basic_track.track.waveform_url.clone()).filter(|url| !url.is_empty());
                 LikedTrack {
@@ -133,12 +107,6 @@ impl Soundcloud {
             .collect())
     }
 
-    /// Resolve a playable audio URL for a track, for preview only.
-    ///
-    /// SoundCloud advertises several transcodings per track; the `progressive`
-    /// MP3 is the only one a plain `<audio>` element can play (the rest are
-    /// HLS). Its URL is not the stream itself but an indirection that returns a
-    /// short-lived signed CDN link, so callers must expect it to expire.
     pub async fn resolve_stream_url(&self, track_id: u64) -> Result<String, Error> {
         let raw = self
             .client
@@ -163,14 +131,9 @@ impl Soundcloud {
             .and_then(|t| t.get("url"))
             .and_then(|u| u.as_str())
             .ok_or_else(|| {
-                // Usually means the track is preview-only, geo-blocked, or
-                // DRM-protected: it has HLS transcodings but no progressive one.
                 Error::NotFound(format!("playable stream for SoundCloud track {}", track_id))
             })?;
 
-        // The advertised transcoding URL is absolute, but the client prepends
-        // its own API base and appends the `client_id` the media endpoint
-        // requires, so hand it just the path.
         let path = reqwest::Url::parse(transcoding_url)
             .map_err(|e| Error::Internal(format!("Unusable transcoding URL: {}", e)))?
             .path()
@@ -188,11 +151,6 @@ impl Soundcloud {
             .ok_or_else(|| Error::NotFound(format!("signed stream URL for track {}", track_id)))
     }
 
-    /// Every track the signed-in user has liked, newest first.
-    ///
-    /// Liked *playlists* also appear in this feed and are skipped: expanding
-    /// them would silently pull in hundreds of tracks the user never liked
-    /// individually.
     async fn get_all_liked_tracks(&self) -> Result<Vec<BasicTrack>, Error> {
         if auth::stored_token().is_none() {
             return Err(Error::Custom(
@@ -210,9 +168,6 @@ impl Soundcloud {
         let user_id = me.user.id;
 
         let limit = 50u32;
-        // The likes feed is cursor paginated: `offset` is an opaque token
-        // handed back in `next_href`, not a row count. Numeric offsets are
-        // rejected outright with a 400.
         let mut cursor: Option<String> = None;
         let mut page = 0u32;
         let mut liked: Vec<BasicTrack> = Vec::new();
@@ -239,7 +194,6 @@ impl Soundcloud {
                 Some(items) if !items.is_empty() => items.clone(),
                 _ => break,
             };
-            // Each entry is `{created_at, kind, track | playlist}`.
             for item in items {
                 let Some(track_value) = item.get("track") else {
                     skipped_playlists += 1;
@@ -251,15 +205,10 @@ impl Soundcloud {
                             liked.push(track);
                         }
                     }
-                    // One unusual entry must not abort a 600-track sync.
                     Err(e) => tracing::warn!("Skipping unreadable liked track: {}", e),
                 }
             }
 
-            // A short page does NOT mean the end: SoundCloud filters deleted and
-            // private entries server side after slicing, so pages routinely come
-            // back under `limit` with more still to come. `next_href` is the only
-            // reliable terminator.
             match json
                 .get("next_href")
                 .and_then(|v| v.as_str())
@@ -293,6 +242,22 @@ impl Soundcloud {
     // Utils
     // =================
 
+    /// Extracts the `offset` query parameter from a `next_href` pagination URL.
+    ///
+    /// SoundCloud's `linked_partitioning=1` collections use an *opaque cursor*
+    /// (e.g. `2026-03-13T00:49:46.000Z,tracks,00000000002282757278`) as the
+    /// `offset` value, not a plain integer. Manually incrementing a numeric
+    /// offset does not paginate correctly — the only reliable way to fetch the
+    /// next page is to reuse the cursor SoundCloud gives back in `next_href`.
+    fn extract_cursor_from_next_href(next_href: &str) -> Option<String> {
+        reqwest::Url::parse(next_href).ok().and_then(|parsed| {
+            parsed
+                .query_pairs()
+                .find(|(key, _)| key == "offset")
+                .map(|(_, value)| value.into_owned())
+        })
+    }
+
     /// Fetch all tracks for a user with pagination (the default API only returns one page).
     /// Also fetches tracks from the user's albums since those are not included in `/tracks`.
     async fn get_all_user_tracks(&self, url: &str) -> Result<Vec<BasicTrack>, Error> {
@@ -307,23 +272,23 @@ impl Soundcloud {
         let mut all_tracks: Vec<BasicTrack> = Vec::new();
         let mut seen_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
 
-        // 1. Fetch direct uploads (singles) with pagination
+        // 1. Fetch direct uploads (singles) with cursor-based pagination
         let limit = 50u32;
-        let mut offset = 0u32;
+        let mut cursor: Option<String> = None;
 
         loop {
             let uri = format!("/users/{}/tracks", user_id);
             let mut query = std::collections::HashMap::new();
             query.insert("limit".to_string(), limit.to_string());
-            query.insert("offset".to_string(), offset.to_string());
             query.insert("linked_partitioning".to_string(), "1".to_string());
+            if let Some(ref c) = cursor {
+                query.insert("offset".to_string(), c.clone());
+            }
 
-            let result = self.client.api_get(&uri, query).await.map_err(|e| {
-                Error::Network(format!(
-                    "Failed to fetch user tracks page at offset {}: {}",
-                    offset, e
-                ))
-            })?;
+            let result =
+                self.client.api_get(&uri, query).await.map_err(|e| {
+                    Error::Network(format!("Failed to fetch user tracks page: {}", e))
+                })?;
 
             let json: serde_json::Value = serde_json::from_str(&result)
                 .map_err(|e| Error::Internal(format!("Failed to parse tracks response: {}", e)))?;
@@ -337,23 +302,20 @@ impl Soundcloud {
                 _ => break,
             };
 
-            let page_len = page_tracks.len();
             for track in page_tracks {
                 if seen_ids.insert(track.track.id) {
                     all_tracks.push(track);
                 }
             }
 
-            if page_len < limit as usize {
-                break;
+            // Follow the cursor SoundCloud gives us rather than assuming a page
+            // is "last" just because it returned fewer than `limit` items —
+            // pages can legitimately be short while more pages remain.
+            let next_href = json.get("next_href").and_then(|v| v.as_str());
+            match next_href.and_then(Self::extract_cursor_from_next_href) {
+                Some(next_cursor) => cursor = Some(next_cursor),
+                None => break,
             }
-
-            let has_next = json.get("next_href").and_then(|v| v.as_str()).is_some();
-            if !has_next {
-                break;
-            }
-
-            offset += limit;
         }
 
         tracing::info!(
@@ -362,21 +324,22 @@ impl Soundcloud {
         );
 
         // 2. Fetch tracks from the user's albums (these are not included in /tracks)
-        let mut album_offset = 0u32;
+        let mut album_cursor: Option<String> = None;
 
         loop {
             let uri = format!("/users/{}/albums", user_id);
             let mut query = std::collections::HashMap::new();
             query.insert("limit".to_string(), limit.to_string());
-            query.insert("offset".to_string(), album_offset.to_string());
             query.insert("linked_partitioning".to_string(), "1".to_string());
+            if let Some(ref c) = album_cursor {
+                query.insert("offset".to_string(), c.clone());
+            }
 
-            let result = self.client.api_get(&uri, query).await.map_err(|e| {
-                Error::Network(format!(
-                    "Failed to fetch user albums at offset {}: {}",
-                    album_offset, e
-                ))
-            })?;
+            let result = self
+                .client
+                .api_get(&uri, query)
+                .await
+                .map_err(|e| Error::Network(format!("Failed to fetch user albums: {}", e)))?;
 
             let json: serde_json::Value = serde_json::from_str(&result)
                 .map_err(|e| Error::Internal(format!("Failed to parse albums response: {}", e)))?;
@@ -386,8 +349,6 @@ impl Soundcloud {
                 Some(items) if !items.is_empty() => items.clone(),
                 _ => break,
             };
-
-            let page_len = albums.len();
 
             for album_value in &albums {
                 // Each album has a "tracks" array with track objects
@@ -410,16 +371,11 @@ impl Soundcloud {
                 }
             }
 
-            if page_len < limit as usize {
-                break;
+            let next_href = json.get("next_href").and_then(|v| v.as_str());
+            match next_href.and_then(Self::extract_cursor_from_next_href) {
+                Some(next_cursor) => album_cursor = Some(next_cursor),
+                None => break,
             }
-
-            let has_next = json.get("next_href").and_then(|v| v.as_str()).is_some();
-            if !has_next {
-                break;
-            }
-
-            album_offset += limit;
         }
 
         tracing::info!(
@@ -463,12 +419,11 @@ impl Soundcloud {
                 return Ok(());
             }
         };
-
         let prompt = ai::prompts::clean_track_title_and_artist_name(false)?;
 
         // Process in small chunks to avoid token limit issues, reduce timeout risk, and
         // prevent the AI from confusing/leaking artist names across unrelated tracks.
-        let chunk_size = Self::AI_CLEANUP_BATCH_SIZE;
+        let chunk_size = Config::get().ai.cleanup_batch_size.max(1);
         let mut i = 0;
 
         while i < tracks.len() {
@@ -555,23 +510,7 @@ impl Soundcloud {
                 };
 
                 chunk[idx].title = processed.title.clone();
-                chunk[idx].artists = final_artists
-                    .iter()
-                    .enumerate()
-                    .map(|(j, name)| Artist {
-                        id: None,
-                        name: name.clone(),
-                        icon: chunk[idx]
-                            .artists
-                            .get(j)
-                            .and_then(|artist| artist.icon.clone()),
-                        references: chunk[idx]
-                            .artists
-                            .get(j)
-                            .map(|artist| artist.references.clone())
-                            .unwrap_or_default(),
-                    })
-                    .collect();
+                chunk[idx].artists = Self::map_cleaned_artists(&chunk[idx].artists, &final_artists);
             }
 
             i += chunk_size;
@@ -614,6 +553,41 @@ impl Soundcloud {
             .iter()
             .any(|a| normalize_for_comparison(a).contains(&normalized_name))
     }
+
+    fn artist_names_match(left: &str, right: &str) -> bool {
+        let normalize = |value: &str| {
+            shared::utils::string::normalize_string(value).replace([' ', '_', '-'], "")
+        };
+        let left = normalize(left);
+        let right = normalize(right);
+        !left.is_empty() && left == right
+    }
+
+    fn map_cleaned_artists(original: &[Artist], cleaned_names: &[String]) -> Vec<Artist> {
+        cleaned_names
+            .iter()
+            .map(|name| {
+                // A cleaned track may contain more artists than the original uploader
+                // list. Only carry metadata when the names identify the same artist;
+                // never attach the uploader reference to a title collaborator.
+                original
+                    .iter()
+                    .find(|artist| Self::artist_names_match(&artist.name, name))
+                    .map(|artist| Artist {
+                        id: None,
+                        name: name.clone(),
+                        icon: artist.icon.clone(),
+                        references: artist.references.clone(),
+                    })
+                    .unwrap_or_else(|| Artist {
+                        id: None,
+                        name: name.clone(),
+                        icon: None,
+                        references: Vec::new(),
+                    })
+            })
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -650,6 +624,7 @@ impl Source for Soundcloud {
                 id: None,
                 name: "SoundCloud Likes".to_string(),
                 source: Platform::SoundCloud,
+                owner: None,
                 source_url: Some(Self::LIKES_URL.to_string()),
                 cover: None,
             });
@@ -664,10 +639,18 @@ impl Source for Soundcloud {
             })?;
 
         let cover = playlist.album_playlist.artwork_url.clone();
+        let owner = playlist
+            .user
+            .full_name
+            .trim()
+            .is_empty()
+            .then(|| playlist.user.username.clone())
+            .unwrap_or_else(|| playlist.user.full_name.clone());
         Ok(Playlist {
             id: None,
             name: playlist.album_playlist.title.clone(),
             source: Platform::SoundCloud,
+            owner: Some(owner),
             source_url: Some(url.to_string()),
             cover,
         })
@@ -680,8 +663,6 @@ impl Source for Soundcloud {
                 .into_iter()
                 .enumerate()
                 .map(|(i, basic_track)| {
-                    // Both flags matter: an uploader can enable downloads and
-                    // still have run out of the quota SoundCloud enforces.
                     let original_available = Some(
                         basic_track.track.downloadable && basic_track.track.has_downloads_left,
                     );
@@ -715,9 +696,6 @@ impl Source for Soundcloud {
             track,
             added_at: None,
             position: Some(i as u32),
-            // The playlist endpoint returns fully hydrated tracks, but the
-            // conversion above drops the raw flags, so treat it as unknown and
-            // let the caller probe if it cares.
             original_available: None,
         })
         .collect())
@@ -918,5 +896,29 @@ mod tests {
         // Emoji-only or whitespace-only names cannot be validated.
         assert!(!Soundcloud::artist_name_is_supported("🎵", &input));
         assert!(!Soundcloud::artist_name_is_supported("   ", &input));
+    }
+
+    #[test]
+    fn artist_reference_is_only_preserved_for_the_same_cleaned_artist() {
+        let original = vec![Artist {
+            id: None,
+            name: "SaTu".to_string(),
+            icon: None,
+            references: vec![shared::models::Reference {
+                id: None,
+                ref_type: shared::models::ReferenceType::Metadata,
+                platform: Platform::SoundCloud,
+                external_id: Some("uploader-id".to_string()),
+                external_url: None,
+            }],
+        }];
+        let cleaned = vec!["Le Mouton Noir".to_string(), "SaTu".to_string()];
+        let mapped = Soundcloud::map_cleaned_artists(&original, &cleaned);
+
+        assert!(mapped[0].references.is_empty());
+        assert_eq!(
+            mapped[1].references[0].external_id.as_deref(),
+            Some("uploader-id")
+        );
     }
 }

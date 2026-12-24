@@ -9,8 +9,8 @@ target/
 
 # node
 node_modules/
-apps/web/dev-dist/
 dist/
+dev-dist/
 
 # config
 config.toml
@@ -30,6 +30,7 @@ tmp/
 /core
 rustypipe_cache.json
 rustypipe_reports/
+*openchamber.backup
 
 # logs
 out

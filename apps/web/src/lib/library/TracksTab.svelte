@@ -10,6 +10,7 @@
   import { trackCoverSeed } from '../pixel-art';
   import { pop } from '../motion';
   import { phone } from '../viewport.svelte';
+  import { infiniteScroll } from '../utils/infiniteScroll';
 
   const player = getContext<LibraryPlayer | undefined>(LIBRARY_PLAYER);
 
@@ -65,7 +66,7 @@
           </button>
         </div>
       </div>
-      <span class="count">{lib.filteredTracks.length} track{lib.filteredTracks.length !== 1 ? 's' : ''}</span>
+      <span class="count">{lib.tracksTotal} track{lib.tracksTotal !== 1 ? 's' : ''}</span>
     {/snippet}
   </LibraryOptions>
   </div>
@@ -86,6 +87,7 @@
         <div class="card"
           role="group" aria-label={t.title}
           class:warn-border={t.needs_validation}
+          class:unavailable={t.needs_validation || !t.file_path}
           class:playing={player?.isCurrent(t.id)}
           onmouseenter={() => (lib.hoveredItem = { type: 'track', id: t.id })}
           onmouseleave={() => (lib.hoveredItem = null)}>
@@ -123,6 +125,13 @@
           {/if}
         </div>
       {/each}
+    </div>
+  {/if}
+  {#if lib.tracksHasMore}
+    <div class="status" use:infiniteScroll={() => lib.loadMoreTracks()}>
+      {#if lib.tracksLoadingMore}
+        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading more…
+      {/if}
     </div>
   {/if}
   {#if lib.filteredTracks.length === 0}
@@ -199,6 +208,11 @@
   /* The playing card: cyan marks what is happening now. */
   .card.playing .cover-wrap::after { box-shadow: inset 0 0 0 2px var(--live); }
   .card.playing .card-title { color: var(--live); }
+  .card.unavailable .cover-wrap,
+  .card.unavailable .card-body {
+    opacity: 0.45;
+    filter: grayscale(0.85);
+  }
   .live-glyph { font-size: 16px; margin-right: 6px; vertical-align: -3px; }
 
   .card-foot {

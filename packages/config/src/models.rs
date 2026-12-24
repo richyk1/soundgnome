@@ -12,16 +12,18 @@ pub struct Config {
     #[serde(default)]
     pub database: DatabaseConfig,
     #[serde(default)]
+    pub providers: ProvidersConfig,
+    #[serde(default)]
     pub ai: AiConfig,
     pub proxy: Option<ProxyConfig>,
     #[serde(default)]
     pub tagger: TaggerConfig,
     #[serde(default)]
-    pub downloader: DownloaderConfig,
-    #[serde(default)]
     pub server: ServerConfig,
     #[serde(default)]
     pub playlists: PlaylistsConfig,
+    #[serde(default)]
+    pub downloader: DownloaderConfig,
 }
 
 impl Config {
@@ -195,6 +197,23 @@ impl DatabaseConfig {
 }
 
 // ===============================================================================
+// Providers
+// ===============================================================================
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[allow(unused)]
+pub struct ProvidersConfig {
+    pub spotify: Option<SpotifyConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(unused)]
+pub struct SpotifyConfig {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+// ===============================================================================
 // AI
 // ===============================================================================
 
@@ -209,6 +228,12 @@ pub struct AiConfig {
     pub provider_order: Vec<String>,
     pub openrouter: Option<OpenRouterConfig>,
     pub ollama: Option<OllamaConfig>,
+    /// Maximum number of tracks sent to the AI in a single metadata cleanup request.
+    /// Keeping this small helps the model maintain track boundaries and avoids
+    /// "leaking" artist names across unrelated tracks in the same batch.
+    /// ENV: SOUNDOME__AI__CLEANUP_BATCH_SIZE
+    #[serde(default = "AiConfig::default_cleanup_batch_size")]
+    pub cleanup_batch_size: usize,
 }
 
 impl Default for AiConfig {
@@ -218,6 +243,7 @@ impl Default for AiConfig {
             provider_order: Self::default_provider_order(),
             openrouter: None,
             ollama: None,
+            cleanup_batch_size: Self::default_cleanup_batch_size(),
         }
     }
 }
@@ -225,6 +251,10 @@ impl Default for AiConfig {
 impl AiConfig {
     fn default_provider_order() -> Vec<String> {
         vec!["openrouter".to_string()]
+    }
+
+    fn default_cleanup_batch_size() -> usize {
+        10
     }
 }
 
@@ -270,6 +300,12 @@ pub struct TaggerConfig {
     /// ENV: SOUNDOME__TAGGER__INGEST_METADATA_PROVIDERS
     #[serde(default = "TaggerConfig::default_ingest_providers")]
     pub ingest_metadata_providers: Vec<String>,
+
+    /// Optional AcoustID API key (application key) used as an acoustic-fingerprint
+    /// fallback when text-based metadata enrichment cannot find an exact match.
+    /// ENV: SOUNDOME__TAGGER__ACOUSTID_API_KEY
+    #[serde(default)]
+    pub acoustid_api_key: Option<String>,
 }
 
 impl Default for TaggerConfig {
@@ -277,6 +313,7 @@ impl Default for TaggerConfig {
         Self {
             metadata_providers: Self::default_providers(),
             ingest_metadata_providers: Self::default_ingest_providers(),
+            acoustid_api_key: None,
         }
     }
 }
@@ -296,159 +333,6 @@ impl TaggerConfig {
             "musicbrainz".to_string(),
             "bandcamp".to_string(),
         ]
-    }
-}
-
-// ===============================================================================
-// Downloader
-// ===============================================================================
-
-/// Audio download quality/format options passed to yt-dlp.
-#[derive(Debug, Clone, Deserialize)]
-#[allow(unused)]
-pub struct DownloaderConfig {
-    /// Output audio format. `"best"` (default) keeps the best *taggable* source
-    /// audio without re-encoding: SoundCloud downloadable originals (usually
-    /// FLAC) when credentials are provided, otherwise the native AAC/MP3 stream.
-    /// Any other value forces a transcode to that codec via yt-dlp
-    /// `--audio-format`. Only tagger-writable codecs are supported: `"mp3"`,
-    /// `"flac"`, `"m4a"` (aac). Untaggable targets (opus, wav, ...) would fail
-    /// finalization, so avoid them.
-    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_FORMAT
-    #[serde(default = "DownloaderConfig::default_audio_format")]
-    pub audio_format: String,
-
-    /// yt-dlp `--audio-quality` value (`"0"` = best VBR ... `"9"` = worst).
-    /// Only applied when `audio_format` forces a transcode.
-    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_QUALITY
-    #[serde(default = "DownloaderConfig::default_audio_quality")]
-    pub audio_quality: String,
-
-    /// Prefer a SoundCloud uploader's downloadable original file (often FLAC)
-    /// over the streamed transcodes. Requires `cookies_file` — SoundCloud only
-    /// exposes originals to authenticated clients.
-    /// ENV: SOUNDOME__DOWNLOADER__PREFER_ORIGINAL
-    #[serde(default = "DownloaderConfig::default_prefer_original")]
-    pub prefer_original: bool,
-
-    /// Re-download a track already in the library when the source can supply
-    /// better audio, for example a lossless original that was not offered (or
-    /// not reachable) the first time. Costs one metadata request per already
-    /// owned track during a sync.
-    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
-    #[serde(default = "DownloaderConfig::default_upgrade_existing")]
-    pub upgrade_existing: bool,
-
-    /// How much better a lossy source must be before it replaces a lossy file,
-    /// as a ratio of the stored bitrate. Lossless always wins regardless.
-    /// Keeps a 161 vs 160 kbps difference from causing pointless churn.
-    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
-    #[serde(default = "DownloaderConfig::default_upgrade_bitrate_margin")]
-    pub upgrade_bitrate_margin: f32,
-
-    /// Match Spotify tracks on YouTube when Spotify audio is not connected.
-    /// Off by default: a YouTube match is a different recording at a different
-    /// quality, so substituting one silently is worse than failing.
-    /// ENV: SOUNDOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY
-    #[serde(default)]
-    pub allow_youtube_for_spotify: bool,
-
-    /// Require the 256k AAC master (itag 141) for YouTube downloads. When `true`,
-    /// a track with no 256k master (or where it is unavailable) errors instead of
-    /// downloading a lower tier — for Premium users who refuse anything below 256k.
-    /// When `false` (default), 256k is still preferred but the download falls back
-    /// to the next best taggable audio (e.g. 130k AAC) rather than failing.
-    /// ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
-    #[serde(default)]
-    pub youtube_require_256k: bool,
-
-    /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`.
-    /// Enables SoundCloud original (FLAC) downloads and age/region-gated content.
-    /// ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
-    pub cookies_file: Option<String>,
-}
-
-impl Default for DownloaderConfig {
-    fn default() -> Self {
-        Self {
-            audio_format: Self::default_audio_format(),
-            audio_quality: Self::default_audio_quality(),
-            prefer_original: Self::default_prefer_original(),
-            upgrade_existing: Self::default_upgrade_existing(),
-            upgrade_bitrate_margin: Self::default_upgrade_bitrate_margin(),
-            allow_youtube_for_spotify: false,
-            youtube_require_256k: false,
-            cookies_file: None,
-        }
-    }
-}
-
-impl DownloaderConfig {
-    fn default_audio_format() -> String {
-        "best".to_string()
-    }
-    fn default_audio_quality() -> String {
-        "0".to_string()
-    }
-    fn default_prefer_original() -> bool {
-        true
-    }
-    fn default_upgrade_existing() -> bool {
-        true
-    }
-    /// 15% better, so a re-encode at a nominally similar bitrate does not
-    /// trigger a pointless replace.
-    fn default_upgrade_bitrate_margin() -> f32 {
-        1.15
-    }
-
-    /// True when the source codec is kept as-is (no re-encode).
-    pub fn is_native(&self) -> bool {
-        let f = self.audio_format.trim();
-        f.is_empty() || f.eq_ignore_ascii_case("best")
-    }
-
-    /// The yt-dlp `-f` format selector.
-    ///
-    /// Native mode keeps the source codec, but only for containers that end up
-    /// taggable. FLAC, M4A and MP3 are taggable as they are. WAV and AIFF are
-    /// not, yet they are the most common originals uploaders offer, so they are
-    /// selected here and losslessly repacked into FLAC after download (see
-    /// `downloader::utils::ytdlp`). Raw Opus/WebM stays excluded: repacking it
-    /// would either lose the audio or produce another untaggable file.
-    ///
-    /// If a source exposes nothing usable the download fails cleanly (yt-dlp:
-    /// "requested format is not available"); set `audio_format` to a codec to
-    /// force a transcode in that case.
-    pub fn format_selector(&self) -> String {
-        if self.is_native() {
-            let mut parts: Vec<&str> = Vec::new();
-            if self.prefer_original {
-                parts.extend([
-                    "download[ext=flac]",
-                    "download[ext=wav]",
-                    "download[ext=aiff]",
-                    "download[ext=aif]",
-                    "download[ext=m4a]",
-                    "download[ext=mp3]",
-                ]);
-            }
-            parts.extend(["bestaudio[ext=m4a]", "bestaudio[ext=mp3]"]);
-            parts.join("/")
-        } else if self.prefer_original {
-            "download/bestaudio/best".to_string()
-        } else {
-            "bestaudio/best".to_string()
-        }
-    }
-
-    /// `Some((codec, quality))` when a transcode is requested, otherwise `None`.
-    pub fn transcode_target(&self) -> Option<(&str, &str)> {
-        if self.is_native() {
-            None
-        } else {
-            Some((self.audio_format.trim(), self.audio_quality.trim()))
-        }
     }
 }
 
@@ -502,10 +386,169 @@ pub struct ServerConfig {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[allow(unused)]
 pub struct PlaylistsConfig {
-    /// Directory where `.m3u8` playlist files are written.
+    /// Output root where `.m3u8` playlist files are grouped by platform and owner.
     /// May be relative (to the working directory) or absolute.
     /// Defaults to `{base_library_dir}/.playlists/` when absent.
     pub m3u8_dir: Option<String>,
+}
+
+// ===============================================================================
+// Downloader
+// ===============================================================================
+
+/// Configuration for downloader tools and audio quality/format options.
+#[derive(Debug, Clone, Deserialize)]
+#[allow(unused)]
+pub struct DownloaderConfig {
+    #[serde(default)]
+    pub ytdlp: YtDlpConfig,
+
+    /// Output audio format. `"best"` (default) keeps the best *taggable* source
+    /// audio without re-encoding.
+    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_FORMAT
+    #[serde(default = "DownloaderConfig::default_audio_format")]
+    pub audio_format: String,
+
+    /// yt-dlp `--audio-quality` value (`"0"` = best VBR ... `"9"` = worst).
+    /// Only applied when `audio_format` forces a transcode.
+    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_QUALITY
+    #[serde(default = "DownloaderConfig::default_audio_quality")]
+    pub audio_quality: String,
+
+    /// Prefer a SoundCloud uploader's downloadable original file (often FLAC)
+    /// over the streamed transcodes.
+    /// ENV: SOUNDOME__DOWNLOADER__PREFER_ORIGINAL
+    #[serde(default = "DownloaderConfig::default_prefer_original")]
+    pub prefer_original: bool,
+
+    /// Re-download a track already in the library when the source can supply
+    /// better audio.
+    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
+    #[serde(default = "DownloaderConfig::default_upgrade_existing")]
+    pub upgrade_existing: bool,
+
+    /// How much better a lossy source must be before it replaces a lossy file,
+    /// as a ratio of the stored bitrate. Lossless always wins regardless.
+    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
+    #[serde(default = "DownloaderConfig::default_upgrade_bitrate_margin")]
+    pub upgrade_bitrate_margin: f32,
+
+    /// Fallback to YouTube / YT Music matching via yt-dlp when Spotify direct
+    /// audio (librespot) is unavailable or fails (e.g. librespot#1649).
+    /// Defaults to `true`.
+    /// ENV: SOUNDOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY
+    #[serde(default = "DownloaderConfig::default_allow_youtube_for_spotify")]
+    pub allow_youtube_for_spotify: bool,
+
+    /// Require the 256k AAC master (itag 141) for YouTube downloads.
+    /// ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
+    #[serde(default)]
+    pub youtube_require_256k: bool,
+
+    /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`.
+    /// ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
+    pub cookies_file: Option<String>,
+}
+
+impl Default for DownloaderConfig {
+    fn default() -> Self {
+        Self {
+            ytdlp: YtDlpConfig::default(),
+            audio_format: Self::default_audio_format(),
+            audio_quality: Self::default_audio_quality(),
+            prefer_original: Self::default_prefer_original(),
+            upgrade_existing: Self::default_upgrade_existing(),
+            upgrade_bitrate_margin: Self::default_upgrade_bitrate_margin(),
+            allow_youtube_for_spotify: Self::default_allow_youtube_for_spotify(),
+            youtube_require_256k: false,
+            cookies_file: None,
+        }
+    }
+}
+
+impl DownloaderConfig {
+    fn default_audio_format() -> String {
+        "best".to_string()
+    }
+    fn default_audio_quality() -> String {
+        "0".to_string()
+    }
+    fn default_prefer_original() -> bool {
+        true
+    }
+    fn default_upgrade_existing() -> bool {
+        true
+    }
+    fn default_upgrade_bitrate_margin() -> f32 {
+        1.15
+    }
+    fn default_allow_youtube_for_spotify() -> bool {
+        true
+    }
+
+    /// True when the source codec is kept as-is (no re-encode).
+    pub fn is_native(&self) -> bool {
+        let f = self.audio_format.trim();
+        f.is_empty() || f.eq_ignore_ascii_case("best")
+    }
+
+    /// The yt-dlp `-f` format selector.
+    pub fn format_selector(&self) -> String {
+        if self.is_native() {
+            let mut parts: Vec<&str> = Vec::new();
+            if self.prefer_original {
+                parts.extend([
+                    "download[ext=flac]",
+                    "download[ext=wav]",
+                    "download[ext=aiff]",
+                    "download[ext=aif]",
+                    "download[ext=m4a]",
+                    "download[ext=mp3]",
+                ]);
+            }
+            parts.extend(["bestaudio[ext=m4a]", "bestaudio[ext=mp3]"]);
+            parts.join("/")
+        } else if self.prefer_original {
+            "download/bestaudio/best".to_string()
+        } else {
+            "bestaudio/best".to_string()
+        }
+    }
+
+    /// `Some((codec, quality))` when a transcode is requested, otherwise `None`.
+    pub fn transcode_target(&self) -> Option<(&str, &str)> {
+        if self.is_native() {
+            None
+        } else {
+            Some((self.audio_format.trim(), self.audio_quality.trim()))
+        }
+    }
+}
+
+/// Allows overriding the `yt-dlp` binary embedded in the Docker image with a
+/// custom build (e.g. a nightly release that contains a fix for a YouTube
+/// countermeasure) without rebuilding/redeploying the image.
+///
+/// When `binary_url` is set, Soundome downloads the binary once at startup,
+/// caches it under `{database_dir}/bin/`, and uses it instead of the `yt-dlp`
+/// found on `PATH`. Changing `binary_url` (e.g. bumping to a newer nightly)
+/// only requires restarting the container, not rebuilding it.
+///
+/// If the download or checksum verification fails, Soundome logs an error and
+/// falls back to the `yt-dlp` binary on `PATH`.
+///
+/// ENV: SOUNDOME__DOWNLOADER__YTDLP__BINARY_URL / SOUNDOME__DOWNLOADER__YTDLP__SHA256
+#[derive(Debug, Clone, Deserialize, Default)]
+#[allow(unused)]
+pub struct YtDlpConfig {
+    /// URL to a static yt-dlp binary release asset (e.g. a `yt-dlp_musllinux`
+    /// GitHub release asset, or a nightly build). Downloaded once per
+    /// distinct URL and cached on disk across restarts.
+    pub binary_url: Option<String>,
+    /// Optional sha256 checksum (hex) of the binary at `binary_url`. Strongly
+    /// recommended: without it, a warning is logged and the download is used
+    /// unverified.
+    pub sha256: Option<String>,
 }
 
 // ===============================================================================

@@ -3,10 +3,10 @@ pub mod spotify;
 pub mod youtube;
 pub mod youtube_music;
 
+use ai::AIBackend;
 use async_trait::async_trait;
-
 use shared::errors::Error;
-use shared::models::{Album, Artist, Platform, Playlist, PlaylistTrack, Track};
+use shared::models::{Album, Artist, Platform, Playlist, PlaylistTrack, SimplifiedTrack, Track};
 use shared::types::SoundomeResult;
 use soundcloud::Soundcloud;
 use spotify::Spotify;
@@ -73,13 +73,76 @@ pub fn curate_source_url(url: &str) -> String {
     }
 }
 
+/// Best-effort AI metadata cleanup for a single track from any source (e.g.
+/// YouTube uploads or untagged local files) when metadata enrichment returns
+/// `Match::None`. Returns `Ok(true)` if the title or artists actually changed,
+/// or `Ok(false)` when AI is unavailable or made no changes.
+pub async fn clean_single_track_with_ai(track: &mut Track) -> SoundomeResult<bool> {
+    let Ok(ai_client) = ai::AIClient::new() else {
+        return Ok(false);
+    };
+    let prompt = ai::prompts::clean_track_title_and_artist_name(true)?;
+    let input = SimplifiedTrack {
+        id: track
+            .get_source()
+            .and_then(|r| r.external_id)
+            .unwrap_or_else(|| "single".to_string()),
+        title: track.title.clone(),
+        artists: track.artists.iter().map(|a| a.name.clone()).collect(),
+    };
+
+    let processed: SimplifiedTrack =
+        match ai_client.generate_with_data(&prompt, input.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("Fallback AI cleanup failed for '{}': {}", track.title, e);
+                return Ok(false);
+            }
+        };
+
+    let new_title = processed.title.trim();
+    let new_artists: Vec<String> = processed
+        .artists
+        .into_iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .collect();
+
+    if new_title.is_empty() || new_artists.is_empty() {
+        return Ok(false);
+    }
+
+    let old_artists: Vec<String> = track.artists.iter().map(|a| a.name.clone()).collect();
+    if new_title == track.title && new_artists == old_artists {
+        return Ok(false);
+    }
+
+    tracing::info!(
+        "Fallback AI cleanup refined '{}' ({:?}) -> '{}' ({:?})",
+        track.title,
+        old_artists,
+        new_title,
+        new_artists
+    );
+    track.title = new_title.to_string();
+    track.artists = new_artists
+        .into_iter()
+        .map(|name| Artist {
+            id: None,
+            name,
+            icon: None,
+            references: Vec::new(),
+        })
+        .collect();
+    Ok(true)
+}
+
 #[async_trait]
 pub trait Source {
     async fn get_track_from_url(&self, url: &str) -> SoundomeResult<Track>;
     async fn get_tracks_from_query(&self, search: &str) -> SoundomeResult<Vec<Track>>;
     async fn get_playlist_from_url(&self, url: &str) -> SoundomeResult<Playlist>;
-    async fn get_playlist_tracks_from_url(&self, url: &str)
-        -> SoundomeResult<Vec<PlaylistTrack>>;
+    async fn get_playlist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<PlaylistTrack>>;
     async fn get_artist_from_url(&self, url: &str) -> SoundomeResult<Artist>;
     async fn get_artist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<Track>>;
     async fn get_artists_from_query(&self, search: &str) -> SoundomeResult<Vec<Artist>>;
@@ -114,10 +177,6 @@ pub struct Fetcher {
 impl Fetcher {
     pub async fn new() -> Self {
         Self {
-            // One Spotify connection (the librespot user session) powers
-            // catalogue lookups, Liked Songs, and audio. Available once the user
-            // has logged in; a Spotify track is downloaded from Spotify, or it
-            // fails (see `downloader::search`).
             spotify: spotify::session::stored_session()
                 .is_some()
                 .then(Spotify::new),
@@ -140,6 +199,18 @@ impl Fetcher {
                     e
                 })
                 .ok(),
+        }
+    }
+
+    /// Resolve a YouTube Music album by its durable id. Album `external_url`
+    /// values imported by older mapper versions may not be valid album URLs,
+    /// while their external id remains sufficient for the provider lookup.
+    pub async fn get_youtube_music_album_from_id(&self, id: &str) -> SoundomeResult<Album> {
+        match &self.youtube_music {
+            Some(youtube_music) => youtube_music.get_album_from_id(id).await,
+            None => Err(Error::ProviderUnavailable(
+                Platform::YoutubeMusic.to_string(),
+            )),
         }
     }
 }
@@ -174,14 +245,12 @@ impl Source for Fetcher {
     }
 
     async fn get_playlist_from_url(&self, url: &str) -> SoundomeResult<Playlist> {
-        // Liked Songs come from the user's own OAuth session, not from the
-        // catalogue client, so they are handled before the per-source dispatch:
-        // there may be no configured Spotify source adapter at all.
         if Spotify::is_liked_url(url) {
             return Ok(Playlist {
                 id: None,
                 name: "Spotify Liked Songs".to_string(),
                 source: Platform::Spotify,
+                owner: None,
                 source_url: Some(Spotify::LIKED_URL.to_string()),
                 cover: None,
             });
@@ -213,10 +282,7 @@ impl Source for Fetcher {
         }
     }
 
-    async fn get_playlist_tracks_from_url(
-        &self,
-        url: &str,
-    ) -> SoundomeResult<Vec<PlaylistTrack>> {
+    async fn get_playlist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<PlaylistTrack>> {
         if Spotify::is_liked_url(url) {
             let saved = spotify::session::saved_tracks().await?;
             return Ok(saved
@@ -227,7 +293,6 @@ impl Source for Fetcher {
                     track: saved.to_track(),
                     added_at: None,
                     position: Some(i as u32),
-                    // Spotify never offers a lossless original.
                     original_available: Some(false),
                 })
                 .collect());

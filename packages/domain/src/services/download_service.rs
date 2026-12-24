@@ -128,6 +128,16 @@ pub struct ArtworkBackfillSummary {
     pub errors: usize,
 }
 
+/// Result of a batch re-enrichment pass over pending validation tracks.
+#[derive(Debug, Default, Clone, serde::Serialize, schemars::JsonSchema)]
+pub struct ReenrichSummary {
+    pub total: usize,
+    pub finalized: usize,
+    pub still_pending: usize,
+    pub skipped: usize,
+    pub errors: usize,
+}
+
 /// Result of a one-shot acoustic-fingerprint backfill over the library.
 #[derive(Debug, Default, Clone)]
 pub struct FingerprintBackfillSummary {
@@ -260,6 +270,8 @@ pub struct DownloadService {
     artist_service: Arc<ArtistService>,
     playlist_service: Arc<PlaylistService>,
     task_service: Arc<TaskService>,
+    #[allow(dead_code)]
+    data_quality_service: Arc<super::data_quality_service::DataQualityService>,
 }
 
 // TODO: manage "to validate" tracks
@@ -786,6 +798,7 @@ impl DownloadService {
         artist_service: Arc<ArtistService>,
         playlist_service: Arc<PlaylistService>,
         task_service: Arc<TaskService>,
+        data_quality_service: Arc<super::data_quality_service::DataQualityService>,
     ) -> Self {
         Self {
             track_service,
@@ -793,6 +806,7 @@ impl DownloadService {
             artist_service,
             playlist_service,
             task_service,
+            data_quality_service,
         }
     }
 
@@ -983,6 +997,7 @@ impl DownloadService {
                     id: None,
                     name,
                     source: platform,
+                    owner: None,
                     source_url: Some(url.to_string()),
                     cover: None,
                 }
@@ -1840,6 +1855,106 @@ impl DownloadService {
         Ok(candidates)
     }
 
+    /// Re-run metadata enrichment (plus AcoustID when configured) over all
+    /// pending validation tracks that failed metadata matching, automatically
+    /// finalizing any that now reach a high-confidence `Match::Exact`.
+    pub async fn reenrich_pending_validations(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<ReenrichSummary> {
+        let pending = self.track_service.get_pending_validations(conn)?;
+        let mut summary = ReenrichSummary {
+            total: pending.len(),
+            ..Default::default()
+        };
+
+        let acoustid_enabled = config::Config::get()
+            .tagger
+            .acoustid_api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty());
+
+        for mut track in pending {
+            let eligible = matches!(
+                track.validation_reason.as_deref(),
+                Some("metadata_partial_match") | Some("metadata_no_match")
+            );
+            if !eligible {
+                summary.skipped += 1;
+                continue;
+            }
+
+            let Some(staged_path) = track.file_path.clone().filter(|p| p.exists()) else {
+                summary.skipped += 1;
+                continue;
+            };
+
+            let enrich_res = self.enrich_metada(conn, &mut track, false).await;
+            let (mut should_validate, existing_match) = match enrich_res {
+                Ok(pair) => pair,
+                Err(e) => {
+                    tracing::warn!("Re-enrich failed for '{}': {}", track.title, e);
+                    summary.errors += 1;
+                    continue;
+                }
+            };
+
+            if existing_match.is_some() {
+                // Leave duplicate resolution to manual validation to avoid unexpected merges.
+                summary.still_pending += 1;
+                continue;
+            }
+
+            if should_validate && acoustid_enabled {
+                if let Ok(fp) = compute_fingerprint(&staged_path) {
+                    let existing_by_mb = self
+                        .try_acoustid_enrichment(conn, &mut track, &fp, &staged_path)
+                        .await;
+                    if existing_by_mb.is_none() && !track.needs_validation {
+                        should_validate = false;
+                    }
+                }
+            }
+
+            if should_validate {
+                summary.still_pending += 1;
+                continue;
+            }
+
+            track.needs_validation = false;
+            track.validation_reason = None;
+            if let Err(e) = self.process_track_file(&mut track, &staged_path).await {
+                tracing::warn!(
+                    "Re-enrich: failed to finalize file for '{}': {}",
+                    track.title,
+                    e
+                );
+                summary.errors += 1;
+                continue;
+            }
+            if let Err(e) = self.save_track(conn, &track).await {
+                tracing::warn!(
+                    "Re-enrich: failed to persist finalized track '{}': {}",
+                    track.title,
+                    e
+                );
+                summary.errors += 1;
+                continue;
+            }
+            summary.finalized += 1;
+        }
+
+        tracing::info!(
+            "Pending validation re-enrich complete: {}/{} finalized, {} still pending, {} skipped, {} errors",
+            summary.finalized,
+            summary.total,
+            summary.still_pending,
+            summary.skipped,
+            summary.errors
+        );
+        Ok(summary)
+    }
+
     /// Called after a user approves a pending validation through the web UI.
     ///
     /// The track already has an audio file in the staging folder (downloaded at fetch time).
@@ -2167,7 +2282,7 @@ impl DownloadService {
 
         // Step 1: Enrich metadata
         tracing::info!("Getting metadata via tagger providers");
-        let (should_validate, mut existing_track) =
+        let (mut should_validate, mut existing_track) =
             self.enrich_metada(conn, &mut track, false).await?;
 
         // Step 2: Try to download to staging.
@@ -2201,6 +2316,69 @@ impl DownloadService {
             }
             Err(e) => return Err(e),
         };
+        // Post-download duration sanity check on YouTube / YouTube Music fallback
+        // downloads (e.g. Spotify or SoundCloud DRM resolved through YouTube):
+        // if the downloaded audio differs significantly from the expected duration,
+        // route to manual validation instead of finalizing a wrong clip/video.
+        const YOUTUBE_FALLBACK_MAX_DURATION_DIFF_SECS: i32 = 10;
+        if let Some(staged_path) = &file_path_opt {
+            let is_youtube_fallback = matches!(
+                track.get_source_platform(),
+                Platform::Spotify | Platform::SoundCloud
+            ) && track
+                .get_provider()
+                .is_some_and(|p| matches!(p.platform, Platform::Youtube | Platform::YoutubeMusic));
+
+            if is_youtube_fallback {
+                if let (Some(expected), Some(actual)) =
+                    (track.duration, Track::probe_audio_duration(staged_path))
+                {
+                    if (expected - actual).abs() > YOUTUBE_FALLBACK_MAX_DURATION_DIFF_SECS {
+                        tracing::warn!(
+                            "YouTube fallback audio duration mismatch for '{}': expected {}s, got {}s — routing to manual validation",
+                            track.title,
+                            expected,
+                            actual
+                        );
+                        should_validate = true;
+                        track.needs_validation = true;
+                        track.validation_reason = Some("audio_duration_mismatch".to_string());
+                    }
+                }
+            }
+        }
+
+        // Acoustic fingerprint fallback (AcoustID): when text enrichment yielded
+        // Partial/None and we have a staged audio file, try identifying the
+        // recording directly from its audio fingerprint.
+        let mut staged_fingerprint: Option<Vec<u32>> = None;
+        if let Some(staged_path) = &file_path_opt {
+            if should_validate
+                && matches!(
+                    track.validation_reason.as_deref(),
+                    Some("metadata_partial_match") | Some("metadata_no_match")
+                )
+                && config::Config::get()
+                    .tagger
+                    .acoustid_api_key
+                    .as_deref()
+                    .is_some_and(|k| !k.trim().is_empty())
+            {
+                if let Ok(fp) = compute_fingerprint(staged_path) {
+                    if let Some(existing_by_mb) = self
+                        .try_acoustid_enrichment(conn, &mut track, &fp, staged_path)
+                        .await
+                    {
+                        existing_track = Some(existing_by_mb);
+                        should_validate = false;
+                    } else if !track.needs_validation {
+                        should_validate = false;
+                    }
+                    staged_fingerprint = Some(fp);
+                }
+            }
+        }
+
         // Repair path: if this source is already a finalized library track whose
         // audio file has gone missing, adopt the fresh download into it — keeping
         // its reviewed metadata and identity — regardless of the enrich/dedup
@@ -2261,10 +2439,33 @@ impl DownloadService {
 
         let file_path = file_path_opt.expect("checked is_none above");
 
-        // Step 3: Deduplication
+        // Step 3: Deduplication (title/artist first, then Chromaprint acoustic fallback)
         if existing_track.is_none() {
             tracing::info!("Deduping track in database");
             existing_track = self.dedupe_track(conn, &track).await;
+        }
+
+        // Compute/reuse Chromaprint fingerprint so URL-imported tracks also benefit
+        // from cross-platform acoustic dedup and are indexed for future imports.
+        let fp_opt = staged_fingerprint.or_else(|| compute_fingerprint(&file_path).ok());
+        if let Some(ref fp) = fp_opt {
+            if existing_track.is_none() {
+                existing_track = self.dedupe_by_fingerprint(conn, &track, fp).await;
+            }
+            let has_fp_ref = track.references.iter().any(|r| {
+                r.external_url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with(CHROMAPRINT_PREFIX))
+            });
+            if !has_fp_ref {
+                track.references.push(Reference {
+                    id: None,
+                    ref_type: ReferenceType::Metadata,
+                    platform: Platform::Unknown,
+                    external_id: None,
+                    external_url: Some(format!("{CHROMAPRINT_PREFIX}{}", encode_fingerprint(fp))),
+                });
+            }
         }
 
         match existing_track {
@@ -2353,11 +2554,24 @@ impl DownloadService {
         }
 
         // Get metadata from all enabled providers
-        let best_match = if for_ingest {
+        let mut best_match = if for_ingest {
             tagger::enricher::get_best_match_from_track_for_ingest(track).await
         } else {
             tagger::enricher::get_best_match_from_track(track).await
         };
+
+        // Fallback AI cleanup for non-SoundCloud tracks (e.g. YouTube uploads or
+        // noisy local files) when the first enrichment pass finds nothing at all.
+        if matches!(best_match, Match::None) && track.get_source_platform() != Platform::SoundCloud
+        {
+            if let Ok(true) = fetcher::clean_single_track_with_ai(track).await {
+                best_match = if for_ingest {
+                    tagger::enricher::get_best_match_from_track_for_ingest(track).await
+                } else {
+                    tagger::enricher::get_best_match_from_track(track).await
+                };
+            }
+        }
 
         // Apply best match metadata
         if let Match::Exact(matched_track) = best_match {
@@ -2428,6 +2642,56 @@ impl DownloadService {
         }
     }
 
+    /// Try to enrich an unmatched/partially-matched track using its Chromaprint
+    /// fingerprint via AcoustID → MusicBrainz.
+    ///
+    /// On an `Exact` hit: clears `needs_validation`/`validation_reason`, transposes
+    /// metadata from the MusicBrainz recording, and returns `Some(existing_track)` if
+    /// that MusicBrainz reference already exists in the DB.
+    async fn try_acoustid_enrichment(
+        &self,
+        conn: &mut SqliteConnection,
+        track: &mut Track,
+        raw_fp: &[u32],
+        file_path: &Path,
+    ) -> Option<Track> {
+        let duration = track
+            .duration
+            .or_else(|| Track::probe_audio_duration(file_path))?;
+
+        match tagger::enricher::lookup_by_fingerprint(raw_fp, duration, track).await {
+            Match::Exact(matched_track) => {
+                if let Some(mb_ref) = matched_track
+                    .get_metadata()
+                    .and_then(|s| s.external_url.clone())
+                {
+                    if let Some(existing_track) = self.track_service.get_by_url(conn, &mb_ref) {
+                        tracing::info!(
+                            "AcoustID matched existing DB track: {}",
+                            existing_track.display()
+                        );
+                        track.needs_validation = false;
+                        track.validation_reason = None;
+                        return Some(existing_track);
+                    }
+                }
+
+                track.transpose_metadata_from_source(&matched_track);
+                track.needs_validation = false;
+                track.validation_reason = None;
+                None
+            }
+            Match::Partial(matched_track) => {
+                track.transpose_refs_without_album(&matched_track);
+                if track.validation_reason.as_deref() == Some("metadata_no_match") {
+                    track.validation_reason = Some("metadata_partial_match".to_string());
+                }
+                None
+            }
+            Match::None => None,
+        }
+    }
+
     /// Searches for the best download URL and downloads the track
     ///
     /// Returns the downloaded track with updated references and file_path
@@ -2444,17 +2708,46 @@ impl DownloadService {
         track.references.push(provider_ref.clone());
 
         let staging_dir = PathBuf::from(&Config::get().general.temp_download_dir);
+        let source_ref = track
+            .get_source()
+            .ok_or(Error::Custom("track source not defined".to_string()))?;
 
-        // Download the track to staging
-        let file_path = downloader::download(
-            &track
-                .get_source()
-                .ok_or(Error::Custom("track source not defined".to_string()))?,
+        // Download the track to staging; if librespot fails (e.g. librespot#1649 audio key error)
+        // and YouTube fallback is enabled, transparently fall back to YouTube/YT Music.
+        let file_path = match downloader::download(
+            &source_ref,
             &provider_ref,
             &staging_name(&track.title),
-            staging_dir,
+            staging_dir.clone(),
         )
-        .await?;
+        .await
+        {
+            Ok(path) => path,
+            Err(e)
+                if source_ref.platform == Platform::Spotify
+                    && provider_ref.platform == Platform::Spotify
+                    && Config::get().downloader.allow_youtube_for_spotify =>
+            {
+                tracing::warn!(
+                    "Direct Spotify audio download failed for '{}': {}. Falling back to YouTube/YT Music.",
+                    track.display(),
+                    e
+                );
+                let fallback_ref = downloader::search_youtube_fallback(track).await?;
+                track
+                    .references
+                    .retain(|r| r.ref_type != ReferenceType::Provider);
+                track.references.push(fallback_ref.clone());
+                downloader::download(
+                    &source_ref,
+                    &fallback_ref,
+                    &staging_name(&track.title),
+                    staging_dir,
+                )
+                .await?
+            }
+            Err(e) => return Err(e),
+        };
         tracing::info!("Downloaded track to staging: {:?}", file_path);
         track.file_path = file_path.clone().into();
 
@@ -2676,11 +2969,7 @@ impl DownloadService {
     }
 
     /// Tag the downloaded file with the track metadata, then move it to the correct location
-    async fn process_track_file(
-        &self,
-        track: &mut Track,
-        file_path: &Path,
-    ) -> SoundomeResult<()> {
+    async fn process_track_file(&self, track: &mut Track, file_path: &Path) -> SoundomeResult<()> {
         // Assign a SOUNDOME_ID if the track does not already have one.
         if track.soundome_id.is_none() {
             track.soundome_id = Some(Uuid::new_v4().to_string());

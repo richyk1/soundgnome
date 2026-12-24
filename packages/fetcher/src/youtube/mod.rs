@@ -195,15 +195,14 @@ impl Source for Youtube {
             id: None,
             name: "YouTube Playlist".to_string(),
             source: Platform::Youtube,
+            // TODO: the current YouTube playlist adapter does not fetch playlist metadata.
+            owner: None,
             source_url: Some(url.to_string()),
             cover: None,
         })
     }
 
-    async fn get_playlist_tracks_from_url(
-        &self,
-        _url: &str,
-    ) -> SoundomeResult<Vec<PlaylistTrack>> {
+    async fn get_playlist_tracks_from_url(&self, _url: &str) -> SoundomeResult<Vec<PlaylistTrack>> {
         Err(Error::NotImplemented(
             "YouTube playlist track retrieval is not yet implemented".to_string(),
         ))

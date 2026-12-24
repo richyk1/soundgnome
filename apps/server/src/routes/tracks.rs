@@ -3,6 +3,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+use domain::ports::repositories::{SortDir, TrackQuery, TrackSortBy};
 use domain::services::ServiceLayer;
 use rocket::fs::NamedFile;
 use rocket::{
@@ -17,7 +18,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use shared::models::{Album, Artist, Platform, Rating, Reference, ReferenceType, Track};
 
-use crate::utils::{database::Db, error::CustomError, response::Success};
+use crate::utils::{
+    database::Db,
+    error::CustomError,
+    response::{
+        is_desc, normalize_search, resolve_offset, resolve_page, resolve_page_size, PageDto,
+        Success,
+    },
+};
 
 // ================================================================================================
 // DTOs
@@ -216,7 +224,7 @@ impl TrackQualityDto {
 }
 
 impl TrackDto {
-    fn from_track(track: Track) -> Option<Self> {
+    pub fn from_track(track: Track) -> Option<Self> {
         // Probe before the struct is torn apart: it needs `file_path`.
         let quality = TrackQualityDto::probe(&track);
 
@@ -272,29 +280,82 @@ pub struct SetRatingBody {
     pub rating: Option<Rating>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MergeTracksBody {
+    /// Duplicate tracks to remove after merging into `target_id`.
+    pub source_ids: Vec<i32>,
+    /// Track row to keep.
+    pub target_id: i32,
+}
+
 // ================================================================================================
 // Routes
 // ================================================================================================
 
 #[openapi]
-#[get("/tracks")]
+#[get("/tracks?<page>&<page_size>&<q>&<sort_by>&<sort_dir>&<filter>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn get_all(
+    page: Option<i64>,
+    page_size: Option<i64>,
+    q: Option<String>,
+    sort_by: Option<String>,
+    sort_dir: Option<String>,
+    filter: Option<String>,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-) -> Result<Json<Vec<TrackDto>>, crate::utils::error::Error> {
+) -> Result<Json<PageDto<TrackDto>>, crate::utils::error::Error> {
     let services = Arc::clone(services);
+
+    let sort_by = match sort_by.as_deref() {
+        Some("artist") => TrackSortBy::Artist,
+        Some("album") => TrackSortBy::Album,
+        Some("date") => TrackSortBy::Date,
+        Some("duration") => TrackSortBy::Duration,
+        _ => TrackSortBy::Title,
+    };
+    let sort_dir = if is_desc(&sort_dir) {
+        SortDir::Desc
+    } else {
+        SortDir::Asc
+    };
+    let (needs_validation, rating, lossless_only) = match filter.as_deref() {
+        Some("ok") => (Some(false), None, false),
+        Some("pending") => (Some(true), None, false),
+        Some("liked") => (Some(false), Some(Rating::Liked), false),
+        Some("disliked") => (None, Some(Rating::Disliked), false),
+        Some("lossless") => (Some(false), None, true),
+        _ => (None, None, false),
+    };
+    let page = resolve_page(page);
+    let page_size = resolve_page_size(page_size);
+    let query = TrackQuery {
+        offset: resolve_offset(page, page_size),
+        limit: page_size,
+        search: normalize_search(&q),
+        sort_by,
+        sort_dir,
+        needs_validation,
+        rating,
+        lossless_only,
+    };
+
     db.run(
-        move |conn| -> shared::types::SoundomeResult<(Vec<Track>, Vec<(i32, Rating)>)> {
-            let tracks = services.track_service.get_all(conn)?;
+        move |conn| -> shared::types::SoundomeResult<(
+            domain::ports::repositories::Page<Track>,
+            Vec<(i32, Rating)>,
+        )> {
+            let result = services.track_service.get_page(conn, query)?;
             let ratings = services.track_service.get_ratings(conn)?;
-            Ok((tracks, ratings))
+            Ok((result, ratings))
         },
     )
     .await
-    .map(|(tracks, ratings)| {
+    .map(|(result, ratings)| {
         let ratings: std::collections::HashMap<i32, Rating> = ratings.into_iter().collect();
-        Json(
-            tracks
+        Json(PageDto {
+            items: result
+                .items
                 .into_iter()
                 .filter_map(|t| {
                     let id = t.id?;
@@ -303,8 +364,57 @@ pub async fn get_all(
                     Some(dto)
                 })
                 .collect(),
-        )
+            total: result.total,
+            page,
+            page_size,
+        })
     })
+    .map_err(|err| {
+        crate::utils::error::Error::Custom(CustomError {
+            status: Status::InternalServerError,
+            code: "Internal".to_string(),
+            message: err.to_string(),
+        })
+    })
+}
+
+/// Merge finalized duplicate tracks.
+#[openapi]
+#[post("/tracks/merge", format = "application/json", data = "<body>")]
+pub async fn merge(
+    body: Json<MergeTracksBody>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<TrackDto>, crate::utils::error::Error> {
+    let body = body.into_inner();
+    if body.source_ids.is_empty() || body.source_ids.contains(&body.target_id) {
+        return Err(crate::utils::error::Error::Custom(CustomError {
+            status: Status::BadRequest,
+            code: "BadRequest".to_string(),
+            message: "source_ids must not be empty or contain target_id".to_string(),
+        }));
+    }
+    let mut seen = std::collections::HashSet::with_capacity(body.source_ids.len());
+    if body.source_ids.iter().any(|id| !seen.insert(*id)) {
+        return Err(crate::utils::error::Error::Custom(CustomError {
+            status: Status::BadRequest,
+            code: "BadRequest".to_string(),
+            message: "source_ids must be unique".to_string(),
+        }));
+    }
+
+    let services = Arc::clone(services);
+    db.run(move |conn| {
+        services
+            .track_service
+            .merge_into(conn, &body.source_ids, body.target_id)
+    })
+    .await
+    .and_then(|track| {
+        TrackDto::from_track(track)
+            .ok_or_else(|| shared::errors::Error::Database("Track has no id".to_string()))
+    })
+    .map(Json)
     .map_err(|err| {
         crate::utils::error::Error::Custom(CustomError {
             status: Status::InternalServerError,

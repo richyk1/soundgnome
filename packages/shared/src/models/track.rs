@@ -1,4 +1,4 @@
-use std::{fs::File, path::PathBuf};
+use std::{collections::BTreeSet, fs::File, path::PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,9 +15,6 @@ use super::{Reference, ReferenceType};
 // Audio quality
 // ================================================================================================
 
-/// Codecs that reproduce their input bit-for-bit. A lossless file always wins
-/// over a lossy one, whatever the bitrates say: 1411 kbps of FLAC and 320 kbps
-/// of MP3 are not measured on the same scale.
 const LOSSLESS_CODECS: &[symphonia::core::codecs::CodecType] = {
     use symphonia::core::codecs::*;
     &[
@@ -39,7 +36,6 @@ const LOSSLESS_CODECS: &[symphonia::core::codecs::CodecType] = {
 };
 
 /// Measured properties of an audio file, ordered worst to best.
-///
 /// Field order is the comparison order: `lossless` outranks `bitrate_bps`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AudioQuality {
@@ -105,10 +101,8 @@ impl TrackProvider {
     }
 }
 
-/// A user's like or dislike on a library track (absent = unrated). Persisted as
-/// lowercase text in the DB and serialized identically over the API. Deliberately
-/// not part of [`Track`]: it is a user-facing curation signal, so it never rides
-/// through the fetch/tag/organize pipeline.
+/// A user's like or dislike on a library track (absent = unrated).
+/// Persisted as lowercase text in the DB and serialized identically over the API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Rating {
@@ -136,6 +130,137 @@ impl Rating {
 // ================================================================================================
 // Structs
 // ================================================================================================
+
+/// Prefix used when persisting an ISRC inside `Reference.external_url`.
+pub const ISRC_PREFIX: &str = "isrc:";
+
+/// Cap applied to `Track::compare` when two titles carry conflicting version
+/// qualifiers (e.g. original vs remix/live/acoustic/slowed). Always stays below
+/// the `0.8` exact-match threshold so conflicting versions are routed to manual
+/// validation rather than silently auto-matched.
+const VERSION_CONFLICT_SCORE_CAP: f64 = 0.75;
+
+/// Returns `true` if `phrase` appears in `haystack` bounded by non-alphanumeric
+/// characters (or string edges). Both arguments must already be lowercased.
+fn contains_whole_phrase(haystack: &str, phrase: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let plen = phrase.len();
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(phrase) {
+        let abs = start + pos;
+        let left_ok = abs == 0
+            || haystack[..abs]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+        let right_idx = abs + plen;
+        let right_ok = right_idx >= bytes.len()
+            || haystack[right_idx..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric());
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+        while start < bytes.len() && !haystack.is_char_boundary(start) {
+            start += 1;
+        }
+    }
+    false
+}
+
+/// Extract text inside `(...)`, `[...]`, or after a dash separator (` - `, ` – `, ` — `)
+/// where version/edition qualifiers typically live.
+fn version_qualifier_segments(title_lower: &str) -> Vec<&str> {
+    let mut segments = Vec::new();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        let mut rest = title_lower;
+        while let Some(i) = rest.find(open) {
+            let after = &rest[i + open.len_utf8()..];
+            if let Some(j) = after.find(close) {
+                segments.push(after[..j].trim());
+                rest = &after[j + close.len_utf8()..];
+            } else {
+                break;
+            }
+        }
+    }
+    for sep in [" - ", " – ", " — "] {
+        if let Some((_, tail)) = title_lower.split_once(sep) {
+            segments.push(tail.trim());
+        }
+    }
+    segments
+}
+
+/// Extract canonical version/edition qualifiers from a track title.
+fn extract_version_qualifiers(title: &str) -> BTreeSet<&'static str> {
+    let lower = title.to_lowercase();
+    let mut qualifiers = BTreeSet::new();
+
+    // Unambiguous version markers: safe to detect anywhere as whole words/phrases.
+    const ALWAYS_MARKERS: &[(&str, &str)] = &[
+        ("remix", "remix"),
+        ("instrumental", "instrumental"),
+        ("acoustic", "acoustic"),
+        ("acapella", "acapella"),
+        ("a cappella", "acapella"),
+        ("nightcore", "nightcore"),
+        ("karaoke", "karaoke"),
+        ("unplugged", "acoustic"),
+        ("radio edit", "radio_edit"),
+        ("sped up", "sped_up"),
+        ("speed up", "sped_up"),
+        ("slowed", "slowed"),
+        ("bootleg", "bootleg"),
+        ("mashup", "mashup"),
+        ("rework", "remix"),
+        ("extended mix", "extended"),
+        ("club mix", "club_mix"),
+        ("dub mix", "dub"),
+        ("vip mix", "vip"),
+    ];
+
+    for &(needle, canonical) in ALWAYS_MARKERS {
+        if contains_whole_phrase(&lower, needle) {
+            qualifiers.insert(canonical);
+        }
+    }
+
+    // Context-sensitive markers: only treat as version qualifiers when inside
+    // parentheticals/brackets or after a dash separator, so literal titles like
+    // "Live Forever" or "Cover Me" are not misclassified.
+    const SCOPED_MARKERS: &[(&str, &str)] = &[
+        ("live", "live"),
+        ("demo", "demo"),
+        ("vip", "vip"),
+        ("dub", "dub"),
+        ("extended", "extended"),
+        ("cover", "cover"),
+        ("stripped", "acoustic"),
+        ("orchestral", "orchestral"),
+        ("clean", "clean"),
+        ("explicit", "explicit"),
+    ];
+
+    let segments = version_qualifier_segments(&lower);
+    for seg in segments {
+        for &(needle, canonical) in SCOPED_MARKERS {
+            if contains_whole_phrase(seg, needle) {
+                qualifiers.insert(canonical);
+            }
+        }
+    }
+
+    qualifiers
+}
+
+/// Returns `true` when two track titles carry conflicting version/edition
+/// qualifiers (e.g. an original track vs. a remix, live, acoustic, or slowed version).
+pub fn version_qualifiers_conflict(title1: &str, title2: &str) -> bool {
+    extract_version_qualifiers(title1) != extract_version_qualifiers(title2)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Track {
@@ -246,10 +371,36 @@ impl Track {
             .and_then(|d| d.split('-').next().map(|s| s.to_string()))
     }
 
+    /// Return the normalized uppercase ISRC attached to this track, if any.
+    pub fn get_isrc(&self) -> Option<String> {
+        self.references.iter().find_map(|r| {
+            let url = r.external_url.as_deref()?;
+            let code = url.strip_prefix(ISRC_PREFIX)?;
+            let normalized = code.trim().replace('-', "").to_uppercase();
+            if normalized.len() == 12 {
+                Some(normalized)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the exact-match score threshold appropriate for comparing `self`
+    /// and `other`. When neither duration nor album can corroborate the match,
+    /// require a stricter text score to avoid false positives on title+artist alone.
+    pub fn exact_match_threshold(&self, other: &Track) -> f64 {
+        let has_duration = self.duration.is_some() && other.duration.is_some();
+        let has_album = self.album.is_some() && other.album.is_some();
+        if has_duration || has_album {
+            0.8
+        } else {
+            0.9
+        }
+    }
+
     /// Probe the audio file for the properties that decide which of two copies
     /// of the same track to keep. Returns `None` when the file is missing or
-    /// cannot be demuxed, in which case callers must not assume anything about
-    /// its quality.
+    /// cannot be demuxed.
     pub fn audio_quality(&self) -> Option<AudioQuality> {
         let path = self.file_path.as_ref()?;
 
@@ -260,8 +411,6 @@ impl Track {
         let file_len = file.metadata().ok()?.len();
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
-        // Provide file extension hint so symphonia can select the correct reader
-        // without scanning through potentially large ID3 tags / metadata.
         let mut hint = Hint::new();
         if let Some(ext) = PathBuf::from(path).extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
@@ -276,10 +425,6 @@ impl Track {
             .or_else(|| probed.format.tracks().first())?
             .codec_params;
 
-        // symphonia does not expose a declared bitrate, so derive it from file
-        // size over duration. That counts tags and embedded cover art as audio,
-        // which inflates the figure by a few kbps -- harmless, since it is only
-        // ever compared against another file measured the same way.
         let frames = params.n_frames?;
         let sample_rate = params.sample_rate? as u64;
         if frames == 0 || sample_rate == 0 {
@@ -292,6 +437,41 @@ impl Track {
             lossless: LOSSLESS_CODECS.contains(&params.codec),
             bitrate_bps,
         })
+    }
+
+    pub fn get_bitrate(&self) -> Option<u32> {
+        self.audio_quality().map(|q| q.bitrate_bps)
+    }
+
+    /// Probe the actual audio duration (in whole seconds) of a local file using
+    /// `symphonia`. Returns `None` when the file cannot be opened or demuxed.
+    pub fn probe_audio_duration(path: &std::path::Path) -> Option<i32> {
+        use symphonia::core::io::MediaSourceStream;
+        use symphonia::core::probe::Hint;
+
+        let file = File::open(path).ok()?;
+        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(ext);
+        }
+
+        let probed = symphonia::default::get_probe()
+            .format(&hint, mss, &Default::default(), &Default::default())
+            .ok()?;
+        let params = &probed
+            .format
+            .default_track()
+            .or_else(|| probed.format.tracks().first())?
+            .codec_params;
+
+        let frames = params.n_frames?;
+        let sample_rate = params.sample_rate? as u64;
+        if frames == 0 || sample_rate == 0 {
+            return None;
+        }
+        Some((frames as f64 / sample_rate as f64).round() as i32)
     }
 
     /// Display a track in a user-friendly format
@@ -317,16 +497,18 @@ impl Track {
         total_weight += Weights::TITLE;
 
         // Artists comparison (sort artists to handle different order)
-        let self_artists = self
+        let mut self_artists = self
             .artists
             .iter()
             .map(|artist| artist.name.clone())
             .collect::<Vec<String>>();
-        let other_artists = other_track
+        let mut other_artists = other_track
             .artists
             .iter()
             .map(|artist| artist.name.clone())
             .collect::<Vec<String>>();
+        self_artists.sort_by_key(|a| a.to_lowercase());
+        other_artists.sort_by_key(|a| a.to_lowercase());
         score += Weights::ARTISTS
             * string_similarity(
                 &self_artists.join("; "),
@@ -364,12 +546,21 @@ impl Track {
             total_weight += Weights::DURATION;
         }
 
-        // Release date comparison (exact match)
-        if let (Some(date1), Some(date2)) = (&self.date, &other_track.date) {
-            if date1 == date2 {
-                score += Weights::RELEASE_DATE;
-                total_weight += Weights::RELEASE_DATE;
-            }
+        // Release date comparison (year-level with ±1 year tolerance and mismatch penalty)
+        if let (Some(y1), Some(y2)) = (
+            self.get_year().and_then(|y| y.parse::<i32>().ok()),
+            other_track.get_year().and_then(|y| y.parse::<i32>().ok()),
+        ) {
+            let diff = (y1 - y2).abs();
+            let date_score = if diff == 0 {
+                Weights::RELEASE_DATE
+            } else if diff == 1 {
+                Weights::RELEASE_DATE * 0.5
+            } else {
+                0.0
+            };
+            score += date_score;
+            total_weight += Weights::RELEASE_DATE;
         }
 
         // Track number: when both sides provide it, a match is a strong positive signal
@@ -384,10 +575,17 @@ impl Track {
         }
 
         // Return normalized score (0.0 if no valid comparison)
-        if total_weight == 0.0 {
+        let normalized = if total_weight == 0.0 {
             0.0
         } else {
             score / total_weight
+        };
+
+        // Guard against auto-matching conflicting versions (e.g. original vs remix/live/slowed).
+        if version_qualifiers_conflict(&self.title, &other_track.title) {
+            normalized.min(VERSION_CONFLICT_SCORE_CAP)
+        } else {
+            normalized
         }
     }
 
@@ -647,5 +845,47 @@ mod tests {
         assert_eq!(self_track.title, "Clean Title");
         assert_eq!(self_track.genre, Some("Pop".to_string()));
         assert_eq!(self_track.label, Some("Some Label".to_string()));
+    }
+
+    #[test]
+    fn compare_ignores_artist_order() {
+        let t1 = track("Collab", vec![artist("Alpha"), artist("Beta")]);
+        let t2 = track("Collab", vec![artist("Beta"), artist("Alpha")]);
+        assert_eq!(t1.compare(&t2), 1.0);
+    }
+
+    #[test]
+    fn compare_caps_score_on_version_conflict() {
+        let orig = track("Midnight City", vec![artist("M83")]);
+        let remix = track("Midnight City (Eric Prydz Remix)", vec![artist("M83")]);
+        let live = track("Midnight City (Live)", vec![artist("M83")]);
+
+        assert!(version_qualifiers_conflict(&orig.title, &remix.title));
+        assert!(version_qualifiers_conflict(&orig.title, &live.title));
+        assert!(orig.compare(&remix) <= 0.75);
+        assert!(orig.compare(&live) <= 0.75);
+    }
+
+    #[test]
+    fn literal_titles_do_not_trigger_version_conflict() {
+        assert!(!version_qualifiers_conflict("Live Forever", "Live Forever"));
+        assert!(!version_qualifiers_conflict("Cover Me", "Cover Me"));
+        assert!(!version_qualifiers_conflict(
+            "Bohemian Rhapsody",
+            "Bohemian Rhapsody (Remastered 2011)"
+        ));
+    }
+
+    #[test]
+    fn compare_matches_dates_by_year_and_penalizes_large_gaps() {
+        let mut t1 = track("Song", vec![artist("Artist")]);
+        t1.date = Some("2023".to_string());
+        let mut t2 = track("Song", vec![artist("Artist")]);
+        t2.date = Some("2023-05-12".to_string());
+        assert_eq!(t1.compare(&t2), 1.0);
+
+        let mut t3 = track("Song", vec![artist("Artist")]);
+        t3.date = Some("2010-01-01".to_string());
+        assert!(t1.compare(&t3) < 0.9);
     }
 }

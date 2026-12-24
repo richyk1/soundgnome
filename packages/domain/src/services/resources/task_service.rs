@@ -22,11 +22,31 @@ impl TaskService {
         self.task_repo.get_by_id(conn, id)
     }
 
-    pub fn get_all(
+    pub fn get_all(&self, conn: &mut SqliteConnection) -> shared::types::SoundomeResult<Vec<Task>> {
+        self.task_repo.get_all(conn)
+    }
+
+    /// Create a new pending task for a one-shot library maintenance backfill.
+    pub fn create_backfill(
         &self,
         conn: &mut SqliteConnection,
-    ) -> shared::types::SoundomeResult<Vec<Task>> {
-        self.task_repo.get_all(conn)
+        task_type: TaskType,
+        label: &str,
+    ) -> shared::types::SoundomeResult<Task> {
+        let task = Task {
+            id: None,
+            task_type,
+            status: TaskStatus::Pending,
+            payload: "{}".to_string(),
+            label: Some(label.to_string()),
+            progress: 0,
+            total: None,
+            error: None,
+            stats: None,
+            created_at: None,
+            updated_at: None,
+        };
+        self.task_repo.create(conn, &task)
     }
 
     /// Create a new pending task for a playlist sync.
@@ -120,20 +140,17 @@ impl TaskService {
         self.task_repo.create(conn, &task)
     }
 
-    /// Create a new pending task for a one-shot library maintenance backfill
-    /// (fingerprinting or artwork embedding).
-    pub fn create_backfill(
+    /// Create a pending task for a manually-triggered remote reference audit.
+    pub fn create_reference_audit(
         &self,
         conn: &mut SqliteConnection,
-        task_type: TaskType,
-        label: &str,
     ) -> shared::types::SoundomeResult<Task> {
         let task = Task {
             id: None,
-            task_type,
+            task_type: TaskType::ReferenceAudit,
             status: TaskStatus::Pending,
-            payload: "{}".to_string(),
-            label: Some(label.to_string()),
+            payload: serde_json::json!({ "kind": "remote_reference_audit" }).to_string(),
+            label: Some("Remote reference audit".to_string()),
             progress: 0,
             total: None,
             error: None,

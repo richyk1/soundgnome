@@ -7,16 +7,12 @@
     <!-- PWA Meta Tags -->
     <!-- Note: manifest link is auto-injected by vite-plugin-pwa (manifest.webmanifest) -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="Soundome - Personal music library manager" />
+    <meta name="description" content="Soundgnome - Personal music library manager" />
     <meta name="theme-color" content="#000000" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Soundome" />
+    <meta name="apple-mobile-web-app-title" content="Soundgnome" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <script>
-      // Theme before first paint (light 07:00–19:00); src/lib/theme.svelte.ts keeps it current.
-      { const hour = new Date().getHours(); document.documentElement.dataset.theme = hour >= 7 && hour < 19 ? 'light' : 'dark'; }
-    </script>
 
     <!-- Geist (interface) + Geist Mono (data and measurements) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -25,8 +21,30 @@
       href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&display=swap"
       rel="stylesheet"
     />
-    
-    <title>Soundome</title>
+
+    <title>Soundgnome</title>
+    <script>
+      // Carry player, EQ, and scrobble settings over from the old key prefix.
+      try {
+        for (const key of Object.keys(localStorage)) {
+          if (!key.startsWith('soundgnome:')) continue;
+          const next = key.replace('soundgnome:', 'soundome:');
+          if (localStorage.getItem(next) === null) localStorage.setItem(next, localStorage.getItem(key));
+          localStorage.removeItem(key);
+        }
+      } catch {}
+    </script>
+    <script>
+      (() => {
+        try {
+          const pref = localStorage.getItem('soundome:theme:v1');
+          const themes = ['light', 'dark', 'nord', 'poimandres', 'github-legacy', 'discord', 'spotify', 'soundcloud-dark'];
+          const hour = new Date().getHours();
+          const active = pref && themes.indexOf(pref) !== -1 ? pref : (hour >= 7 && hour < 19 ? 'light' : 'dark');
+          document.documentElement.dataset.theme = active;
+        } catch {}
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

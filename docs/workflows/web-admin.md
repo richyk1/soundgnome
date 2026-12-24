@@ -22,83 +22,11 @@ pnpm dev
 pnpm web:build
 ```
 
-Build in the checkout whose `data/web/` the running Rocket process serves. Building
-another checkout does not update that server's website.
-
-## Mobile layout and playback
-
-- Phones use a bottom tab bar with Home, Search, Library, and **More**: icon-only
-  pixel tabs (each labelled for screen readers and as a tooltip) and a violet
-  tick on the active tab. A floating player card sits above it only when a track
-  is loaded, including while paused. Tap the artwork/title for full Now Playing
-  controls: the card morphs into the sheet and its thumbnail into the big cover
-  (View Transition API, Safari 18+ and Chromium; otherwise the sheet slides).
-  The card keeps Play/Pause within reach. More opens a bottom sheet and restores
-  focus to its trigger on close.
-- The tab bar and player card are opaque rather than a translucent blur layer,
-  so the full-screen Now Playing sheet keeps its viewport positioning and
-  scrolling large grids adds no compositing work. Forced colors keep a readable
-  native selected state.
-- The Library title row and section tabs stay pinned while lists scroll. Phone
-  track rows are single, cozy 52px rows with no Edit or like/dislike controls:
-  rate the playing track from Now Playing, and edit track info from a desktop
-  browser. The Disliked list keeps its Delete button on phones.
-- Albums, tracks, artists, and playlists without artwork show a generated pixel
-  sprite seeded by the item (`apps/web/src/lib/pixel-art.ts`), so an album keeps
-  the same cover everywhere it appears. Real artwork replaces it when available.
-- The visual system (tokens, type, icons, mark, components) is documented in
-  `apps/web/DESIGN.md`; product context for design work lives in
-  `apps/web/PRODUCT.md`.
-- Page spacing, form sizing, and touch targets are shared across the interface;
-  controls are at least 44px tall and text inputs use 16px text to avoid Safari's
-  automatic input zoom.
-- The phone Library keeps four collection tabs in one row of underline tabs,
-  with a **Liked** heart and Refresh icon in the header. Search stays visible; the
-  adjacent **Sort and view options** button reveals secondary controls.
-- Each card's actions button opens an actions sheet with labeled 48px rows for editing,
-  selection, ratings, or deletion as applicable. Sheets mount only when opened,
-  restore focus on close, and close before handing off to the Edit dialog.
-- Navigation uses [same-document view transitions](https://developer.mozilla.org/en-US/docs/Web/API/Document/startViewTransition)
-  when available and a short main-content fade otherwise. Snapshots are clipped
-  above the dock so player controls remain visible and interactive.
-  System **Reduce Motion** disables navigation, tab-indicator, and sheet movement;
-  scrolling and virtual-card mounts are not animated.
-- The shell and dialogs follow the visible viewport, including Safari toolbar
-  and keyboard changes, and respect device safe-area insets. During keyboard
-  editing, obstructing footer and selection controls are hidden without removing
-  the audio element. Search retains the focused field's scroll position.
-- Album and artist grids render only visible rows plus overscan. Narrow phone
-  grids use two columns, and floating selection actions leave clearance below
-  the results. Hover and selection updates do not reset the scroll position.
-- Themes follow the device's local clock: light from **07:00–18:59**, dark from
-  **19:00–06:59**. The next boundary is scheduled automatically; returning to the
-  page rechecks the clock.
-- iOS uses native audio playback to avoid routing background audio through Web
-  Audio. EQ and volume normalization are unavailable on iOS; saved preferences
-  remain intact, and desktop audio processing is retained. Use device volume
-  controls on iOS.
-- The single app-wide player survives page navigation. [Media Session](https://www.w3.org/TR/mediasession/)
-  supplies title, artist, artwork, playback state, position, and play/pause,
-  previous/next, and seeking actions using the same queue as the website.
-- Start playback in the foreground if Safari requests a user gesture. A blocked
-  play attempt stays paused and offers Play rather than claiming playback started.
-  Calls, other audio, browser eviction, or force-closing the app can still interrupt
-  playback; background and lock-screen behavior must be checked on a real iPhone.
-- Scrolling performance and pixel-icon sharpness still require verification on an
-  actual iPhone; Chromium with a phone viewport or iPhone user agent is not Safari.
-
-Opening from the home screen uses the same website in standalone mode, without
-Safari's address and navigation bars. It is not a native app and does not bypass
-iOS background restrictions. Local queue/preferences may be separate from Safari.
-Service-worker caching and offline PWA support require HTTPS.
-
-
 ## Pages
 
 ### Download (Home)
 
 - URL input form accepting Spotify, SoundCloud, YouTube, and YouTube Music links
-- On phones, the URL field and primary Download button each have their own full-width row.
 - Track-versus-playlist detection based on URL patterns
 - Inline download result feedback: success banner with track title and artists, or error message
 - Tracks flagged `needs_validation` are highlighted with a `review` badge
@@ -108,25 +36,64 @@ Service-worker caching and offline PWA support require HTTPS.
 
 Tabbed view for browsing and editing the entire library.
 
-**Tabs:** Artists · Albums · Tracks · Playlists, with a **Liked** shortcut.
+**Tabs:** Artists · Albums · Tracks · Playlists
 
 **Artists tab**
 
 - List or grid view; toggle with the view buttons in the toolbar
 - Search by name (`S` to focus)
-- **Similar filter** — highlights artists whose names differ by only a few characters, useful for spotting duplicates
 - Click an artist to drill into their albums and tracks
-- **Multi-select**: open a card's **…** menu and tap **Select**, or use `Shift`+click. Selecting two or more artists exposes the floating **Merge** action.
 
 **Albums tab**
 
 - Grid or list view; search by title or artist
 - Click an album to see its tracks
-- Open an album card's **…** menu and tap **Select**, or use `Shift`+click, to select albums for merging.
+
+### Data Quality
+
+Dedicated review area, separate from Library.
+
+**Duplicates**
+
+- Tabs for Artists, Albums, and Tracks. The server computes connected groups
+  using the domain similarity methods; finalized track duplicates use the
+  same `Track::compare >= 0.8` threshold as download-time deduplication.
+- Each group suggests a record to keep (most linked tracks, then references,
+  then a clean name); the user can select any member as the survivor.
+- **Merge** reuses existing artist/album merges. For tracks, the highest
+  quality recording according to `TrackService::is_better_quality` supplies
+  the surviving metadata and audio path, while the selected row ID survives;
+  playlist membership is combined and inferior files are removed best-effort.
+- **Not a duplicate** persists all pairs in that group in SQLite; ignored pairs
+  can be restored from the collapsible ignored-pairs list.
+- For groups with more than two items, **Exclude from group** persistently
+  marks one candidate as unrelated to every other current member and refreshes
+  the queue. It can still be suggested with different entities later.
+- After a merge, group ignore, or candidate exclusion, the current queue is
+  updated locally. Use **Re-scan** to recompute suggestions; these actions do
+  not automatically rerun the full duplicate analysis.
+
+**Reference audit**
+
+- Structural checks (no network calls): conflicting references, multiple IDs
+  for the same entity/platform/reference type, platform/URL mismatches, and
+  tracks missing a `Source` reference.
+- **Remote** checks run only when the user clicks **Run remote audit**. The
+  audit runs as a serialized background task and caches results. It checks
+  supported Spotify, SoundCloud, YouTube Music, YouTube (tracks), and
+  MusicBrainz references; unsupported references and unreachable providers
+  are reported separately.
+- Mismatches can be resolved by applying the remote name/title, dismissing the
+  finding, or deleting the reference. Dismissed results remain visible until a
+  later manual audit refreshes them.
+- The Remote tab shows only actionable results by default (`mismatch`,
+  `unreachable`, and `unsupported`) and summarizes the counts. Verified
+  matches and dismissed results are available through **Show verified** when
+  historical details are needed.
 
 **Tracks tab**
 
-- Filterable by status: All / Needs review / Lossless / Liked
+- Filterable by status: All / OK / Pending validation
 - Search by title or artist
 - Edit or delete individual tracks
 
@@ -163,7 +130,7 @@ Each card shows:
 
 | Action | Behavior |
 |---|---|
-| **Edit** | Open inline metadata form (fields: title, artists, album, genre, date, track #, disc #, label) |
+| **Edit** | Open inline metadata form (fields: title, artists, album, genre, date, track #, disc #, label, optional fallback YouTube / YouTube Music URL if staged audio is missing) |
 | **Show matches** | Fetch alternative metadata candidates from providers (shown when reason is `metadata_partial_match`) |
 | **Select** (on a candidate) | Apply that candidate's metadata directly and approve |
 | **Approve** | Apply any edits, tag the staged file, move it to the library, clear the validation flag |
@@ -180,13 +147,18 @@ Background job monitor (playlist syncs, downloads).
 - **Retry** available for Pending, Running, Failed, and Cancelled tasks
 - **Cancel** available for Running and Pending tasks
 
-### Sync Schedules
+### Tools → Sync
 
-Configure playlists to sync automatically at a fixed interval.
+Everything is synchronized in one pass on a single global cron schedule.
 
-- Add a schedule: playlist URL, optional label, interval in minutes
-- Per-schedule actions: **Pause / Resume**, **Sync now** (triggers an immediate background task), **Delete**
-- Shows last-run and next-run timestamps
+- **Global schedule**: one cron expression + enabled toggle for the whole
+  library, with last/next run timestamps and a "Run now" button
+- **Add a link manually**: URL + optional label; entity type (playlist vs.
+  artist) is auto-detected — this is a secondary path now
+- The primary way to subscribe is the one-click button on an artist page
+  (pick one or more `Source`/`Metadata` references) or a playlist page
+- Per-subscription actions: **Pause / Resume**, **Sync now** (triggers an
+  immediate background task for that item only), **Remove**
 
 ## Keyboard shortcuts
 
@@ -197,9 +169,6 @@ Configure playlists to sync automatically at a fixed interval.
 | `S` | Focus the search field |
 | `E` | Edit the item under the cursor |
 | `Backspace` | Go up one level (album → artist → list) |
-| `Shift`+click | Select an artist for merge |
-| `M` | Start merge (requires ≥ 2 artists selected) |
-| `Esc` | Cancel merge picking / clear selection |
 
 ### Validations (TrackCard)
 
@@ -253,9 +222,20 @@ All routes are documented interactively at `/swagger`.
 |---|---|---|
 | `POST` | `/api/download` | Submit a track or playlist URL |
 | `GET` | `/api/tracks` | List all library tracks |
+| `POST` | `/api/tracks/merge` | Merge finalized duplicate tracks, preserving playlist links and the highest-quality recording |
 | `GET` | `/api/tracks/recent?limit=N` | List the most recent tracks |
 | `GET` | `/api/albums` | List all albums |
 | `GET` | `/api/artists` | List all artists |
+| `GET` | `/api/data-quality/duplicates/:entity_type` | Find duplicate groups (`artists`, `albums`, `tracks`) |
+| `GET` | `/api/data-quality/duplicates/:entity_type/ignored` | List ignored duplicate pairs |
+| `POST` | `/api/data-quality/duplicates/:entity_type/ignore` | Mark an entity pair as not a duplicate |
+| `DELETE` | `/api/data-quality/duplicates/:entity_type/ignore/:id_a/:id_b` | Restore an ignored pair to duplicate suggestions |
+| `GET` | `/api/data-quality/audit/structural` | Find structural reference anomalies |
+| `POST` | `/api/data-quality/audit/remote/run` | Enqueue a manual remote reference audit |
+| `GET` | `/api/data-quality/audit/remote` | List cached remote audit results with current local names/reference URLs |
+| `POST` | `/api/data-quality/audit/remote/:cache_id/apply` | Apply a remote name/title to the local entity |
+| `POST` | `/api/data-quality/audit/remote/:cache_id/dismiss` | Dismiss a cached audit result |
+| `POST` | `/api/data-quality/audit/remote/:cache_id/delete-reference` | Delete the entity reference and its cached result |
 | `GET` | `/api/playlists` | List all playlists |
 | `GET` | `/api/validations` | List tracks pending validation |
 | `PATCH` | `/api/validations/:id` | Approve and finalize a pending track |
@@ -263,11 +243,14 @@ All routes are documented interactively at `/swagger`.
 | `GET` | `/api/tasks` | List background tasks |
 | `POST` | `/api/tasks/:id/retry` | Retry a task |
 | `POST` | `/api/tasks/:id/cancel` | Cancel a task |
-| `GET` | `/api/sync-schedules` | List sync schedules |
-| `POST` | `/api/sync-schedules` | Create a sync schedule |
-| `PATCH` | `/api/sync-schedules/:id` | Update a sync schedule |
-| `DELETE` | `/api/sync-schedules/:id` | Delete a sync schedule |
-| `POST` | `/api/sync-schedules/:id/trigger` | Trigger a sync immediately |
+| `GET` | `/api/sync-schedules` | List scheduled sync subscriptions |
+| `POST` | `/api/sync-schedules` | Add a subscription (link, or artist + source) |
+| `PATCH` | `/api/sync-schedules/:id` | Update a subscription (label/enabled) |
+| `DELETE` | `/api/sync-schedules/:id` | Remove a subscription |
+| `POST` | `/api/sync-schedules/:id/trigger` | Trigger a single subscription immediately |
+| `GET` | `/api/sync-settings` | Get the global scheduled-sync cron config |
+| `PATCH` | `/api/sync-settings` | Update the global scheduled-sync cron config |
+| `POST` | `/api/sync-settings/trigger` | Run a full scheduled-sync pass immediately |
 | `GET` | `/metrics` | Prometheus metrics (tracks, albums, artists, playlists, tasks by status) |
 
 ## Frontend file structure
@@ -296,7 +279,7 @@ apps/web/
 │       ├── Library.svelte
 │       ├── Validations.svelte
 │       ├── Tasks.svelte
-│       └── SyncSchedules.svelte
+│       └── Tools.svelte        # storage stats + scheduled sync management
 ├── vite.config.ts
 └── package.json
 ```

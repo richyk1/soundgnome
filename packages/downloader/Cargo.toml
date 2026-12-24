@@ -10,23 +10,19 @@ fetcher = { path = "../fetcher" }
 
 tracing = { workspace = true }
 
-serde = { version = "1.0.217", features = ["derive"] }
-serde_json = "1.0.138"
-sha2 = "0.10"
-base64 = "0.22"
-rand = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+rand = { workspace = true }
 async-trait = "0.1.86"
-slug = "0.1.6"
+slug = { workspace = true }
 ngrammatic = "0.4.0"
 fuzzy-matcher = "0.3.7"
-tokio = { version = "1.44.2", features = ["time", "process", "io-util", "rt"] }
-rustypipe = "0.11.4"
+tokio = { workspace = true, features = ["time", "process", "io-util", "rt"] }
+rustypipe = { workspace = true }
 
-# Spotify direct audio download. Depend on the sub-crates directly (not the
-# `librespot` metacrate) so we don't pull in playback/connect/discovery, which
-# the metacrate re-exports unconditionally. rustls to match the workspace TLS
-# stack (fetcher/tagger use rustls) and avoid a system OpenSSL dependency.
-librespot-core = { version = "0.8.0", default-features = false, features = ["rustls-tls-native-roots"] }
-librespot-metadata = { version = "0.8.0", default-features = false }
-librespot-audio = { version = "0.8.0", default-features = false }
-librespot-oauth = { version = "0.8.0", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-core = { workspace = true }
+librespot-metadata = { workspace = true }
+librespot-audio = { workspace = true }
+librespot-oauth = { workspace = true }

@@ -37,6 +37,25 @@ impl PlaylistService {
         self.playlist_repo.get_all(conn)
     }
 
+    /// Paginated, searched listing for the library UI.
+    pub fn get_page(
+        &self,
+        conn: &mut SqliteConnection,
+        query: crate::ports::repositories::PlaylistQuery,
+    ) -> shared::types::SoundomeResult<crate::ports::repositories::Page<shared::models::Playlist>>
+    {
+        self.playlist_repo.get_page(conn, query)
+    }
+
+    /// Distinct sources and owners available for filtering playlists.
+    pub fn get_filter_options(
+        &self,
+        conn: &mut SqliteConnection,
+        source: Option<&str>,
+    ) -> shared::types::SoundomeResult<crate::ports::repositories::PlaylistFilterOptions> {
+        self.playlist_repo.get_filter_options(conn, source)
+    }
+
     pub fn get_by_id(
         &self,
         conn: &mut SqliteConnection,
@@ -56,7 +75,7 @@ impl PlaylistService {
             .flatten()
     }
 
-    /// Create a new playlist or, if one already exists for this `source_url`, update its sync timestamp.
+    /// Create a new playlist or refresh sync metadata for an existing `source_url`.
     pub fn upsert(
         &self,
         conn: &mut SqliteConnection,
@@ -65,8 +84,12 @@ impl PlaylistService {
         if let Some(url) = &playlist.source_url {
             if let Some(existing) = self.get_by_source_url(conn, url) {
                 let id = existing.id.expect("persisted playlist must have an id");
-                self.playlist_repo.update_last_sync(conn, id)?;
-                return Ok(existing);
+                // Preserve previously known ownership when a source omits it on
+                // a later sync, but refresh it whenever the platform provides it.
+                let owner = playlist.owner.clone().or(existing.owner.clone());
+                self.playlist_repo
+                    .update_sync_metadata(conn, id, owner.as_deref())?;
+                return Ok(shared::models::Playlist { owner, ..existing });
             }
         }
         self.playlist_repo.create(conn, playlist)
@@ -95,8 +118,9 @@ impl PlaylistService {
 
     /// Regenerate the M3U8 file for a playlist from the current DB state.
     ///
-    /// The output directory is taken from `Config::get().playlists.m3u8_dir`; when
-    /// absent it defaults to `{base_library_dir}/.playlists/`.
+    /// The output root is taken from `Config::get().playlists.m3u8_dir`; when
+    /// absent it defaults to `{base_library_dir}/.playlists/`. The writer adds
+    /// platform and owner category directories below that root.
     pub fn export_m3u8(
         &self,
         conn: &mut SqliteConnection,
@@ -111,7 +135,7 @@ impl PlaylistService {
         organizer::playlist_writer::write_m3u8(&playlist, &tracks, &output_dir)
     }
 
-    /// Resolve the M3U8 output directory from config, falling back to
+    /// Resolve the M3U8 output root from config, falling back to
     /// `{base_library_dir}/.playlists/` when not explicitly configured.
     pub fn resolve_m3u8_dir(cfg: &Config) -> PathBuf {
         match &cfg.playlists.m3u8_dir {

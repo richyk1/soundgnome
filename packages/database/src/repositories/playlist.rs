@@ -1,8 +1,13 @@
-use domain::ports::repositories::PlaylistRepository;
+use std::collections::HashMap;
+
+use domain::ports::repositories::{Page, PlaylistFilterOptions, PlaylistQuery, PlaylistRepository};
 
 use diesel::prelude::*;
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, RunQueryDsl, SqliteConnection};
-use shared::{models::Playlist, types::SoundomeResult};
+use shared::{
+    models::{Playlist, PlaylistConsistencyIssue},
+    types::SoundomeResult,
+};
 
 use crate::{
     entities::{
@@ -25,7 +30,12 @@ impl DieselPlaylistRepository {
 impl PlaylistRepository for DieselPlaylistRepository {
     fn get_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Playlist>> {
         let entities = schema::playlist::table
-            .order(schema::playlist::name.asc())
+            .order((
+                schema::playlist::source.asc(),
+                schema::playlist::owner.asc(),
+                schema::playlist::name.asc(),
+                schema::playlist::id.asc(),
+            ))
             .load::<PlaylistEntity>(conn)
             .map_err(map_error)?;
         Ok(entities
@@ -55,11 +65,7 @@ impl PlaylistRepository for DieselPlaylistRepository {
         Ok(entity.map(PlaylistEntity::convert_to_domain))
     }
 
-    fn create(
-        &self,
-        conn: &mut SqliteConnection,
-        playlist: &Playlist,
-    ) -> SoundomeResult<Playlist> {
+    fn create(&self, conn: &mut SqliteConnection, playlist: &Playlist) -> SoundomeResult<Playlist> {
         let new_entity = NewPlaylistEntity::convert_from_domain(playlist);
         diesel::insert_into(schema::playlist::table)
             .values(&new_entity)
@@ -72,9 +78,17 @@ impl PlaylistRepository for DieselPlaylistRepository {
         Ok(PlaylistEntity::convert_to_domain(created))
     }
 
-    fn update_last_sync(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
+    fn update_sync_metadata(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+        owner: Option<&str>,
+    ) -> SoundomeResult<()> {
         diesel::update(schema::playlist::table.filter(schema::playlist::id.eq(id)))
-            .set(schema::playlist::last_sync.eq(Some(chrono::Utc::now().naive_utc())))
+            .set((
+                schema::playlist::last_sync.eq(Some(chrono::Utc::now().naive_utc())),
+                schema::playlist::owner.eq(owner),
+            ))
             .execute(conn)
             .map_err(map_error)?;
         Ok(())
@@ -191,5 +205,178 @@ impl PlaylistRepository for DieselPlaylistRepository {
             .count()
             .get_result(conn)
             .map_err(map_error)
+    }
+
+    fn get_page(
+        &self,
+        conn: &mut SqliteConnection,
+        q: PlaylistQuery,
+    ) -> SoundomeResult<Page<Playlist>> {
+        let mut count_q = schema::playlist::table.into_boxed();
+        if let Some(term) = &q.search {
+            let like = format!("%{}%", term);
+            count_q = count_q.filter(schema::playlist::name.like(like));
+        }
+        if let Some(source) = &q.source {
+            count_q = count_q.filter(schema::playlist::source.eq(source));
+        }
+        if let Some(owner) = &q.owner {
+            if owner == "__none__" {
+                count_q = count_q.filter(
+                    schema::playlist::owner
+                        .is_null()
+                        .or(schema::playlist::owner.eq("")),
+                );
+            } else {
+                count_q = count_q.filter(schema::playlist::owner.eq(owner));
+            }
+        }
+        let total: i64 = count_q.count().get_result(conn).map_err(map_error)?;
+
+        let mut query = schema::playlist::table.into_boxed();
+        if let Some(term) = &q.search {
+            let like = format!("%{}%", term);
+            query = query.filter(schema::playlist::name.like(like));
+        }
+        if let Some(source) = &q.source {
+            query = query.filter(schema::playlist::source.eq(source));
+        }
+        if let Some(owner) = &q.owner {
+            if owner == "__none__" {
+                query = query.filter(
+                    schema::playlist::owner
+                        .is_null()
+                        .or(schema::playlist::owner.eq("")),
+                );
+            } else {
+                query = query.filter(schema::playlist::owner.eq(owner));
+            }
+        }
+        let entities: Vec<PlaylistEntity> = query
+            .order((
+                schema::playlist::source.asc(),
+                schema::playlist::owner.asc(),
+                schema::playlist::name.asc(),
+                schema::playlist::id.asc(),
+            ))
+            .limit(q.limit)
+            .offset(q.offset)
+            .load(conn)
+            .map_err(map_error)?;
+
+        let items = entities
+            .into_iter()
+            .map(PlaylistEntity::convert_to_domain)
+            .collect();
+        Ok(Page { items, total })
+    }
+
+    fn get_filter_options(
+        &self,
+        conn: &mut SqliteConnection,
+        source: Option<&str>,
+    ) -> SoundomeResult<PlaylistFilterOptions> {
+        let sources: Vec<String> = schema::playlist::table
+            .select(schema::playlist::source)
+            .distinct()
+            .order(schema::playlist::source.asc())
+            .load(conn)
+            .map_err(map_error)?;
+
+        let mut owners_q = schema::playlist::table.into_boxed();
+        if let Some(src) = source {
+            owners_q = owners_q.filter(schema::playlist::source.eq(src));
+        }
+        let raw_owners: Vec<Option<String>> = owners_q
+            .select(schema::playlist::owner)
+            .distinct()
+            .order(schema::playlist::owner.asc())
+            .load(conn)
+            .map_err(map_error)?;
+
+        let mut has_unknown_owner = false;
+        let mut owners = Vec::new();
+        for owner in raw_owners {
+            match owner.as_deref().map(str::trim) {
+                Some(s) if !s.is_empty() => owners.push(s.to_string()),
+                _ => has_unknown_owner = true,
+            }
+        }
+        owners.sort();
+        owners.dedup();
+
+        Ok(PlaylistFilterOptions {
+            sources,
+            owners,
+            has_unknown_owner,
+        })
+    }
+
+    fn find_position_issues(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<PlaylistConsistencyIssue>> {
+        let playlists: Vec<PlaylistEntity> = schema::playlist::table
+            .order(schema::playlist::name.asc())
+            .load(conn)
+            .map_err(map_error)?;
+        let mut issues = Vec::new();
+        for playlist in playlists {
+            let positions: Vec<Option<i32>> = schema::playlist_tracks::table
+                .filter(schema::playlist_tracks::playlist_id.eq(playlist.id))
+                .select(schema::playlist_tracks::position)
+                .load(conn)
+                .map_err(map_error)?;
+            let missing_positions = positions
+                .iter()
+                .filter(|position| position.is_none())
+                .count();
+            let mut counts = HashMap::new();
+            for position in positions.iter().flatten() {
+                *counts.entry(*position).or_insert(0_usize) += 1;
+            }
+            let mut duplicate_positions: Vec<i32> = counts
+                .into_iter()
+                .filter_map(|(position, count)| (count > 1).then_some(position))
+                .collect();
+            duplicate_positions.sort_unstable();
+            if missing_positions > 0 || !duplicate_positions.is_empty() {
+                issues.push(PlaylistConsistencyIssue {
+                    playlist_id: playlist.id,
+                    playlist_name: playlist.name,
+                    track_count: positions.len(),
+                    missing_positions,
+                    duplicate_positions,
+                });
+            }
+        }
+        Ok(issues)
+    }
+
+    fn renumber_positions(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+    ) -> SoundomeResult<()> {
+        let track_ids: Vec<i32> = schema::playlist_tracks::table
+            .filter(schema::playlist_tracks::playlist_id.eq(playlist_id))
+            .order((
+                schema::playlist_tracks::position.asc(),
+                schema::playlist_tracks::track_id.asc(),
+            ))
+            .select(schema::playlist_tracks::track_id)
+            .load(conn)
+            .map_err(map_error)?;
+        for (position, track_id) in track_ids.into_iter().enumerate() {
+            diesel::update(
+                schema::playlist_tracks::table
+                    .filter(schema::playlist_tracks::playlist_id.eq(playlist_id))
+                    .filter(schema::playlist_tracks::track_id.eq(track_id)),
+            )
+            .set(schema::playlist_tracks::position.eq(position as i32))
+            .execute(conn)
+            .map_err(map_error)?;
+        }
+        Ok(())
     }
 }

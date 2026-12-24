@@ -12,7 +12,7 @@ Make sure you have completed the steps in [development-setup.md](development-set
 - `config.toml` present (copy from `config.example.toml`)
 - `.env` file present
 
-You do not need to connect Spotify to follow this guide — a YouTube Music or SoundCloud URL is enough to get started.
+You do not need Spotify credentials to follow this guide — a YouTube Music or SoundCloud URL is enough to get started.
 
 ## Start the server
 
@@ -22,7 +22,7 @@ pnpm dev
 
 This starts two processes in parallel:
 
-- **Rocket API server** on `http://localhost:8000`
+- **Rocket API server** on `http://localhost:8777`
 - **Vite development frontend** on `http://localhost:5173`
 
 Open `http://localhost:5173` in your browser.
@@ -38,7 +38,7 @@ Open `http://localhost:5173` in your browser.
 |---|---|
 | A YouTube Music track URL (`music.youtube.com/watch?...`) | Downloads the track immediately |
 | A SoundCloud track URL (`soundcloud.com/artist/title`) | Downloads the track immediately |
-| A Spotify track URL (`open.spotify.com/track/...`) | Requires connecting a Spotify Premium account — see [guides/spotify.md](../guides/spotify.md) |
+| A Spotify track URL (`open.spotify.com/track/...`) | Requires Spotify credentials — see [guides/spotify.md](../guides/spotify.md) |
 | A playlist, album, or artist URL (any of the above) | Starts a background sync task and returns immediately |
 
 > **Note:** plain `youtube.com/watch?v=...` URLs are not accepted as input. Use `music.youtube.com` instead.

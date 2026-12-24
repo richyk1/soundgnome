@@ -9,6 +9,20 @@ changed after that point.
 
 ## [Unreleased]
 
+### Changed
+
+- Synced with Soundome's `develop` branch (after `v0.4.1`): scheduled sync for
+  playlists and artists on one global schedule, the Data Quality area, an MCP
+  server, server-side paging and search, more themes, playlist owners and
+  filters, and better metadata matching.
+- **Breaking:** environment variables use Soundome's `SOUNDOME__` prefix again
+  instead of `SOUNDGNOME__`, the default port is 8777, the default database file
+  is `soundome.db`, and the server binary is `soundome-server`. Rename your
+  variables, and rename the database file or point `SOUNDOME__DATABASE__URL` at it.
+- **Breaking:** per-playlist sync intervals are replaced by one global schedule.
+- Spotify tracks now fall back to YouTube audio by default. Set
+  `downloader.allow_youtube_for_spotify = false` to keep the previous behavior.
+
 ### Fixed
 
 - Tapped buttons no longer stay highlighted on phones: hover styles now apply

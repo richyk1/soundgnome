@@ -93,18 +93,12 @@ pub fn move_track_file(track: &mut Track, base_library_dir: &str) -> SoundomeRes
 
     let old_path = file_path.clone();
 
-    // The file is already where it belongs. The old force-replace path removed
-    // the destination first, which for a same-path move would delete the only
-    // copy and then fail the rename, losing the file entirely. Nothing to do.
     if old_path == destination_path {
         tracing::debug!("File already at destination {:?}", destination_path);
         track.file_path = Some(destination_path);
         return Ok(());
     }
 
-    // `rename` atomically replaces any existing destination on the same
-    // filesystem, so there is no need (and it is unsafe) to delete it first:
-    // deleting up front loses the file if the rename then fails.
     fs::rename(&old_path, &destination_path)
         .map_err(|e| Error::Custom(format!("Failed to move file: {}", e)))?;
     tracing::info!("File moved successfully");

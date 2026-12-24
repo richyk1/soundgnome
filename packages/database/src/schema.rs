@@ -1,6 +1,21 @@
 // @generated automatically by Diesel CLI.
 
 diesel::table! {
+    ai_cleanup_log (id) {
+        id -> Integer,
+        track_id -> Nullable<Integer>,
+        platform -> Text,
+        source_external_id -> Nullable<Text>,
+        before_title -> Text,
+        before_artists -> Text,
+        after_title -> Text,
+        after_artists -> Text,
+        rejected_artists -> Nullable<Text>,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     album (id) {
         id -> Integer,
         title -> Text,
@@ -57,6 +72,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    dedup_ignore (id) {
+        id -> Integer,
+        entity_type -> Text,
+        id_a -> Integer,
+        id_b -> Integer,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     genre (id) {
         id -> Integer,
         name -> Text,
@@ -71,6 +96,7 @@ diesel::table! {
         source_url -> Nullable<Text>,
         cover -> Nullable<Text>,
         last_sync -> Nullable<Timestamp>,
+        owner -> Nullable<Text>,
     }
 }
 
@@ -83,16 +109,39 @@ diesel::table! {
 }
 
 diesel::table! {
+    reference_audit_cache (id) {
+        id -> Integer,
+        entity_type -> Text,
+        entity_id -> Integer,
+        reference_id -> Integer,
+        remote_name -> Nullable<Text>,
+        similarity_score -> Nullable<Float>,
+        status -> Text,
+        checked_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     sync_schedule (id) {
         id -> Integer,
-        playlist_url -> Text,
+        entity_type -> Text,
+        artist_id -> Nullable<Integer>,
+        reference_id -> Nullable<Integer>,
+        url -> Text,
         label -> Nullable<Text>,
-        interval_seconds -> Nullable<Integer>,
-        cron_expression -> Nullable<Text>,
+        enabled -> Integer,
+        last_run -> Nullable<Timestamp>,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    sync_settings (id) {
+        id -> Integer,
+        cron_expression -> Text,
         enabled -> Integer,
         last_run -> Nullable<Timestamp>,
         next_run -> Nullable<Timestamp>,
-        created_at -> Timestamp,
     }
 }
 
@@ -159,22 +208,28 @@ diesel::joinable!(artist_tracks -> artist (artist_id));
 diesel::joinable!(artist_tracks -> track (track_id));
 diesel::joinable!(playlist_tracks -> playlist (playlist_id));
 diesel::joinable!(playlist_tracks -> track (track_id));
+diesel::joinable!(sync_schedule -> artist (artist_id));
+diesel::joinable!(sync_schedule -> artist_ref (reference_id));
 diesel::joinable!(track -> album (album_id));
 diesel::joinable!(track_genres -> genre (genre_id));
 diesel::joinable!(track_genres -> track (track_id));
 diesel::joinable!(track_ref -> track (track_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    ai_cleanup_log,
     album,
     album_ref,
     artist,
     artist_albums,
     artist_ref,
     artist_tracks,
+    dedup_ignore,
     genre,
     playlist,
     playlist_tracks,
+    reference_audit_cache,
     sync_schedule,
+    sync_settings,
     task,
     track,
     track_genres,

@@ -78,6 +78,7 @@ export type TaskType =
   | 'SyncAlbum'
   | 'DownloadTrack'
   | 'IngestDir'
+  | 'ReferenceAudit'
   | 'EmbedArtworkBackfill'
   | 'FingerprintBackfill';
 
@@ -210,8 +211,15 @@ export interface LibraryPlaylistDto {
   id: number;
   name: string;
   source: string;
+  owner: string | null;
   source_url: string | null;
   cover: string | null;
+}
+
+export interface PlaylistFiltersDto {
+  sources: string[];
+  owners: string[];
+  has_unknown_owner: boolean;
 }
 
 export interface PlaylistTrackDto {
@@ -222,4 +230,106 @@ export interface PlaylistTrackDto {
   duration: number | null;
   cover: string | null;
   genre: string | null;
+  file_path: string | null;
+  needs_validation: boolean;
+}
+
+// ── Data Quality ─────────────────────────────────────────────────────────────
+
+export interface StructuralFindingEntityDto {
+  entity_type: 'artist' | 'album' | 'track';
+  id: number;
+  name: string;
+}
+
+export interface StructuralFindingDto {
+  kind:
+    | 'conflicting_reference'
+    | 'multiple_platform_references'
+    | 'platform_url_mismatch'
+    | 'track_missing_source_reference';
+  message: string;
+  entities: StructuralFindingEntityDto[];
+  platform: string | null;
+  reference_id: number | null;
+}
+
+export type DuplicateEntityType = 'artists' | 'albums' | 'tracks';
+
+export interface DuplicateCandidateDto {
+  id: number;
+  name: string;
+  artists: string[];
+  album_title: string | null;
+  date: string | null;
+  duration: number | null;
+  track_count: number;
+  album_count: number;
+  reference_count: number;
+  similarity_score: number;
+  quality_value: number | null;
+  references: ReferenceDto[];
+}
+
+export interface DuplicateGroupDto {
+  entity_type: 'artist' | 'album' | 'track';
+  suggested_target_id: number;
+  candidates: DuplicateCandidateDto[];
+}
+
+export interface DedupIgnoreDto {
+  entity_type: string;
+  id_a: number;
+  id_b: number;
+}
+
+export type ReferenceAuditStatus = 'ok' | 'mismatch' | 'unreachable' | 'unsupported' | 'dismissed' | 'missing';
+
+export interface ReferenceAuditViewDto {
+  id: number;
+  entity_type: 'artist' | 'album' | 'track';
+  entity_id: number;
+  entity_name: string;
+  reference_id: number;
+  local_name: string;
+  platform: string | null;
+  ref_type: string | null;
+  external_id: string | null;
+  external_url: string | null;
+  remote_name: string | null;
+  similarity_score: number | null;
+  status: ReferenceAuditStatus;
+  checked_at: string | null;
+}
+
+export interface OrphanedEntityDto {
+  entity_type: 'artist' | 'album';
+  id: number;
+  name: string;
+}
+
+export interface OrphanCleanupResultDto {
+  artists_deleted: number;
+  albums_deleted: number;
+}
+
+export interface PlaylistConsistencyIssueDto {
+  playlist_id: number;
+  playlist_name: string;
+  track_count: number;
+  missing_positions: number;
+  duplicate_positions: number[];
+}
+
+export interface AiCleanupLogDto {
+  id: number;
+  track_id: number | null;
+  platform: string;
+  source_external_id: string | null;
+  before_title: string;
+  before_artists: string[];
+  after_title: string;
+  after_artists: string[];
+  rejected_artists: string[];
+  created_at: string | null;
 }

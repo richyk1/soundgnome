@@ -169,10 +169,7 @@ impl AIClient {
 }
 
 /// Clean and standardize one track's title and artist names via the configured
-/// AI backend, returning the result as a suggestion for review (nothing is
-/// persisted). Errors if AI is disabled or no backend is configured, so callers
-/// can surface that to the user. Same prompt/rules as the batch SoundCloud
-/// cleanup, in single-object mode.
+/// AI backend, returning the result as a suggestion for review (nothing is persisted).
 pub async fn clean_track_metadata(track: SimplifiedTrack) -> SoundomeResult<SimplifiedTrack> {
     let client = AIClient::new()?;
     let prompt = prompts::clean_track_title_and_artist_name(true)?;

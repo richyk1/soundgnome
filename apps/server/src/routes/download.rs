@@ -39,8 +39,8 @@ pub struct PlaylistDownloadResult {
 // ================================================================================================
 
 fn is_playlist_url(url: &str) -> bool {
-    // The SoundCloud likes feed is synced as a playlist, but its URL carries
-    // none of the markers below.
+    // The likes feeds are synced as playlists, but their URLs carry none of the
+    // markers below.
     fetcher::soundcloud::Soundcloud::is_likes_url(url)
         || fetcher::spotify::Spotify::is_liked_url(url)
         || url.contains("/playlist/")

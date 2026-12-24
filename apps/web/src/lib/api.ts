@@ -10,10 +10,48 @@ import type {
   LibraryArtistDto,
   UpdateArtistBody,
   LibraryPlaylistDto,
+  PlaylistFiltersDto,
   PlaylistTrackDto,
   ReferenceDto,
   AddReferenceBody,
+  StructuralFindingDto,
+  DuplicateEntityType,
+  DuplicateGroupDto,
+  DedupIgnoreDto,
+  ReferenceAuditViewDto,
+  OrphanCleanupResultDto,
+  OrphanedEntityDto,
+  PlaylistConsistencyIssueDto,
+  AiCleanupLogDto,
 } from './types';
+
+export interface PageResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+function buildQuery(params: Record<string, string | number | undefined>): string {
+  const usp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') usp.set(k, String(v));
+  }
+  const s = usp.toString();
+  return s ? `?${s}` : '';
+}
+
+async function fetchAllPages<T>(fetchPage: (page: number, pageSize: number) => Promise<PageResult<T>>): Promise<T[]> {
+  const pageSize = 200;
+  const first = await fetchPage(1, pageSize);
+  const items = [...first.items];
+  const totalPages = Math.ceil(first.total / pageSize);
+  for (let p = 2; p <= totalPages; p++) {
+    const next = await fetchPage(p, pageSize);
+    items.push(...next.items);
+  }
+  return items;
+}
 
 const BASE = '/api';
 
@@ -140,19 +178,60 @@ export async function cancelTask(id: number): Promise<TaskDto> {
   return res.json();
 }
 
+export interface LibraryCountsDto {
+  tracks: number;
+  tracks_finalized: number;
+  needs_validation: number;
+  albums: number;
+  artists: number;
+  playlists: number;
+  liked: number;
+  disliked: number;
+}
+
+export async function getLibraryCounts(signal?: AbortSignal): Promise<LibraryCountsDto> {
+  const res = await fetch(`${BASE}/library/counts`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch library counts: ${res.statusText}`);
+  return res.json();
+}
+
 export async function getActiveTasksCount(): Promise<number> {
-  const tasks = await getTasks();
-  return tasks.filter((t) => t.status === 'Pending' || t.status === 'Running').length;
+  const res = await fetch(`${BASE}/tasks/active-count`);
+  if (!res.ok) throw new Error(`Failed to fetch active tasks count: ${res.statusText}`);
+  const data: { count: number } = await res.json();
+  return data.count;
 }
 
 // ================================================================================================
 // Library — Tracks
 // ================================================================================================
 
-export async function getTracks(): Promise<LibraryTrackDto[]> {
-  const res = await fetch(`${BASE}/tracks`);
+export interface TrackListParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  filter?: 'all' | 'ok' | 'pending' | 'liked' | 'disliked' | 'lossless';
+  signal?: AbortSignal;
+}
+
+export async function getTracksPage(params: TrackListParams = {}): Promise<PageResult<LibraryTrackDto>> {
+  const qs = buildQuery({
+    page: params.page,
+    page_size: params.pageSize,
+    q: params.q,
+    sort_by: params.sortBy,
+    sort_dir: params.sortDir,
+    filter: params.filter,
+  });
+  const res = await fetch(`${BASE}/tracks${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch tracks: ${res.statusText}`);
   return res.json();
+}
+
+export async function getTracks(): Promise<LibraryTrackDto[]> {
+  return fetchAllPages((page, pageSize) => getTracksPage({ page, pageSize }));
 }
 
 export async function updateTrack(id: number, body: UpdateTrackBody): Promise<LibraryTrackDto> {
@@ -219,10 +298,48 @@ export async function setTrackRating(
 // Library — Albums
 // ================================================================================================
 
-export async function getAlbums(): Promise<LibraryAlbumDto[]> {
-  const res = await fetch(`${BASE}/albums`);
+export interface AlbumListParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  signal?: AbortSignal;
+}
+
+export async function getAlbumsPage(params: AlbumListParams = {}): Promise<PageResult<LibraryAlbumDto>> {
+  const qs = buildQuery({
+    page: params.page,
+    page_size: params.pageSize,
+    q: params.q,
+    sort_by: params.sortBy,
+    sort_dir: params.sortDir,
+  });
+  const res = await fetch(`${BASE}/albums${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch albums: ${res.statusText}`);
   return res.json();
+}
+
+export async function getAlbum(id: number, signal?: AbortSignal): Promise<LibraryAlbumDto> {
+  const res = await fetch(`${BASE}/albums/${id}`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch album ${id}: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getAlbumNames(): Promise<{ id: number; title: string }[]> {
+  const res = await fetch(`${BASE}/albums/names`);
+  if (!res.ok) throw new Error(`Failed to fetch album names: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getAlbumTracks(id: number): Promise<LibraryTrackDto[]> {
+  const res = await fetch(`${BASE}/albums/${id}/tracks`);
+  if (!res.ok) throw new Error(`Failed to fetch album tracks: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getAlbums(): Promise<LibraryAlbumDto[]> {
+  return fetchAllPages((page, pageSize) => getAlbumsPage({ page, pageSize }));
 }
 
 export async function updateAlbum(id: number, body: UpdateAlbumBody): Promise<LibraryAlbumDto> {
@@ -266,10 +383,54 @@ export async function mergeAlbums(
 // Library — Artists
 // ================================================================================================
 
-export async function getArtists(): Promise<LibraryArtistDto[]> {
-  const res = await fetch(`${BASE}/artists`);
+export interface ArtistListParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  signal?: AbortSignal;
+}
+
+export async function getArtistsPage(params: ArtistListParams = {}): Promise<PageResult<LibraryArtistDto>> {
+  const qs = buildQuery({
+    page: params.page,
+    page_size: params.pageSize,
+    q: params.q,
+    sort_by: params.sortBy,
+    sort_dir: params.sortDir,
+  });
+  const res = await fetch(`${BASE}/artists${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch artists: ${res.statusText}`);
   return res.json();
+}
+
+export async function getArtist(id: number, signal?: AbortSignal): Promise<LibraryArtistDto> {
+  const res = await fetch(`${BASE}/artists/${id}`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch artist ${id}: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getArtistNames(): Promise<{ id: number; name: string }[]> {
+  const res = await fetch(`${BASE}/artists/names`);
+  if (!res.ok) throw new Error(`Failed to fetch artist names: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getArtistTracks(id: number): Promise<LibraryTrackDto[]> {
+  const res = await fetch(`${BASE}/artists/${id}/tracks`);
+  if (!res.ok) throw new Error(`Failed to fetch artist tracks: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getArtistAlbums(id: number): Promise<LibraryAlbumDto[]> {
+  const res = await fetch(`${BASE}/artists/${id}/albums`);
+  if (!res.ok) throw new Error(`Failed to fetch artist albums: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getArtists(): Promise<LibraryArtistDto[]> {
+  return fetchAllPages((page, pageSize) => getArtistsPage({ page, pageSize }));
 }
 
 export async function updateArtist(id: number, body: UpdateArtistBody): Promise<LibraryArtistDto> {
@@ -405,10 +566,40 @@ export async function batchFetchAlbumCovers(): Promise<BatchThumbnailResult> {
 // Library — Playlists
 // ================================================================================================
 
-export async function getPlaylists(): Promise<LibraryPlaylistDto[]> {
-  const res = await fetch(`${BASE}/playlists`);
+export async function getPlaylistsPage(
+  params: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    source?: string;
+    owner?: string;
+    signal?: AbortSignal;
+  } = {},
+): Promise<PageResult<LibraryPlaylistDto>> {
+  const qs = buildQuery({
+    page: params.page,
+    page_size: params.pageSize,
+    q: params.q,
+    source: params.source,
+    owner: params.owner,
+  });
+  const res = await fetch(`${BASE}/playlists${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch playlists: ${res.statusText}`);
   return res.json();
+}
+
+export async function getPlaylistFilters(
+  source?: string,
+  signal?: AbortSignal,
+): Promise<PlaylistFiltersDto> {
+  const qs = buildQuery({ source });
+  const res = await fetch(`${BASE}/playlists/filters${qs}`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch playlist filters: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getPlaylists(): Promise<LibraryPlaylistDto[]> {
+  return fetchAllPages((page, pageSize) => getPlaylistsPage({ page, pageSize }));
 }
 
 export async function getPlaylistTracks(id: number): Promise<PlaylistTrackDto[]> {
@@ -474,15 +665,21 @@ export async function deleteEntityReference(
 // Sync Schedules
 // ================================================================================================
 
+export type SyncEntityType = 'playlist' | 'artist';
+
 export interface SyncScheduleDto {
   id: number;
-  playlist_url: string;
+  entity_type: SyncEntityType;
+  artist_id: number | null;
+  reference_id: number | null;
+  url: string;
+  playlist_url?: string;
   label: string | null;
-  interval_hours: number | null;
-  cron_expression: string | null;
+  interval_hours?: number | null;
+  cron_expression?: string | null;
   enabled: boolean;
   last_run: string | null;
-  next_run: string | null;
+  next_run?: string | null;
   created_at: string | null;
 }
 
@@ -493,12 +690,15 @@ export async function getSyncSchedules(): Promise<SyncScheduleDto[]> {
 }
 
 export async function createSyncSchedule(
-  body: {
-    playlist_url: string;
-    label?: string | null;
-    interval_hours?: number;
-    cron_expression?: string;
-  },
+  body:
+    | { url: string; label?: string | null }
+    | { artist_id: number; reference_id: number; label?: string | null }
+    | {
+        playlist_url: string;
+        label?: string | null;
+        interval_hours?: number;
+        cron_expression?: string;
+      },
 ): Promise<SyncScheduleDto> {
   const res = await fetch(`${BASE}/sync-schedules`, {
     method: 'POST',
@@ -958,5 +1158,178 @@ export async function lastfmScrobble(scrobbles: ScrobblePayload[]): Promise<void
     const err = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(err.message ?? res.statusText);
   }
+}
+
+// ── Sync Settings (v2) ────────────────────────────────────────────────────────
+
+export interface SyncSettingsDto {
+  cron_expression: string;
+  enabled: boolean;
+  last_run: string | null;
+  next_run: string | null;
+}
+
+export async function getSyncSettings(): Promise<SyncSettingsDto> {
+  const res = await fetch(`${BASE}/sync-settings`);
+  if (!res.ok) throw new Error(`Failed to fetch sync settings: ${res.statusText}`);
+  return res.json();
+}
+
+export async function updateSyncSettings(
+  patch: { cron_expression?: string; enabled?: boolean },
+): Promise<SyncSettingsDto> {
+  const res = await fetch(`${BASE}/sync-settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+export async function triggerAllSyncSchedules(): Promise<{ task_ids: number[] }> {
+  const res = await fetch(`${BASE}/sync-settings/trigger`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+// ── Data Quality ─────────────────────────────────────────────────────────────
+
+export async function getStructuralFindings(): Promise<StructuralFindingDto[]> {
+  const res = await fetch(`${BASE}/data-quality/audit/structural`);
+  if (!res.ok) throw new Error(`Failed to fetch structural findings: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getDuplicateGroups(
+  entityType: DuplicateEntityType,
+): Promise<DuplicateGroupDto[]> {
+  const res = await fetch(`${BASE}/data-quality/duplicates/${entityType}`);
+  if (!res.ok) throw new Error(`Failed to fetch ${entityType} duplicates: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getIgnoredDuplicates(
+  entityType: DuplicateEntityType,
+): Promise<DedupIgnoreDto[]> {
+  const res = await fetch(`${BASE}/data-quality/duplicates/${entityType}/ignored`);
+  if (!res.ok) throw new Error(`Failed to fetch ignored ${entityType} pairs: ${res.statusText}`);
+  return res.json();
+}
+
+export async function ignoreDuplicatePair(
+  entityType: DuplicateEntityType,
+  idA: number,
+  idB: number,
+): Promise<void> {
+  const res = await fetch(`${BASE}/data-quality/duplicates/${entityType}/ignore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id_a: idA, id_b: idB }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+}
+
+export async function restoreIgnoredDuplicate(
+  entityType: DuplicateEntityType,
+  idA: number,
+  idB: number,
+): Promise<void> {
+  const res = await fetch(
+    `${BASE}/data-quality/duplicates/${entityType}/ignore/${idA}/${idB}`,
+    { method: 'DELETE' },
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+}
+
+export async function mergeTracks(sourceIds: number[], targetId: number): Promise<LibraryTrackDto> {
+  const res = await fetch(`${BASE}/tracks/merge`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_ids: sourceIds, target_id: targetId }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+export async function startRemoteReferenceAudit(): Promise<{ task_id: number }> {
+  const res = await fetch(`${BASE}/data-quality/audit/remote/run`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+export async function getRemoteReferenceAudit(): Promise<ReferenceAuditViewDto[]> {
+  const res = await fetch(`${BASE}/data-quality/audit/remote`);
+  if (!res.ok) throw new Error(`Failed to fetch remote audit results: ${res.statusText}`);
+  return res.json();
+}
+
+async function postRemoteAuditAction(path: string): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+}
+
+export async function applyRemoteAuditName(auditId: number): Promise<void> {
+  await postRemoteAuditAction(`/data-quality/audit/remote/${auditId}/apply`);
+}
+
+export async function dismissRemoteAuditResult(auditId: number): Promise<void> {
+  await postRemoteAuditAction(`/data-quality/audit/remote/${auditId}/dismiss`);
+}
+
+export async function deleteAuditedReference(auditId: number): Promise<void> {
+  await postRemoteAuditAction(`/data-quality/audit/remote/${auditId}/delete-reference`);
+}
+
+export async function getOrphans(): Promise<OrphanedEntityDto[]> {
+  const res = await fetch(`${BASE}/data-quality/orphans`);
+  if (!res.ok) throw new Error(`Failed to fetch orphans: ${res.statusText}`);
+  return res.json();
+}
+
+export async function cleanupOrphans(): Promise<OrphanCleanupResultDto> {
+  const res = await fetch(`${BASE}/data-quality/orphans/cleanup`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+export async function getPlaylistConsistencyIssues(): Promise<PlaylistConsistencyIssueDto[]> {
+  const res = await fetch(`${BASE}/data-quality/playlists/issues`);
+  if (!res.ok) throw new Error(`Failed to fetch playlist issues: ${res.statusText}`);
+  return res.json();
+}
+
+export async function renumberPlaylist(id: number): Promise<void> {
+  await postRemoteAuditAction(`/data-quality/playlists/${id}/renumber`);
+}
+
+export async function getAiCleanupLog(limit = 50): Promise<AiCleanupLogDto[]> {
+  const res = await fetch(`${BASE}/data-quality/ai-cleanup-log?limit=${limit}`);
+  if (!res.ok) throw new Error(`Failed to fetch AI cleanup log: ${res.statusText}`);
+  return res.json();
 }
 

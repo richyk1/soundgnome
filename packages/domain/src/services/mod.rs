@@ -18,7 +18,9 @@ pub struct ServiceLayer {
     pub artist_service: Arc<artist_service::ArtistService>,
     pub playlist_service: Arc<playlist_service::PlaylistService>,
     pub sync_schedule_service: Arc<sync_schedule_service::SyncScheduleService>,
+    pub sync_settings_service: Arc<sync_settings_service::SyncSettingsService>,
     pub task_service: Arc<task_service::TaskService>,
+    pub data_quality_service: Arc<data_quality_service::DataQualityService>,
 
     pub download_service: Arc<download_service::DownloadService>,
     pub scan_service: Arc<scan_service::ScanService>,
@@ -48,7 +50,18 @@ impl ServiceLayer {
         let sync_schedule_service = Arc::new(sync_schedule_service::SyncScheduleService::new(
             repositories.sync_schedule.clone(),
         ));
+        let sync_settings_service = Arc::new(sync_settings_service::SyncSettingsService::new(
+            repositories.sync_settings.clone(),
+        ));
         let task_service = Arc::new(task_service::TaskService::new(repositories.task.clone()));
+        let data_quality_service = Arc::new(data_quality_service::DataQualityService::new(
+            repositories.data_quality.clone(),
+            repositories.artist.clone(),
+            repositories.album.clone(),
+            repositories.track.clone(),
+            repositories.playlist.clone(),
+            task_service.clone(),
+        ));
 
         // Services
         let download_service = Arc::new(download_service::DownloadService::new(
@@ -57,6 +70,7 @@ impl ServiceLayer {
             artist_service.clone(),
             playlist_service.clone(),
             task_service.clone(),
+            data_quality_service.clone(),
         ));
 
         let scan_service = Arc::new(scan_service::ScanService::new(repositories.track.clone()));
@@ -67,7 +81,9 @@ impl ServiceLayer {
             artist_service,
             playlist_service,
             sync_schedule_service,
+            sync_settings_service,
             task_service,
+            data_quality_service,
 
             download_service,
             scan_service,

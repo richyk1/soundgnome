@@ -60,6 +60,10 @@ pub enum QueuedJob {
         task_id: i32,
         ingest_dir: PathBuf,
     },
+    ReferenceAudit {
+        task_id: i32,
+        cancel_flag: Arc<AtomicBool>,
+    },
     /// Synchronous single-track download. The result is sent back through
     /// `responder`. No DB task row is used for this variant since the HTTP
     /// caller blocks on the response.
@@ -71,8 +75,7 @@ pub enum QueuedJob {
     EmbedArtwork {
         task_id: i32,
     },
-    /// One-shot: compute and store a Chromaprint fingerprint for every library file
-    /// that lacks one, so acoustic dedup can recognize re-uploads.
+    /// One-shot: compute and store a Chromaprint fingerprint for every library file.
     BackfillFingerprints {
         task_id: i32,
     },
@@ -145,6 +148,14 @@ impl TaskExecutor {
         });
     }
 
+    /// Enqueue a user-triggered remote reference audit. Non-blocking.
+    pub fn enqueue_reference_audit(&self, task_id: i32, cancel_flag: Arc<AtomicBool>) {
+        self.send(QueuedJob::ReferenceAudit {
+            task_id,
+            cancel_flag,
+        });
+    }
+
     /// Enqueue a synchronous single-track download. Returns a receiver that
     /// resolves once the worker has processed the job. Awaiting this receiver
     /// naturally blocks the HTTP handler until the queue reaches this job,
@@ -154,6 +165,7 @@ impl TaskExecutor {
         self.send(QueuedJob::SingleTrack { url, responder });
         rx
     }
+
     /// Enqueue a one-shot artwork backfill (tracked by `task_id`). Non-blocking.
     pub fn enqueue_embed_artwork(&self, task_id: i32) {
         self.send(QueuedJob::EmbedArtwork { task_id });
@@ -242,10 +254,6 @@ async fn run_job(
                 .download_service
                 .ingest_local_dir(conn, &ingest_dir, task_id)
                 .await;
-            // Browser uploads are staged under `<ingest_dir>/_uploads/<session>/`.
-            // Once ingested they are redundant copies, so remove the session dir on
-            // success. The shared server ingest dir (never under `_uploads`) is left
-            // untouched so manual ingest stays non-destructive.
             let had_errors = matches!(&result, Ok(n) if *n > 0);
             if result.is_ok()
                 && !had_errors
@@ -262,6 +270,17 @@ async fn run_job(
                 );
             }
             finalize_task(services, registry, conn, task_id, result.map(|_| ()));
+        }
+        QueuedJob::ReferenceAudit {
+            task_id,
+            cancel_flag,
+        } => {
+            mark_running(services, conn, task_id);
+            let result = services
+                .data_quality_service
+                .run_remote_reference_audit(conn, task_id, cancel_flag.as_ref())
+                .await;
+            finalize_task(services, registry, conn, task_id, result);
         }
         QueuedJob::SingleTrack { url, responder } => {
             let result = services

@@ -11,19 +11,22 @@
       let
         pkgs = import nixpkgs { inherit system; };
         pkgs-master = import nixpkgs-master { inherit system; };
-        naersk-lib = pkgs.callPackage naersk { };
+        naersk-lib = pkgs.callPackage naersk {
+          cargo = pkgs-master.cargo;
+          rustc = pkgs-master.rustc;
+        };
       in
       {
         defaultPackage = naersk-lib.buildPackage ./.;
         devShell = with pkgs; mkShell {
           buildInputs = [
             # languages
-            cargo
-            rustc
-            rustfmt
+            pkgs-master.cargo
+            pkgs-master.rustc
+            pkgs-master.rustfmt
             pre-commit
             pkgs-master.rustPackages.clippy
-            rust-analyzer
+            pkgs-master.rust-analyzer
 
             # tools
             pkg-config
@@ -46,7 +49,7 @@
 
           ];
 
-          RUST_SRC_PATH = rustPlatform.rustLibSrc;
+          RUST_SRC_PATH = pkgs-master.rustPlatform.rustLibSrc;
           PKG_CONFIG_PATH = "${pkgs.openssl.dev}/lib/pkgconfig";
           LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
 
@@ -65,8 +68,9 @@
 
             # export PATH="/home/coder/.local/bin:$PATH"
 
-            # Been moved to .zshrc
-            # ssh -C -N -D 1080 vps.public || true &
+            if ! (echo >/dev/tcp/127.0.0.1/1080) 2>/dev/null; then
+              ssh -C -N -D 1080 vps.public >/dev/null 2>&1 &
+            fi
           '';
         };
       }

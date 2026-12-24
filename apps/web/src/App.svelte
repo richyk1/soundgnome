@@ -10,7 +10,9 @@
   import Ingest from './pages/Ingest.svelte';
   import Likes from './pages/Likes.svelte';
   import Search from './pages/Search.svelte';
+  import DataQuality from './pages/DataQuality.svelte';
   import HelpModal from './lib/HelpModal.svelte';
+  import ThemeModal from './lib/ThemeModal.svelte';
   import PWAUpdatePrompt from './components/PWAUpdatePrompt.svelte';
   import InstallPrompt from './components/InstallPrompt.svelte';
   import AudioPlayer from './lib/AudioPlayer.svelte';
@@ -18,7 +20,7 @@
   import BrandMark from './lib/BrandMark.svelte';
   import PixelCover from './lib/PixelCover.svelte';
   import { observeViewport } from './lib/viewport';
-  import { observeTheme } from './lib/theme.svelte';
+  import { observeTheme, theme, getThemeLabel, isLightTheme } from './lib/theme.svelte';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
   import {
@@ -27,12 +29,13 @@
     type PlayerTrack,
     type PlayerHandle,
   } from './lib/player';
-  type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search';
+  type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search' | 'data-quality';
   type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
 
   let page: Page = $state('library');
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
+  let themeOpen = $state(false);
   let version = $state('');
   let moreOpen = $state(false);
   let moreTrigger: HTMLButtonElement | undefined;
@@ -78,7 +81,7 @@
     const stopTheme = observeTheme();
     const stopHaptics = installHaptics();
     refreshCounts();
-    lib.loadAll();
+    lib.loadCounts();
     getVersion().then((v) => (version = v));
     const interval = setInterval(refreshCounts, 5_000);
 
@@ -150,6 +153,7 @@
   ];
   const secondaryNav: { id: Page; label: string; icon: string }[] = [
     { id: 'likes', label: 'Liked', icon: 'heart' },
+    { id: 'data-quality', label: 'Data Quality', icon: 'checkbox-on' },
     { id: 'tasks', label: 'Activity', icon: 'bell' },
     { id: 'tools', label: 'Tools', icon: 'gear' },
   ];
@@ -177,18 +181,23 @@
     },
   ]);
   const libraryTabs: { id: LibraryTab; label: string; icon: string; count: () => number }[] = [
-    { id: 'artists', label: 'Artists', icon: 'mic', count: () => lib.artists.length },
-    { id: 'albums', label: 'Albums', icon: 'album', count: () => lib.albums.length },
-    { id: 'tracks', label: 'Tracks', icon: 'music', count: () => lib.tracks.length },
-    { id: 'playlists', label: 'Playlists', icon: 'bulletlist', count: () => lib.playlists.length },
+    { id: 'artists', label: 'Artists', icon: 'mic', count: () => lib.counts.artists },
+    { id: 'albums', label: 'Albums', icon: 'album', count: () => lib.counts.albums },
+    { id: 'tracks', label: 'Tracks', icon: 'music', count: () => lib.counts.tracks_finalized },
+    { id: 'playlists', label: 'Playlists', icon: 'bulletlist', count: () => lib.counts.playlists },
   ];
+
+  const themeIcon = $derived(
+    theme.preference === 'auto' ? 'clock' : isLightTheme(theme.current) ? 'sun' : 'moon',
+  );
+  const themeLabel = $derived(getThemeLabel(theme.preference));
 </script>
 
 <div class="app-shell">
   <aside class="sidebar">
-    <button class="brand" onclick={() => navigate('library')} aria-label="Soundome: open the library">
+    <button class="brand" onclick={() => navigate('library')} aria-label="Soundgnome: open the library">
       <BrandMark scale={2} />
-      <span class="brand-name">Soundome</span>
+      <span class="brand-name">Soundgnome</span>
       {#if version}<span class="brand-ver">v{version}</span>{/if}
     </button>
 
@@ -207,7 +216,7 @@
     <section class="side-group" aria-labelledby="side-library">
       <h2 class="side-head" id="side-library">
         <span>Your library</span>
-        <span class="side-count">{lib.tracks.length} tracks</span>
+        <span class="side-count">{lib.counts.tracks} tracks</span>
       </h2>
       {#each libraryTabs as t}
         <button
@@ -261,6 +270,16 @@
           {/if}
         </button>
       {/each}
+      <button
+        class="nav-item"
+        onclick={() => (themeOpen = true)}
+        aria-label="Theme: {themeLabel} (click to choose)"
+        title="Choose theme"
+      >
+        <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>
+        <span class="nav-text">Theme</span>
+        <span class="side-count">{themeLabel}</span>
+      </button>
       <button class="nav-item" onclick={() => (helpOpen = true)}>
         <i class="pxi pxi-circle-question" aria-hidden="true"></i>
         <span class="nav-text">Help</span>
@@ -284,6 +303,8 @@
       <Likes />
     {:else if page === 'search'}
       <Search />
+    {:else if page === 'data-quality'}
+      <DataQuality />
     {:else}
       <Tasks onNavigateValidations={() => navigate('validations')} />
     {/if}
@@ -316,6 +337,7 @@
 </div>
 
 <HelpModal open={helpOpen} onClose={() => (helpOpen = false)} />
+<ThemeModal open={themeOpen} onClose={() => (themeOpen = false)} />
 <PWAUpdatePrompt />
 
 {#if moreOpen}
@@ -338,12 +360,23 @@
     <button class="more-item" onclick={() => { navigate('likes'); moreOpen = false; }}>
       <i class="pxi pxi-heart" aria-hidden="true"></i>Liked and disliked
     </button>
+    <button class="more-item" onclick={() => { navigate('data-quality'); moreOpen = false; }}>
+      <i class="pxi pxi-checkbox-on" aria-hidden="true"></i>Data Quality
+    </button>
     <button class="more-item" onclick={() => { navigate('tasks'); moreOpen = false; }}>
       <i class="pxi pxi-bell" aria-hidden="true"></i>Activity
       {#if activeTasksCount > 0}<span class="badge badge-live" aria-label="{activeTasksCount} running">{activeTasksCount}</span>{/if}
     </button>
     <button class="more-item" onclick={() => { navigate('tools'); moreOpen = false; }}>
       <i class="pxi pxi-gear" aria-hidden="true"></i>Tools
+    </button>
+    <button
+      class="more-item"
+      onclick={() => { themeOpen = true; moreOpen = false; }}
+      aria-label="Theme: {themeLabel} (tap to choose)"
+    >
+      <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>Theme
+      <span class="more-value">{themeLabel}</span>
     </button>
     <button class="more-item" onclick={() => { helpOpen = true; moreOpen = false; }}>
       <i class="pxi pxi-circle-question" aria-hidden="true"></i>Help
@@ -658,6 +691,12 @@
   .more-item .pxi { font-size: 24px; color: var(--muted-2); }
   .more-item:active { background: var(--surface); }
   .more-item .badge { margin-left: auto; }
+  .more-value {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--muted-2);
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .more-sheet[open] { animation: none; }

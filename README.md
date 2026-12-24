@@ -2,7 +2,9 @@
 
 <p align="center">Self-hosted music library manager: centralize, download, tag, and organize your library from Spotify, SoundCloud, and YouTube.</p>
 
-> **Soundgnome is a fork of [Soundome](https://github.com/barthofu/soundome)** by Bartholomé Gili ([@barthofu](https://github.com/barthofu)), used under the MIT License. It adds direct Spotify audio downloads (via [librespot](https://github.com/librespot-org/librespot)), Spotify library sync, and a redesigned web interface. Fork point: Soundome `v0.2.8`. See [CHANGELOG.md](CHANGELOG.md) for everything that changed since the fork.
+> **Soundgnome is a friendly fork of [Soundome](https://github.com/barthofu/soundome)** by Bartholomé Gili ([@barthofu](https://github.com/barthofu)), used under the MIT License. See [CHANGELOG.md](CHANGELOG.md) for what this fork changed.
+>
+> **Update, 24 December 2026:** Soundgnome began as a separate project, but Soundome is actively developed and has started adopting work from this fork. I'm now realigning with upstream: undoing internal renames, syncing with its `develop` branch, and offering generally useful changes back as pull requests. Soundgnome keeps its own branding and a few personal preferences.
 
 ## What is Soundgnome?
 
@@ -22,15 +24,15 @@ services:
   soundgnome:
     image: ghcr.io/richyk1/soundgnome:latest
     ports:
-      - 8000:8000
+      - 8777:8777
     environment:
-      - SOUNDGNOME__SERVER__HOST=0.0.0.0
-      - SOUNDGNOME__SERVER__PORT=8000
-      - SOUNDGNOME__DATABASE__URL=/data/soundgnome.db
-      - SOUNDGNOME__GENERAL__BASE_LIBRARY_DIR=/library
-      - SOUNDGNOME__GENERAL__TEMP_DOWNLOAD_DIR=/temp
-      - SOUNDGNOME__GENERAL__INGEST_DIR=/ingest
-      - SOUNDGNOME__LOGS__LEVEL=info
+      - SOUNDOME__SERVER__HOST=0.0.0.0
+      - SOUNDOME__SERVER__PORT=8777
+      - SOUNDOME__DATABASE__URL=/data/soundome.db
+      - SOUNDOME__GENERAL__BASE_LIBRARY_DIR=/library
+      - SOUNDOME__GENERAL__TEMP_DOWNLOAD_DIR=/temp
+      - SOUNDOME__GENERAL__INGEST_DIR=/ingest
+      - SOUNDOME__LOGS__LEVEL=info
     volumes:
       - ./data:/data
       - ./library:/library
@@ -45,7 +47,7 @@ services:
 docker compose up -d
 ```
 
-UI available at <http://localhost:8000>. Paste a YouTube, SoundCloud, or YouTube Music URL in the **Download** tab.
+UI available at <http://localhost:8777>. Paste a YouTube, SoundCloud, or YouTube Music URL in the **Download** tab.
 
 ---
 

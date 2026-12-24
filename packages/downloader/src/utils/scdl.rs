@@ -4,10 +4,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::{io::AsyncReadExt, process::Command};
 
-pub async fn _download_with_scdl(
-    url: &str,
-    base_library_dir: PathBuf,
-) -> SoundomeResult<PathBuf> {
+pub async fn _download_with_scdl(url: &str, base_library_dir: PathBuf) -> SoundomeResult<PathBuf> {
     let output_path = base_library_dir
         .to_str()
         .ok_or(Error::InvalidPath(base_library_dir.clone()))?

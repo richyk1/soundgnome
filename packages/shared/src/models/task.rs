@@ -102,6 +102,8 @@ pub enum TaskType {
     DownloadTrack,
     /// Batch ingest of all audio files found in the configured `ingest_dir`.
     IngestDir,
+    /// User-triggered remote verification of reference names/titles.
+    ReferenceAudit,
     /// One-shot: embed cover art into every library file that lacks it.
     EmbedArtworkBackfill,
     /// One-shot: compute an acoustic fingerprint for every library file that lacks one.
@@ -117,6 +119,7 @@ impl TaskType {
             "SyncAlbum" => TaskType::SyncAlbum,
             "DownloadTrack" => TaskType::DownloadTrack,
             "IngestDir" => TaskType::IngestDir,
+            "ReferenceAudit" => TaskType::ReferenceAudit,
             "EmbedArtworkBackfill" => TaskType::EmbedArtworkBackfill,
             "FingerprintBackfill" => TaskType::FingerprintBackfill,
             _ => TaskType::DownloadTrack,

@@ -53,8 +53,6 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
 
     match source.platform {
         Platform::Spotify => {
-            // A Spotify track should come from Spotify. librespot handles that
-            // when a Premium session is connected.
             if spotify::auth::is_connected() {
                 let sp = spotify::Spotify;
                 match sp.search(track).await {
@@ -67,13 +65,10 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
                 }
             }
 
-            // Matching the title on YouTube is a different recording at a
-            // different quality, so it is opt-in rather than a silent
-            // substitution.
             if !config::Config::get().downloader.allow_youtube_for_spotify {
                 return Err(Error::Custom(format!(
                     "Spotify audio is not connected, so '{}' cannot be downloaded from Spotify. \
-                     Connect it in Tools, then Providers, or set \
+                     Connect it in Tools, then Providers, or enable \
                      downloader.allow_youtube_for_spotify to match it on YouTube instead.",
                     track.display()
                 )));
@@ -118,6 +113,24 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
     }
 }
 
+/// Search YouTube Music then YouTube for a matching audio source, bypassing
+/// direct Spotify audio (used as a runtime fallback when `librespot` fails, e.g. librespot#1649).
+pub async fn search_youtube_fallback(track: &Track) -> SoundomeResult<Reference> {
+    let youtube = youtube::Youtube::new();
+    let youtube_music = youtube_music::YoutubeMusic::new();
+    match youtube_music.search(track).await {
+        Ok(reference) => Ok(reference),
+        Err(e) => {
+            tracing::warn!(
+                "YouTube Music fallback search failed for '{}', falling back to YouTube: {}",
+                track.display(),
+                e
+            );
+            youtube.search(track).await
+        }
+    }
+}
+
 pub async fn download(
     source: &Reference,
     provider: &Reference,
@@ -142,24 +155,20 @@ pub async fn download(
         .ok_or(Error::Custom("track source url not defined".to_string()))?;
 
     match source.platform {
-        Platform::Spotify => {
-            // A connected librespot session resolves the provider to Spotify
-            // itself; otherwise the provider is a YouTube/YT Music fallback.
-            match provider.platform {
-                Platform::Spotify => {
-                    let mut sp = spotify::Spotify;
-                    sp.download(&url, track_title, output_dir).await
-                }
-                Platform::YoutubeMusic => {
-                    let mut youtube_music = youtube_music::YoutubeMusic::new();
-                    youtube_music.download(&url, track_title, output_dir).await
-                }
-                _ => {
-                    let mut youtube = youtube::Youtube::new();
-                    youtube.download(&url, track_title, output_dir).await
-                }
+        Platform::Spotify => match provider.platform {
+            Platform::Spotify => {
+                let mut sp = spotify::Spotify;
+                sp.download(&url, track_title, output_dir).await
             }
-        }
+            Platform::YoutubeMusic => {
+                let mut youtube_music = youtube_music::YoutubeMusic::new();
+                youtube_music.download(&url, track_title, output_dir).await
+            }
+            _ => {
+                let mut youtube = youtube::Youtube::new();
+                youtube.download(&url, track_title, output_dir).await
+            }
+        },
         Platform::Youtube => {
             let mut youtube = youtube::Youtube::new();
             youtube.download(&url, track_title, output_dir).await

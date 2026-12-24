@@ -38,7 +38,7 @@ Overrides for the Rocket HTTP server binding. When omitted, the values from `Roc
 | Key | Type | Default | Description | Environment variable |
 |---|---|---|---|---|
 | `server.host` | string | `"127.0.0.1"` | IP address or hostname to bind. Use `"0.0.0.0"` to listen on all interfaces. | `SOUNDOME__SERVER__HOST` |
-| `server.port` | integer | `8000` | TCP port the server listens on. | `SOUNDOME__SERVER__PORT` |
+| `server.port` | integer | `8777` | TCP port the server listens on. | `SOUNDOME__SERVER__PORT` |
 
 ---
 
@@ -78,9 +78,18 @@ SQLite connection used by `packages/database`.
 
 ---
 
-## Providers
+## `[providers]`
 
-Providers that need an account (Spotify, SoundCloud) are connected from the web UI under **Tools -> Providers**, not from `config.toml`. Spotify uses a single Premium login (see [guides/spotify.md](../guides/spotify.md)); there are no `[providers.spotify]` keys and no app id or secret.
+Credentials and settings for external provider integrations.
+
+### `[providers.spotify]`
+
+Required. Used for metadata fetching and source resolution. Obtain credentials at <https://developer.spotify.com/dashboard>.
+
+| Key | Type | Description | Environment variable |
+|---|---|---|---|
+| `providers.spotify.client_id` | string | Spotify OAuth application client ID. | `SOUNDOME__PROVIDERS__SPOTIFY__CLIENT_ID` |
+| `providers.spotify.client_secret` | string | Spotify OAuth application client secret. | `SOUNDOME__PROVIDERS__SPOTIFY__CLIENT_SECRET` |
 
 ### YouTube / YouTube Music
 
@@ -133,21 +142,6 @@ Controls which metadata providers are used when enriching and tagging audio file
 
 ---
 
-## `[downloader]` (optional)
-
-Audio quality/format produced by yt-dlp. Defaults give the best **taggable** quality without re-encoding.
-
-| Key | Type | Default | Description | Environment variable |
-|---|---|---|---|---|
-| `downloader.audio_format` | string | `"best"` | `"best"` keeps the best taggable source audio with no re-encode (SoundCloud downloadable originals — usually FLAC — when cookies are set, else the native AAC/MP3 stream; YouTube keeps native AAC). Any other value forces a transcode; only tagger-writable codecs are supported: `"mp3"`, `"flac"`, `"m4a"`. | `SOUNDOME__DOWNLOADER__AUDIO_FORMAT` |
-| `downloader.audio_quality` | string | `"0"` | yt-dlp `--audio-quality` (`"0"` best … `"9"` worst). Applied only when `audio_format` forces a transcode. | `SOUNDOME__DOWNLOADER__AUDIO_QUALITY` |
-| `downloader.prefer_original` | bool | `true` | Prefer a SoundCloud uploader's downloadable original (often FLAC) over streamed transcodes. Requires `cookies_file`. | `SOUNDOME__DOWNLOADER__PREFER_ORIGINAL` |
-| `downloader.cookies_file` | string | — | Path to a Netscape `cookies.txt` passed to yt-dlp `--cookies`. Enables SoundCloud FLAC originals and gated content. | `SOUNDOME__DOWNLOADER__COOKIES_FILE` |
-
-> SoundCloud only serves original (lossless) downloads to authenticated clients. Without `cookies_file`, the best SoundCloud audio is the ~160 kbps AAC stream. YouTube never offers lossless.
-
----
-
 ## `[proxy]` (optional)
 
 Outbound HTTP proxy configuration shared across the application. Omit this section entirely to disable proxy support. See [../operations/proxy-configuration.md](../operations/proxy-configuration.md) for full details.
@@ -163,6 +157,21 @@ Proxy URLs support HTTP, HTTPS, and SOCKS5. Credentials can be embedded directly
 
 ---
 
+## `[downloader]` (optional)
+
+Runtime overrides for external downloader tools. Currently only `yt-dlp` is configurable. See [../operations/youtube-search-configuration.md](../operations/youtube-search-configuration.md) for the full rationale and troubleshooting.
+
+### `[downloader.ytdlp]`
+
+Lets you point Soundome at a specific `yt-dlp` binary (e.g. a nightly build containing a fix for a recent YouTube countermeasure) without rebuilding the Docker image. Downloaded once at startup and cached across restarts; omit to use the `yt-dlp` baked into the image / found on `PATH`.
+
+| Key | Type | Default | Description | Environment variable |
+|---|---|---|---|---|
+| `downloader.ytdlp.binary_url` | string | — | URL to a static `yt-dlp` binary release asset (e.g. a `yt-dlp_musllinux` GitHub release asset). When set, downloaded once at boot and cached; omit to use `yt-dlp` from `PATH`. | `SOUNDOME__DOWNLOADER__YTDLP__BINARY_URL` |
+| `downloader.ytdlp.sha256` | string | — | Optional sha256 checksum (hex) of the binary at `binary_url`. Strongly recommended; a warning is logged when absent. | `SOUNDOME__DOWNLOADER__YTDLP__SHA256` |
+
+---
+
 ## `[playlists]` (optional)
 
 Controls the export of playlists as `.m3u8` files. Omit this section to use the default output directory.
@@ -173,17 +182,16 @@ See [../operations/playlist-m3u8-export.md](../operations/playlist-m3u8-export.m
 
 | Key | Type | Default | Description | Environment variable |
 |---|---|---|---|---|
-| `playlists.m3u8_dir` | string | `"{base_library_dir}/Playlists/"` | Directory where `.m3u8` files are written. May be relative to the working directory or absolute. | `SOUNDOME__PLAYLISTS__M3U8_DIR` |
+| `playlists.m3u8_dir` | string | `"{base_library_dir}/.playlists/"` | Output root where `.m3u8` files are grouped by source platform and playlist owner. May be relative to the working directory or absolute. | `SOUNDOME__PLAYLISTS__M3U8_DIR` |
 
 ---
 
 ## Practical guidance
 
 - The application can start with **environment variables only** if `config.toml` is not present. Each configuration section has sensible defaults; override any key via `SOUNDOME__*` environment variables.
-- To use environment-only configuration, simply omit `config.toml` entirely and provide all required values (e.g., `SOUNDOME__DATABASE__URL`, `SOUNDOME__GENERAL__BASE_LIBRARY_DIR`) as environment variables.
+- To use environment-only configuration, simply omit `config.toml` entirely and provide all required values (e.g., `SOUNDOME__DATABASE__URL`, `SOUNDOME__PROVIDERS__SPOTIFY__CLIENT_ID`) as environment variables.
 - Alternatively, copy `config.example.toml` to `config.toml` and fill in your values before first run.
 - Keep `base_library_dir`, `temp_download_dir`, and the Rocket database path local to your machine.
-- Do not commit secrets such as OpenRouter API keys.
+- Do not commit secrets such as Spotify credentials or OpenRouter API keys.
 - Prefer environment variable overrides (e.g. in `.env`) for secrets in containerized or CI environments.
 - If proxy behavior looks inconsistent, verify both `config.toml` and the environment variables visible to the process.
-

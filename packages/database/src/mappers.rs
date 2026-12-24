@@ -1,13 +1,13 @@
-use std::path::PathBuf;
+use std::path::Path;
 
 use shared::models::{Album, AlbumType, Platform};
 
 use crate::entities::{
     AlbumEntity, AlbumRefEntity, ArtistEntity, ArtistRefEntity, NewAlbumEntity, NewAlbumRefEntity,
     NewArtistEntity, NewArtistRefEntity, NewPlaylistEntity, NewSyncScheduleEntity, NewTaskEntity,
-    NewTrackEntity, NewTrackRefEntity, PlaylistEntity, SyncScheduleEntity, TaskEntity, TrackEntity,
-    TrackRefEntity, UpdateAlbumEntity, UpdateAlbumRefEntity, UpdateArtistEntity,
-    UpdateArtistRefEntity, UpdateTrackEntity, UpdateTrackRefEntity,
+    NewTrackEntity, NewTrackRefEntity, PlaylistEntity, SyncScheduleEntity, SyncSettingsEntity,
+    TaskEntity, TrackEntity, TrackRefEntity, UpdateAlbumEntity, UpdateAlbumRefEntity,
+    UpdateArtistEntity, UpdateArtistRefEntity, UpdateTrackEntity, UpdateTrackRefEntity,
 };
 
 // ================================================================================================
@@ -21,9 +21,17 @@ impl TrackEntity {
         artists: Vec<ArtistEntity>,
         references: Vec<TrackRefEntity>,
     ) -> shared::models::Track {
+        let needs_validation = track_entity.needs_validation;
+        let file_path = track_entity.file_path.map(|path| {
+            shared::utils::fs::resolve_track_file_path_from_config(
+                Path::new(&path),
+                needs_validation,
+            )
+        });
+
         shared::models::Track {
             id: Some(track_entity.id),
-            needs_validation: track_entity.needs_validation,
+            needs_validation,
             validation_reason: track_entity.validation_reason,
             soundome_id: track_entity.soundome_id,
             title: track_entity.title,
@@ -34,7 +42,7 @@ impl TrackEntity {
             date: track_entity.date,
             genre: track_entity.genre,
             cover: track_entity.cover,
-            file_path: track_entity.file_path.map(PathBuf::from),
+            file_path,
             album: album.map(|a| AlbumEntity::convert_to_domain(a, vec![], vec![])),
             artists: artists
                 .into_iter()
@@ -60,10 +68,14 @@ impl NewTrackEntity {
             date: track.date.clone(),
             genre: track.genre.clone(),
             cover: track.cover.clone(),
-            file_path: track
-                .file_path
-                .clone()
-                .map(|p| p.to_string_lossy().to_string()),
+            file_path: track.file_path.as_deref().map(|path| {
+                shared::utils::fs::track_file_path_for_storage_from_config(
+                    path,
+                    track.needs_validation,
+                )
+                .to_string_lossy()
+                .to_string()
+            }),
             needs_validation: track.needs_validation,
             validation_reason: track.validation_reason.clone(),
             soundome_id: track.soundome_id.clone(),
@@ -83,10 +95,14 @@ impl UpdateTrackEntity {
             date: track.date.clone(),
             genre: track.genre.clone(),
             cover: track.cover.clone(),
-            file_path: track
-                .file_path
-                .clone()
-                .map(|p| p.to_string_lossy().to_string()),
+            file_path: track.file_path.as_deref().map(|path| {
+                shared::utils::fs::track_file_path_for_storage_from_config(
+                    path,
+                    track.needs_validation,
+                )
+                .to_string_lossy()
+                .to_string()
+            }),
             needs_validation: Some(track.needs_validation),
             validation_reason: track.validation_reason.clone(),
             soundome_id: track.soundome_id.clone(),
@@ -327,6 +343,7 @@ impl PlaylistEntity {
             id: Some(entity.id),
             name: entity.name,
             source: Platform::from_str(&entity.source),
+            owner: entity.owner,
             source_url: entity.source_url,
             cover: entity.cover,
         }
@@ -338,6 +355,7 @@ impl NewPlaylistEntity {
         NewPlaylistEntity {
             name: playlist.name.clone(),
             source: playlist.source.as_ref().to_string().to_lowercase(),
+            owner: playlist.owner.clone(),
             source_url: playlist.source_url.clone(),
             cover: playlist.cover.clone(),
             last_sync: Some(chrono::Utc::now().naive_utc()),
@@ -391,13 +409,13 @@ impl SyncScheduleEntity {
     pub fn convert_to_domain(entity: SyncScheduleEntity) -> shared::models::SyncSchedule {
         shared::models::SyncSchedule {
             id: Some(entity.id),
-            playlist_url: entity.playlist_url,
+            entity_type: shared::models::SyncEntityType::from_str(&entity.entity_type),
+            artist_id: entity.artist_id,
+            reference_id: entity.reference_id,
+            url: entity.url,
             label: entity.label,
-            interval_seconds: entity.interval_seconds,
-            cron_expression: entity.cron_expression,
             enabled: entity.enabled != 0,
             last_run: entity.last_run,
-            next_run: entity.next_run,
             created_at: Some(entity.created_at),
         }
     }
@@ -406,13 +424,28 @@ impl SyncScheduleEntity {
 impl NewSyncScheduleEntity {
     pub fn convert_from_domain(schedule: &shared::models::SyncSchedule) -> NewSyncScheduleEntity {
         NewSyncScheduleEntity {
-            playlist_url: schedule.playlist_url.clone(),
+            entity_type: schedule.entity_type.as_str().to_string(),
+            artist_id: schedule.artist_id,
+            reference_id: schedule.reference_id,
+            url: schedule.url.clone(),
             label: schedule.label.clone(),
-            interval_seconds: schedule.interval_seconds,
-            cron_expression: schedule.cron_expression.clone(),
             enabled: if schedule.enabled { 1 } else { 0 },
             last_run: schedule.last_run,
-            next_run: schedule.next_run,
+        }
+    }
+}
+
+// ================================================================================================
+// SyncSettings
+// ================================================================================================
+
+impl SyncSettingsEntity {
+    pub fn convert_to_domain(entity: SyncSettingsEntity) -> shared::models::SyncSettings {
+        shared::models::SyncSettings {
+            cron_expression: entity.cron_expression,
+            enabled: entity.enabled != 0,
+            last_run: entity.last_run,
+            next_run: entity.next_run,
         }
     }
 }

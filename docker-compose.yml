@@ -1,18 +1,19 @@
 services:
 
   soundome:
-    image: ghcr.io/richyk1/soundome:latest
-    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "8777:8777"
     env_file:
       - .env
     environment:
         - SOUNDOME__GENERAL__BASE_LIBRARY_DIR=/app/library
         - SOUNDOME__GENERAL__TEMP_DOWNLOAD_DIR=/app/temp
-        - SOUNDOME__DATABASE__URL=/data/soundome.db
+        - SOUNDOME__DATABASE__URL=/app/data/soundome.db
     volumes:
-      - ./data:/data
+      - ./data:/app/data
       - ./library:/app/library
       - ./temp:/app/temp
       - ./config.toml:/app/config.toml:ro

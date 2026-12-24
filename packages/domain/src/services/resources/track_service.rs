@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::{collections::HashSet, path::Path, sync::Arc};
 
+use config::Config;
 use diesel::{Connection, SqliteConnection};
 use shared::{
     errors::Error,
@@ -75,17 +76,75 @@ impl TrackService {
         self.track_repo.get_all(conn)
     }
 
-    /// Tracks that have a non-null `file_path` (finalized library files, excluding
-    /// staged `needs_validation` entries).
+    /// Tracks that have a non-null `file_path` (finalized library files).
     pub fn get_all_finalized(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>> {
         self.track_repo.get_all_finalized(conn)
     }
 
-    pub fn create(
+    /// Stored acoustic-fingerprint candidates `(track_id, encoded_fingerprint)`.
+    pub fn fingerprint_candidates(
         &self,
         conn: &mut SqliteConnection,
-        new_track: &Track,
-    ) -> SoundomeResult<Track> {
+        min_secs: i32,
+        max_secs: i32,
+    ) -> SoundomeResult<Vec<(i32, String)>> {
+        self.track_repo
+            .fingerprint_candidates(conn, min_secs, max_secs)
+    }
+
+    /// Delete the track's audio file only when no other track row references it.
+    pub fn delete_track_file_if_unreferenced(
+        &self,
+        conn: &mut SqliteConnection,
+        track: &Track,
+    ) -> bool {
+        let Some(path) = track.file_path.as_ref() else {
+            return false;
+        };
+        let path_str = path.to_string_lossy();
+        let other_holders = self
+            .track_repo
+            .count_by_file_path(conn, &path_str, track.id)
+            .unwrap_or(1);
+        if other_holders > 0 {
+            tracing::warn!(
+                "Preserving {:?}: {} other track row(s) still reference it",
+                path,
+                other_holders
+            );
+            return false;
+        }
+        std::fs::remove_file(path).is_ok()
+    }
+
+    /// Paginated, searched, sorted, filtered listing for the library UI.
+    pub fn get_page(
+        &self,
+        conn: &mut SqliteConnection,
+        query: crate::ports::repositories::TrackQuery,
+    ) -> SoundomeResult<crate::ports::repositories::Page<Track>> {
+        self.track_repo.get_page(conn, query)
+    }
+
+    /// All tracks linked to a given artist (artist drill-down view).
+    pub fn get_by_artist(
+        &self,
+        conn: &mut SqliteConnection,
+        artist_id: i32,
+    ) -> SoundomeResult<Vec<Track>> {
+        self.track_repo.get_by_artist(conn, artist_id)
+    }
+
+    /// All tracks linked to a given album (album drill-down view).
+    pub fn get_by_album(
+        &self,
+        conn: &mut SqliteConnection,
+        album_id: i32,
+    ) -> SoundomeResult<Vec<Track>> {
+        self.track_repo.get_by_album(conn, album_id)
+    }
+
+    pub fn create(&self, conn: &mut SqliteConnection, new_track: &Track) -> SoundomeResult<Track> {
         self.track_repo.create(conn, new_track)
     }
 
@@ -113,22 +172,53 @@ impl TrackService {
         )
     }
 
+    /// Delete a pending-validation track and its staged audio file.
+    ///
+    /// The file is removed before the database row so a filesystem failure
+    /// leaves the validation row available for retry instead of orphaning the
+    /// staged audio file.
+    pub fn delete_pending_validation(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+    ) -> SoundomeResult<()> {
+        let track = self.track_repo.get_by_id(conn, id)?;
+
+        if !track.needs_validation {
+            return Err(Error::Custom(format!(
+                "track {} is not pending validation",
+                id
+            )));
+        }
+
+        if let Some(file_path) = track.file_path {
+            let staging_root = Path::new(&Config::get().general.temp_download_dir);
+            if shared::utils::fs::path_is_within_root(&file_path, staging_root) {
+                match std::fs::remove_file(&file_path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(Error::Custom(format!(
+                            "Failed to delete staged audio file {:?}: {}",
+                            file_path, error
+                        )));
+                    }
+                }
+            } else {
+                tracing::debug!(
+                    path = %file_path.display(),
+                    "Preserving validation audio outside the staging directory"
+                );
+            }
+        }
+
+        self.delete_by_id(conn, id)
+    }
+
     // Getters
 
     pub fn get_by_url(&self, conn: &mut SqliteConnection, url: &str) -> Option<Track> {
         self.track_repo.get_by_url(conn, url).ok()
-    }
-
-    /// Stored acoustic-fingerprint candidates `(track_id, encoded_fingerprint)` for
-    /// tracks whose duration is within `[min_secs, max_secs]` or unknown.
-    pub fn fingerprint_candidates(
-        &self,
-        conn: &mut SqliteConnection,
-        min_secs: i32,
-        max_secs: i32,
-    ) -> SoundomeResult<Vec<(i32, String)>> {
-        self.track_repo
-            .fingerprint_candidates(conn, min_secs, max_secs)
     }
 
     pub fn get_recent(
@@ -386,15 +476,11 @@ impl TrackService {
         })
     }
 
-    /// Compares the audio quality of two copies of the same track: lossless
-    /// beats lossy, then higher bitrate wins.
-    ///
-    /// Returns true only when the new track is measurably better. If either
-    /// file cannot be probed the answer is `false`, so an unreadable candidate
-    /// never displaces audio we already have.
+    /// Compares file quality of two tracks.
+    /// Lossless always wins over lossy; otherwise higher bitrate wins.
     pub fn is_better_quality(&self, existing_track: &Track, new_track: &Track) -> bool {
         // Never replace a complete file with a materially shorter (truncated)
-        // one, however good its format - a 70s lossless clip must not beat a full
+        // one, however good its format: a 70s lossless clip must not beat a full
         // lossy track.
         if let (Some(e), Some(n)) = (existing_track.duration, new_track.duration) {
             if e > 0 && n > 0 && (n as f64) < 0.9 * e as f64 {
@@ -402,48 +488,182 @@ impl TrackService {
             }
         }
         match (existing_track.audio_quality(), new_track.audio_quality()) {
-            (Some(existing), Some(new)) => new > existing,
+            (Some(e), Some(n)) => n > e,
             _ => false,
         }
+    }
+
+    /// Merge duplicate finalized tracks into one survivor. The recording
+    /// selected by the existing quality comparator used during download-time deduplication
+    /// supplies the surviving metadata and audio path. Playlist memberships
+    /// and durable metadata references from every duplicate are preserved.
+    pub fn merge_into(
+        &self,
+        conn: &mut SqliteConnection,
+        source_ids: &[i32],
+        target_id: i32,
+    ) -> SoundomeResult<Track> {
+        if source_ids.is_empty() || source_ids.contains(&target_id) {
+            return Err(Error::Custom(
+                "Track merge requires source ids distinct from the target".to_string(),
+            ));
+        }
+        let mut seen = HashSet::with_capacity(source_ids.len());
+        if source_ids.iter().any(|id| !seen.insert(*id)) {
+            return Err(Error::Custom(
+                "Track merge source ids must be unique".to_string(),
+            ));
+        }
+
+        let target = self.track_repo.get_by_id(conn, target_id)?;
+        let mut tracks = Vec::with_capacity(source_ids.len() + 1);
+        tracks.push(target);
+        for source_id in source_ids {
+            let source = self.track_repo.get_by_id(conn, *source_id)?;
+            if source.needs_validation || source.file_path.is_none() {
+                return Err(Error::Custom(format!(
+                    "Track {} is not finalized and cannot be merged from the duplicate queue",
+                    source_id
+                )));
+            }
+            tracks.push(source);
+        }
+        if tracks[0].needs_validation || tracks[0].file_path.is_none() {
+            return Err(Error::Custom(format!(
+                "Track {} is not finalized and cannot be merged from the duplicate queue",
+                target_id
+            )));
+        }
+
+        // Keep the requested target row id, but select the actual best-quality
+        // recording/metadata as the content for that survivor.
+        let mut winner = tracks[0].clone();
+        for track in tracks.iter().skip(1) {
+            if self.is_better_quality(&winner, track) {
+                winner = track.clone();
+            }
+        }
+
+        let winner_id = winner.id;
+        let winner_path = winner.file_path.clone();
+        let mut merged_references = Vec::new();
+        for track in &tracks {
+            let is_winner = track.id == winner_id;
+            for reference in &track.references {
+                // Source/Provider describe the selected audio path. Keep those
+                // only from the quality winner; Metadata/Reference are durable
+                // and are merged from all duplicate rows.
+                if !is_winner
+                    && (reference.ref_type == ReferenceType::Source
+                        || reference.ref_type == ReferenceType::Provider)
+                {
+                    continue;
+                }
+                let already_present = merged_references.iter().any(|existing: &Reference| {
+                    existing.ref_type == reference.ref_type
+                        && existing.platform == reference.platform
+                        && existing.external_id == reference.external_id
+                        && existing.external_url == reference.external_url
+                });
+                if !already_present {
+                    let mut reference = reference.clone();
+                    reference.id = None;
+                    merged_references.push(reference);
+                }
+            }
+        }
+
+        // A reference setter replaces Source/Provider only when it receives an
+        // entry of that type. If the selected recording has no reference of a
+        // type that an inferior duplicate did have, pass an empty sentinel so
+        // the stale audio-path reference is cleared rather than left on target.
+        for ref_type in [ReferenceType::Source, ReferenceType::Provider] {
+            let winner_has_type = winner
+                .references
+                .iter()
+                .any(|reference| reference.ref_type == ref_type);
+            let duplicate_had_type = tracks.iter().any(|track| {
+                track
+                    .references
+                    .iter()
+                    .any(|reference| reference.ref_type == ref_type)
+            });
+            if !winner_has_type && duplicate_had_type {
+                if let Some(mut sentinel) = tracks
+                    .iter()
+                    .flat_map(|track| track.references.iter())
+                    .find(|reference| reference.ref_type == ref_type)
+                    .cloned()
+                {
+                    sentinel.id = None;
+                    sentinel.external_id = None;
+                    sentinel.external_url = None;
+                    merged_references.push(sentinel);
+                }
+            }
+        }
+
+        let mut merged_track = winner.clone();
+        merged_track.id = Some(target_id);
+        merged_track.references = merged_references;
+        let losing_paths: Vec<_> = tracks
+            .iter()
+            .filter(|track| track.id != winner_id)
+            .filter_map(|track| track.file_path.clone())
+            .filter(|path| Some(path) != winner_path.as_ref())
+            .collect();
+
+        self.track_repo
+            .merge_into(conn, source_ids, target_id, &merged_track)?;
+
+        // Database state is committed at this point. File cleanup is best
+        // effort: a filesystem error must not undo or obscure the successful DB
+        // merge; it is logged so an orphan file can be cleaned up later.
+        let mut removed = HashSet::new();
+        for path in losing_paths {
+            if !removed.insert(path.clone()) {
+                continue;
+            }
+            if !shared::utils::fs::path_is_within_root(
+                &path,
+                Path::new(&Config::get().general.base_library_dir),
+            ) {
+                tracing::warn!(
+                    ?path,
+                    "Skipping duplicate cleanup outside the configured library root"
+                );
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!(?path, "Removed inferior duplicate track audio"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    tracing::warn!(?path, %error, "Could not remove inferior duplicate track audio")
+                }
+            }
+        }
+
+        self.track_repo.get_by_id(conn, target_id)
     }
 
     /// Delete track file
     pub fn delete_track_file(&self, track: &Track) -> SoundomeResult<bool> {
         let file_deleted = if let Some(file_path) = &track.file_path {
-            std::fs::remove_file(file_path).is_ok()
+            match std::fs::remove_file(file_path) {
+                Ok(()) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => {
+                    return Err(Error::Custom(format!(
+                        "Failed to delete audio file {:?}: {}",
+                        file_path, error
+                    )));
+                }
+            }
         } else {
             false
         };
 
         Ok(file_deleted)
-    }
-
-    /// Delete the track's audio file, but only when no other track row references
-    /// the same path. Two rows can point to one physical file (duplicate rows);
-    /// deleting unconditionally would orphan the surviving row. Returns whether the
-    /// file was actually removed.
-    pub fn delete_track_file_if_unreferenced(
-        &self,
-        conn: &mut SqliteConnection,
-        track: &Track,
-    ) -> bool {
-        let Some(path) = track.file_path.as_ref() else {
-            return false;
-        };
-        let path_str = path.to_string_lossy();
-        let shared = self
-            .track_repo
-            .count_by_file_path(conn, &path_str, track.id)
-            .unwrap_or(0)
-            > 0;
-        if shared {
-            tracing::warn!(
-                "Not deleting {}: another track row references the same file",
-                path_str
-            );
-            return false;
-        }
-        self.delete_track_file(track).unwrap_or(false)
     }
 
     /// Append a single reference to a track and return the full updated list.
@@ -460,11 +680,7 @@ impl TrackService {
     }
 
     /// Delete a single reference row by its own ID.
-    pub fn delete_reference(
-        &self,
-        conn: &mut SqliteConnection,
-        ref_id: i32,
-    ) -> SoundomeResult<()> {
+    pub fn delete_reference(&self, conn: &mut SqliteConnection, ref_id: i32) -> SoundomeResult<()> {
         self.track_repo.delete_reference(conn, ref_id)
     }
 }

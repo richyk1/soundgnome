@@ -55,9 +55,7 @@ pub fn set_token_minter(minter: TokenMinter) {
 /// by the downloader. Preferred over the throttled `/me/tracks` Web API since
 /// it uses the session's login5 auth against a different endpoint.
 type LikedProvider = Box<
-    dyn Fn() -> Pin<Box<dyn Future<Output = SoundomeResult<Vec<SavedTrack>>> + Send>>
-        + Send
-        + Sync,
+    dyn Fn() -> Pin<Box<dyn Future<Output = SoundomeResult<Vec<SavedTrack>>> + Send>> + Send + Sync,
 >;
 
 static LIKED_PROVIDER: OnceLock<LikedProvider> = OnceLock::new();
@@ -227,7 +225,7 @@ async fn session_from_response(
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let mut session = SpotifySession {
+    let session = SpotifySession {
         access_token,
         refresh_token,
         expires_at: now + expires_in,

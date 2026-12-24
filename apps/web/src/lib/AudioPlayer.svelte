@@ -674,7 +674,7 @@
 
   function isDisliked(t: PlayerTrack | null | undefined): boolean {
     if (!t || t.source !== 'library') return false;
-    return lib.tracks.find((x) => x.id === t.id)?.rating === 'disliked';
+    return lib.getCachedTrack(t.id)?.rating === 'disliked';
   }
 
   /** The order position `dir` steps away, skipping disliked tracks. Wraps only
@@ -1043,7 +1043,7 @@
   let currentLibTrack = $derived.by(() => {
     const c = current;
     if (!c || c.source !== 'library') return null;
-    return lib.tracks.find((t) => t.id === c.id) ?? null;
+    return lib.getCachedTrack(c.id) ?? null;
   });
   // Prefer the live library track's metadata so edits (e.g. AI cleanup) show up
   // in the now-playing widget immediately; the snapshot `current` is only a
@@ -1679,7 +1679,8 @@
   }
   /* By day the art halo rises past the sheet's top edge; fade it into the page
      colour (which the white status bar also uses) instead of cutting it off. */
-  :global([data-theme='light']) .np-head::before {
+  :global([data-theme='light']) .np-head::before,
+  :global([data-theme='github-legacy']) .np-head::before {
     content: '';
     position: absolute;
     z-index: -1;

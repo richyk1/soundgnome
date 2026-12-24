@@ -165,6 +165,31 @@ pub async fn get_all(
         })
 }
 
+/// Cheap `{ count }` used by the header badge poll, instead of fetching every
+/// task just to filter by status client-side.
+#[openapi]
+#[get("/tasks/active-count")]
+pub async fn get_active_count(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<crate::utils::response::CountDto>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    db.run(move |conn| {
+        let pending = services.task_service.count_by_status(conn, "Pending")?;
+        let running = services.task_service.count_by_status(conn, "Running")?;
+        Ok::<i64, shared::errors::Error>(pending + running)
+    })
+    .await
+    .map(|count| Json(crate::utils::response::CountDto { count }))
+    .map_err(|err| {
+        crate::utils::error::Error::Custom(CustomError {
+            status: Status::InternalServerError,
+            code: "Internal".to_string(),
+            message: err.to_string(),
+        })
+    })
+}
+
 /// Get a single task by ID (use for polling).
 #[openapi]
 #[get("/tasks/<id>")]
@@ -210,7 +235,8 @@ pub async fn retry(
         .run(move |conn| {
             let task = services.task_service.get_by_id(conn, id)?;
 
-            // Allow retry for Failed, Running (stale), Pending (stuck), or Cancelled tasks
+            // Allow retry for Failed, Running (stale), Pending (stuck), Cancelled,
+            // or Completed (with per-track errors) tasks
             if task.status != TaskStatus::Failed
                 && task.status != TaskStatus::Running
                 && task.status != TaskStatus::Pending
@@ -236,24 +262,37 @@ pub async fn retry(
 
     let task_id = task.id.expect("persisted task must have an id");
 
-    // Extract URL from the task payload
-    let url = extract_url_from_payload(&task.payload).ok_or_else(|| {
-        crate::utils::error::Error::Custom(CustomError {
-            status: Status::InternalServerError,
-            code: "InvalidPayload".to_string(),
-            message: format!("Task {} has no url in payload", task_id),
-        })
-    })?;
-
     let cancel_flag = registry.register(task_id);
     match task.task_type {
+        TaskType::ReferenceAudit => executor.enqueue_reference_audit(task_id, cancel_flag),
         TaskType::SyncPlaylist => {
+            let url = extract_url_from_payload(&task.payload).ok_or_else(|| {
+                crate::utils::error::Error::Custom(CustomError {
+                    status: Status::InternalServerError,
+                    code: "InvalidPayload".to_string(),
+                    message: format!("Task {} has no url in payload", task_id),
+                })
+            })?;
             executor.enqueue_playlist_sync(task_id, url, cancel_flag);
         }
         TaskType::SyncArtist => {
+            let url = extract_url_from_payload(&task.payload).ok_or_else(|| {
+                crate::utils::error::Error::Custom(CustomError {
+                    status: Status::InternalServerError,
+                    code: "InvalidPayload".to_string(),
+                    message: format!("Task {} has no url in payload", task_id),
+                })
+            })?;
             executor.enqueue_artist_sync(task_id, url, cancel_flag);
         }
         TaskType::SyncAlbum => {
+            let url = extract_url_from_payload(&task.payload).ok_or_else(|| {
+                crate::utils::error::Error::Custom(CustomError {
+                    status: Status::InternalServerError,
+                    code: "InvalidPayload".to_string(),
+                    message: format!("Task {} has no url in payload", task_id),
+                })
+            })?;
             executor.enqueue_album_sync(task_id, url, cancel_flag);
         }
         _ => {

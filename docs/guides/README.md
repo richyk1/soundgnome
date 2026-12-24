@@ -4,7 +4,7 @@ Step-by-step guides for common Soundome workflows.
 
 ## Sources
 
-- [spotify.md](spotify.md) — connect Spotify (one Premium login), what it unlocks
+- [spotify.md](spotify.md) — activate Spotify, obtain credentials, what Spotify unlocks
 - [soundcloud.md](soundcloud.md) — SoundCloud specifics: noisy metadata, DRM tracks, AI cleanup
 
 ## Features

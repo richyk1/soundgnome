@@ -7,7 +7,7 @@
 # prefix SOUNDOME__ and double-underscore as the section separator.
 # Examples:
 #   SOUNDOME__GENERAL__BASE_LIBRARY_DIR=/mnt/music
-#   SOUNDOME__LOGS__LEVEL=debug
+#   SOUNDOME__PROVIDERS__SPOTIFY__CLIENT_SECRET=secret
 #
 # The path to this file itself can be changed via:
 #   SOUNDOME_CONFIG_PATH=/path/to/custom-config.toml
@@ -34,7 +34,7 @@
 
 # TCP port the server listens on.
 # ENV: SOUNDOME__SERVER__PORT
-# port = 8000
+# port = 8777
 
 
 # =============================================================================
@@ -60,6 +60,11 @@ temp_download_dir = "./temp"
 # ENV: SOUNDOME__GENERAL__INGEST_DIR
 ingest_dir = "./ingest"
 
+# Max parallel workers preparing files (tag-read + hash + fingerprint) during
+# batch ingest. 0 = auto (CPU count, clamped). The DB commit stays serial.
+# ENV: SOUNDOME__GENERAL__INGEST_CONCURRENCY
+# ingest_concurrency = 0
+
 
 # =============================================================================
 # [logs]
@@ -82,8 +87,9 @@ enable_reqwest_logging = false
 # =============================================================================
 # [database]
 # =============================================================================
-# SQLite database connection used by packages/database and Rocket's server pool.
-# The server injects this URL into Rocket's database configuration at startup.
+# SQLite database connection used by packages/database.
+# The Rocket.toml file defines a separate database path for the server pool;
+# keep both values aligned.
 # =============================================================================
 [database]
 
@@ -97,19 +103,33 @@ url = "./data/soundome.db"
 
 
 # =============================================================================
-# Providers
+# [providers]
 # =============================================================================
-# Source/download providers that need an account (Spotify, SoundCloud) are
-# connected from the web UI under Tools -> Providers, not from this file.
-# Spotify uses a single Premium login (see docs/guides/spotify.md); there is no
-# app id or secret to configure here.
+# Credentials and settings for external provider integrations.
 # =============================================================================
 
 # -----------------------------------------------------------------------------
+# Spotify
+# Required. Used for metadata fetching and source resolution.
+# Obtain credentials at https://developer.spotify.com/dashboard
+# -----------------------------------------------------------------------------
+[providers.spotify]
+
+# Spotify OAuth client ID.
+# ENV: SOUNDOME__PROVIDERS__SPOTIFY__CLIENT_ID
+client_id = "your_spotify_client_id"
+
+# Spotify OAuth client secret.
+# ENV: SOUNDOME__PROVIDERS__SPOTIFY__CLIENT_SECRET
+client_secret = "your_spotify_client_secret"
+
+# -----------------------------------------------------------------------------
 # YouTube / YouTube Music
-# No configuration needed: Soundome shells out to the `yt-dlp` binary (must be
-# installed and on PATH) for both search and download. It talks to YouTube
-# directly and honors the shared [proxy] configuration below, if enabled.
+# No configuration needed by default: Soundome shells out to the `yt-dlp`
+# binary (must be installed and on PATH) for both search and download. It
+# talks to YouTube directly and honors the shared [proxy] configuration
+# below, if enabled. See [downloader.ytdlp] below to override the binary
+# without rebuilding the image.
 # -----------------------------------------------------------------------------
 
 
@@ -131,6 +151,13 @@ enabled = false
 # The first provider that responds successfully is used; others are fallbacks.
 # ENV: SOUNDOME__AI__PROVIDER_ORDER
 provider_order = ["openrouter"]
+
+# Maximum number of tracks sent to the AI in a single metadata cleanup request.
+# Keeping this small helps the model maintain track boundaries and avoids
+# "leaking" artist names across unrelated tracks in the same batch.
+# ENV: SOUNDOME__AI__CLEANUP_BATCH_SIZE
+# cleanup_batch_size = 10
+
 
 # -----------------------------------------------------------------------------
 # Ollama (optional)
@@ -210,60 +237,14 @@ provider_order = ["openrouter"]
 # and the first successful result is used.
 # Supported values: "musicbrainz", "bandcamp", "spotify"
 # ENV: SOUNDOME__TAGGER__METADATA_PROVIDERS
-metadata_providers = ["musicbrainz", "bandcamp"]
+metadata_providers = ["musicbrainz", "bandcamp", "spotify"]
 
 # Provider order used specifically when ingesting local audio files.
 # Spotify is placed first because it provides richer metadata (cover art,
 # track_number, ISRC) and avoids the false-match problem that MusicBrainz
 # can exhibit with tracks from the same album.
 # ENV: SOUNDOME__TAGGER__INGEST_METADATA_PROVIDERS
-ingest_metadata_providers = ["musicbrainz", "bandcamp"]
-
-
-# =============================================================================
-# [downloader]  (optional)
-# =============================================================================
-# Controls the audio quality/format yt-dlp produces.
-# Defaults give the best *taggable* quality without re-encoding.
-# =============================================================================
-[downloader]
-
-# Output audio format.
-#   "best" (default) = keep the best taggable source audio with NO re-encode:
-#     SoundCloud downloadable originals (usually FLAC) when cookies are set,
-#     otherwise the native AAC/MP3 stream. YouTube keeps native AAC (m4a).
-#   A codec name forces a transcode. Only tagger-writable codecs are supported:
-#     "mp3", "flac", "m4a". Avoid opus/wav — they cannot be tagged.
-# ENV: SOUNDOME__DOWNLOADER__AUDIO_FORMAT
-audio_format = "best"
-
-# yt-dlp --audio-quality ("0" = best VBR ... "9" = worst).
-# Only applied when audio_format forces a transcode.
-# ENV: SOUNDOME__DOWNLOADER__AUDIO_QUALITY
-audio_quality = "0"
-
-# Prefer a SoundCloud uploader's downloadable original file (often FLAC) over
-# the streamed transcodes. Requires cookies_file — SoundCloud only exposes
-# originals to authenticated clients.
-# ENV: SOUNDOME__DOWNLOADER__PREFER_ORIGINAL
-prefer_original = true
-
-# Require the 256k AAC master (itag 141) for YouTube downloads.
-#   false (default) = prefer 256k, but fall back to the next best taggable audio
-#                     (e.g. 130k AAC) when no 256k master exists, so the track
-#                     still downloads.
-#   true            = a track with no 256k master ERRORS instead of downloading
-#                     a lower tier. For Premium users who refuse anything <256k.
-# Note: itag 141 needs the SABR-capable yt-dlp build, a PO-token provider, deno,
-# and logged-in Premium cookies (see cookies_file). Takes effect on restart.
-# ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
-youtube_require_256k = false
-
-# Path to a Netscape-format cookies.txt passed to yt-dlp --cookies.
-# Needed to fetch SoundCloud FLAC originals and age/region-gated tracks.
-# Export it from your browser while logged in to SoundCloud.
-# ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
-# cookies_file = "/app/cookies.txt"
+ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 
 
 # =============================================================================
@@ -304,13 +285,75 @@ youtube_require_256k = false
 # no_proxy = ["localhost", "127.0.0.1", "*.local"]
 
 # =============================================================================
+# [downloader]  (optional)
+# =============================================================================
+# Audio quality/format options and runtime overrides for external tools.
+# =============================================================================
+# [downloader]
+
+# Output audio format. "best" (default) keeps the best taggable source audio
+# without re-encoding. Other supported values: "mp3", "flac", "m4a".
+# ENV: SOUNDOME__DOWNLOADER__AUDIO_FORMAT
+# audio_format = "best"
+
+# yt-dlp --audio-quality ("0" = best VBR ... "9" = worst), when transcoding.
+# ENV: SOUNDOME__DOWNLOADER__AUDIO_QUALITY
+# audio_quality = "0"
+
+# Prefer SoundCloud downloadable originals (often FLAC) when authenticated.
+# ENV: SOUNDOME__DOWNLOADER__PREFER_ORIGINAL
+# prefer_original = true
+
+# Re-download an existing library track when the source offers better quality.
+# ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
+# upgrade_existing = true
+
+# Minimum bitrate ratio (e.g. 1.15 = +15%) before replacing a lossy file.
+# ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
+# upgrade_bitrate_margin = 1.15
+
+# Fallback to YouTube / YT Music matching via yt-dlp when Spotify direct
+# audio (librespot) is not connected or fails (e.g. librespot#1649).
+# ENV: SOUNDOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY
+# allow_youtube_for_spotify = true
+
+# Require the 256k AAC master (itag 141) for YouTube downloads.
+# ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
+# youtube_require_256k = false
+
+# Path to a Netscape-format cookies file passed to yt-dlp --cookies.
+# ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
+# cookies_file = "./data/cookies.txt"
+
+# [downloader.ytdlp]
+
+# URL to a static yt-dlp binary release asset (e.g. a "yt-dlp_musllinux"
+# GitHub release asset, or a nightly build). When set, Soundome downloads it
+# once at boot and caches it under "{directory of database.url}/bin/",
+# reusing the cached file on subsequent restarts as long as this URL doesn't
+# change. Falls back to "yt-dlp" from PATH (the version baked into the
+# image) if the download or checksum verification fails.
+# This lets you pick up a yt-dlp fix for a YouTube countermeasure by
+# restarting the container, without rebuilding/redeploying the image.
+# ENV: SOUNDOME__DOWNLOADER__YTDLP__BINARY_URL
+# binary_url = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.15/yt-dlp_musllinux"
+# binary_url = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.08.19.233000/yt-dlp_musllinux"
+
+# Optional sha256 checksum (hex) of the binary at binary_url. Strongly
+# recommended: without it, a warning is logged and the download is used
+# unverified.
+# ENV: SOUNDOME__DOWNLOADER__YTDLP__SHA256
+# sha256 = "..."
+
+
+# =============================================================================
 # Playlists
 # =============================================================================
 
 # [playlists]
 
-# Directory where .m3u8 playlist files are written after each sync.
+# Output root where .m3u8 playlist files are grouped by platform and owner.
 # May be an absolute path or relative to the working directory.
-# Defaults to "{general.base_library_dir}/Playlists/" when absent.
+# Defaults to "{general.base_library_dir}/.playlists/" when absent.
 # ENV: SOUNDOME__PLAYLISTS__M3U8_DIR
-# m3u8_dir = "library/Playlists"
+# m3u8_dir = "library/.playlists"

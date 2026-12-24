@@ -1,5 +1,9 @@
-use domain::ports::repositories::ArtistRepository;
+use domain::ports::repositories::{
+    ArtistQuery, ArtistRepository, ArtistSortBy, NamePair, Page, SortDir,
+};
 
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Integer, Nullable, Text};
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, RunQueryDsl, SqliteConnection};
 use shared::{
     models::{Artist, Reference},
@@ -17,12 +21,183 @@ use crate::{
 
 use crate::diesel::Connection;
 
+#[derive(QueryableByName)]
+struct IdRow {
+    #[diesel(sql_type = Integer)]
+    id: i32,
+}
+
 #[derive(Default)]
 pub struct DieselArtistRepository {}
 
 impl DieselArtistRepository {
     pub fn new() -> Self {
         Self {}
+    }
+
+    /// Hydrate a page of artists (references) given an already-ordered list of
+    /// ids, preserving that order.
+    fn hydrate_artists_by_ids(
+        &self,
+        conn: &mut SqliteConnection,
+        ids: &[i32],
+    ) -> SoundomeResult<Vec<Artist>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let entities: Vec<ArtistEntity> = schema::artist::table
+            .filter(schema::artist::id.eq_any(ids.to_vec()))
+            .load(conn)
+            .map_err(|err| {
+                shared::errors::Error::Database(format!("Failed to load artists page: {}", err))
+            })?;
+        let mut by_id: std::collections::HashMap<i32, ArtistEntity> =
+            entities.into_iter().map(|e| (e.id, e)).collect();
+
+        let mut result = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(artist) = by_id.remove(id) else {
+                continue;
+            };
+
+            let references: Vec<ArtistRefEntity> = schema::artist_ref::table
+                .filter(schema::artist_ref::artist_id.eq(artist.id))
+                .load(conn)
+                .map_err(|err| {
+                    shared::errors::Error::Database(format!(
+                        "Failed to load references for artist page: {}",
+                        err
+                    ))
+                })?;
+
+            result.push(ArtistEntity::convert_to_domain(artist, references));
+        }
+
+        Ok(result)
+    }
+
+    /// Order+page artist ids by their linked track count.
+    fn ordered_artist_ids_by_track_count(
+        &self,
+        conn: &mut SqliteConnection,
+        search: Option<&str>,
+        dir: SortDir,
+        limit: i64,
+        offset: i64,
+    ) -> SoundomeResult<Vec<i32>> {
+        let sql = format!(
+            "SELECT ar.id AS id \
+             FROM artist ar \
+             LEFT JOIN artist_tracks at ON at.artist_id = ar.id \
+             WHERE (? IS NULL OR ar.name LIKE ?) \
+             GROUP BY ar.id \
+             ORDER BY COUNT(at.track_id) {}, ar.name ASC \
+             LIMIT ? OFFSET ?",
+            dir.as_sql()
+        );
+        let pattern = search.map(|s| format!("%{}%", s));
+        let rows: Vec<IdRow> = diesel::sql_query(sql)
+            .bind::<Nullable<Text>, _>(pattern.clone())
+            .bind::<Nullable<Text>, _>(pattern)
+            .bind::<BigInt, _>(limit)
+            .bind::<BigInt, _>(offset)
+            .load(conn)
+            .map_err(|err| {
+                shared::errors::Error::Database(format!(
+                    "Failed to sort artists by track count: {}",
+                    err
+                ))
+            })?;
+        Ok(rows.into_iter().map(|r| r.id).collect())
+    }
+
+    /// Order+page artist ids by their linked album count.
+    fn ordered_artist_ids_by_album_count(
+        &self,
+        conn: &mut SqliteConnection,
+        search: Option<&str>,
+        dir: SortDir,
+        limit: i64,
+        offset: i64,
+    ) -> SoundomeResult<Vec<i32>> {
+        let sql = format!(
+            "SELECT ar.id AS id \
+             FROM artist ar \
+             LEFT JOIN artist_albums aa ON aa.artist_id = ar.id \
+             WHERE (? IS NULL OR ar.name LIKE ?) \
+             GROUP BY ar.id \
+             ORDER BY COUNT(aa.album_id) {}, ar.name ASC \
+             LIMIT ? OFFSET ?",
+            dir.as_sql()
+        );
+        let pattern = search.map(|s| format!("%{}%", s));
+        let rows: Vec<IdRow> = diesel::sql_query(sql)
+            .bind::<Nullable<Text>, _>(pattern.clone())
+            .bind::<Nullable<Text>, _>(pattern)
+            .bind::<BigInt, _>(limit)
+            .bind::<BigInt, _>(offset)
+            .load(conn)
+            .map_err(|err| {
+                shared::errors::Error::Database(format!(
+                    "Failed to sort artists by album count: {}",
+                    err
+                ))
+            })?;
+        Ok(rows.into_iter().map(|r| r.id).collect())
+    }
+
+    /// Looks up an existing artist by matching any of `references` against stored
+    /// `artist_ref` rows on `(platform, external_id)` or `(platform, external_url)`.
+    /// Used to dedupe by durable platform identity before falling back to a
+    /// name-based match, e.g. so re-syncing the same SoundCloud artist never
+    /// creates a duplicate row even if the display name changed slightly.
+    fn find_artist_id_by_any_reference(
+        &self,
+        conn: &mut SqliteConnection,
+        references: &[Reference],
+    ) -> SoundomeResult<Option<i32>> {
+        for reference in references {
+            if reference.external_id.is_none() && reference.external_url.is_none() {
+                continue;
+            }
+            let platform = reference.platform.as_ref().to_string().to_lowercase();
+
+            if let Some(external_id) = &reference.external_id {
+                let found: Option<ArtistRefEntity> = schema::artist_ref::table
+                    .filter(schema::artist_ref::platform.eq(&platform))
+                    .filter(schema::artist_ref::external_id.eq(external_id))
+                    .first(conn)
+                    .optional()
+                    .map_err(|err| {
+                        shared::errors::Error::Database(format!(
+                            "Failed to look up artist by reference external_id: {}",
+                            err
+                        ))
+                    })?;
+                if let Some(entity) = found {
+                    return Ok(Some(entity.artist_id));
+                }
+            }
+
+            if let Some(external_url) = &reference.external_url {
+                let found: Option<ArtistRefEntity> = schema::artist_ref::table
+                    .filter(schema::artist_ref::platform.eq(&platform))
+                    .filter(schema::artist_ref::external_url.eq(external_url))
+                    .first(conn)
+                    .optional()
+                    .map_err(|err| {
+                        shared::errors::Error::Database(format!(
+                            "Failed to look up artist by reference external_url: {}",
+                            err
+                        ))
+                    })?;
+                if let Some(entity) = found {
+                    return Ok(Some(entity.artist_id));
+                }
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -255,6 +430,35 @@ impl ArtistRepository for DieselArtistRepository {
         if let Some(id) = artist.id {
             return self.get_by_id(conn, id);
         }
+        // Reference fast path: a matching (platform, external_id/external_url) is a
+        // stronger identity signal than the name and takes priority over name-based
+        // matching below. This prevents duplicate artists when the same platform
+        // reference is synced again under a slightly different display name, and
+        // avoids wrongly merging two distinct artists that only share a name.
+        let mut candidate = artist.clone();
+        if let Some(existing_id) = self.find_artist_id_by_any_reference(conn, &artist.references)? {
+            let existing = self.get_by_id(conn, existing_id)?;
+            let name_similarity = existing.compare(artist);
+            if name_similarity >= 0.8 {
+                self.set_references(conn, existing_id, &artist.references)?;
+                return Ok(existing);
+            }
+
+            // A reference can be corrupted by an upstream metadata mapping bug.
+            // Do not silently return an unrelated existing artist in that case.
+            // Falling through lets the incoming name be persisted independently and
+            // makes the mismatch visible in logs without changing old data.
+            tracing::warn!(
+                existing_artist_id = existing_id,
+                existing_artist = %existing.name,
+                incoming_artist = %artist.name,
+                name_similarity,
+                "Artist reference matched an incompatible name; ignoring reference fast path"
+            );
+            // Do not let the suspicious reference follow the name-based fallback
+            // and become attached to a newly created artist either.
+            candidate.references.clear();
+        }
         // Exact-name fast path
         let exact: Option<ArtistEntity> = schema::artist::table
             .filter(schema::artist::name.eq(&artist.name))
@@ -264,11 +468,9 @@ impl ArtistRepository for DieselArtistRepository {
                 shared::errors::Error::Database(format!("Failed to look up artist: {}", err))
             })?;
         if let Some(entity) = exact {
-            let references: Vec<ArtistRefEntity> = schema::artist_ref::table
-                .filter(schema::artist_ref::artist_id.eq(entity.id))
-                .load(conn)
-                .unwrap_or_default();
-            return Ok(ArtistEntity::convert_to_domain(entity, references));
+            // Merge references when finding an existing artist by exact name
+            self.set_references(conn, entity.id, &candidate.references)?;
+            return self.get_by_id(conn, entity.id);
         }
         // Case-insensitive fallback (Unicode-safe: compare lowercased in Rust)
         let name_lower = artist.name.to_lowercase();
@@ -279,16 +481,14 @@ impl ArtistRepository for DieselArtistRepository {
             .into_iter()
             .find(|e| e.name.to_lowercase() == name_lower)
         {
-            let references: Vec<ArtistRefEntity> = schema::artist_ref::table
-                .filter(schema::artist_ref::artist_id.eq(entity.id))
-                .load(conn)
-                .unwrap_or_default();
-            return Ok(ArtistEntity::convert_to_domain(entity, references));
+            // Merge references when finding an existing artist by case-insensitive name
+            self.set_references(conn, entity.id, &candidate.references)?;
+            return self.get_by_id(conn, entity.id);
         }
         // Not found: create the artist and its references
-        let created_artist = self.create(conn, artist)?;
+        let created_artist = self.create(conn, &candidate)?;
         let artist_id = created_artist.id.unwrap();
-        self.create_references(conn, artist_id, &artist.references)?;
+        self.create_references(conn, artist_id, &candidate.references)?;
         self.get_by_id(conn, artist_id)
     }
 
@@ -533,6 +733,20 @@ impl ArtistRepository for DieselArtistRepository {
             }
 
             // --- Delete source artists --------------------------------------------------
+            diesel::delete(
+                schema::dedup_ignore::table
+                    .filter(schema::dedup_ignore::entity_type.eq("artist"))
+                    .filter(
+                        schema::dedup_ignore::id_a
+                            .eq_any(source_ids)
+                            .or(schema::dedup_ignore::id_b.eq_any(source_ids)),
+                    ),
+            )
+            .execute(conn)
+            .map_err(|e| {
+                shared::errors::Error::Database(format!("merge: delete stale artist ignores: {e}"))
+            })?;
+
             for &src in source_ids {
                 diesel::delete(schema::artist::table.filter(schema::artist::id.eq(src)))
                     .execute(conn)
@@ -577,5 +791,78 @@ impl ArtistRepository for DieselArtistRepository {
                 ))
             })?;
         Ok(())
+    }
+
+    // =================================================================================
+    // Pagination / search / sort (library UI)
+    // =================================================================================
+
+    fn get_page(
+        &self,
+        conn: &mut SqliteConnection,
+        q: ArtistQuery,
+    ) -> SoundomeResult<Page<Artist>> {
+        let total: i64 = {
+            let mut count_q = schema::artist::table.into_boxed();
+            if let Some(term) = &q.search {
+                let like = format!("%{}%", term);
+                count_q = count_q.filter(schema::artist::name.like(like));
+            }
+            count_q.count().get_result(conn).map_err(|err| {
+                shared::errors::Error::Database(format!("Failed to count artists: {}", err))
+            })?
+        };
+
+        let ids: Vec<i32> = match q.sort_by {
+            ArtistSortBy::TrackCount => self.ordered_artist_ids_by_track_count(
+                conn,
+                q.search.as_deref(),
+                q.sort_dir,
+                q.limit,
+                q.offset,
+            )?,
+            ArtistSortBy::AlbumCount => self.ordered_artist_ids_by_album_count(
+                conn,
+                q.search.as_deref(),
+                q.sort_dir,
+                q.limit,
+                q.offset,
+            )?,
+            ArtistSortBy::Name => {
+                let mut query = schema::artist::table.into_boxed();
+                if let Some(term) = &q.search {
+                    let like = format!("%{}%", term);
+                    query = query.filter(schema::artist::name.like(like));
+                }
+                query = match q.sort_dir {
+                    SortDir::Asc => query.order(schema::artist::name.asc()),
+                    SortDir::Desc => query.order(schema::artist::name.desc()),
+                };
+                query
+                    .select(schema::artist::id)
+                    .limit(q.limit)
+                    .offset(q.offset)
+                    .load::<i32>(conn)
+                    .map_err(|err| {
+                        shared::errors::Error::Database(format!("Failed to page artists: {}", err))
+                    })?
+            }
+        };
+
+        let items = self.hydrate_artists_by_ids(conn, &ids)?;
+        Ok(Page { items, total })
+    }
+
+    fn get_names(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<NamePair>> {
+        let rows: Vec<(i32, String)> = schema::artist::table
+            .select((schema::artist::id, schema::artist::name))
+            .load(conn)
+            .map_err(|err| {
+                shared::errors::Error::Database(format!("Failed to load artist names: {}", err))
+            })?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, name)| NamePair { id, name })
+            .collect())
     }
 }

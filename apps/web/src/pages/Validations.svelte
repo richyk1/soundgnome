@@ -22,7 +22,11 @@
 
   // ── Grouped by reason ──────────────────────────────────────────────────────
   let partialTracks = $derived(
-    tracks.filter((t) => t.validation_reason === 'metadata_partial_match'),
+    tracks.filter(
+      (t) =>
+        t.validation_reason === 'metadata_partial_match' ||
+        t.validation_reason === 'audio_duration_mismatch',
+    ),
   );
   let noMatchTracks = $derived(
     tracks.filter((t) => t.validation_reason === 'metadata_no_match'),

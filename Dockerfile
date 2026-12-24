@@ -25,7 +25,6 @@ FROM base AS libs
              "https://github.com/yt-dlp/yt-dlp/releases/download/2026.07.04/${YTDLP_BIN}"; \
         chmod +x /yt-dlp
 
-
 # ==================
 # == web builder ===
 # ==================
@@ -112,6 +111,6 @@ FROM base AS runner
 
     USER soundome
 
-    EXPOSE 8000
+    EXPOSE 8777
 
     CMD ["./soundome-server"]

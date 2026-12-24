@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      headroom-ai:
+        specifier: ^0.1.0
+        version: 0.1.0
       openrtk:
         specifier: ^0.1.0
         version: 0.1.0(@opencode-ai/plugin@1.15.13)
@@ -32,7 +35,7 @@ importers:
         version: 1.0.2(@types/node@24.12.2)
       pixelarticons:
         specifier: 2.4.2
-        version: 2.4.2(react@19.3.0)
+        version: 2.4.2(react@19.3.1)
       postcss:
         specifier: ^8.5.12
         version: 8.5.12
@@ -1646,6 +1649,24 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
+  headroom-ai@0.1.0:
+    resolution: {integrity: sha512-SM5i2kptwsO+KnQqpaLThZVx1ZrmobVw5JRXwF5OvnMvhV/3WbwUI+VvXHTwTCvVq+AAyhkhuVcNXod1piAVuQ==}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@ai-sdk/provider': '>=1.0.0'
+      '@anthropic-ai/sdk': '>=0.30.0'
+      ai: '>=6.0.0'
+      openai: '>=4.0.0'
+    peerDependenciesMeta:
+      '@ai-sdk/provider':
+        optional: true
+      '@anthropic-ai/sdk':
+        optional: true
+      ai:
+        optional: true
+      openai:
+        optional: true
+
   ico-endec@0.1.6:
     resolution: {integrity: sha512-ZdLU38ZoED3g1j3iEyzcQj+wAkY2xfWNkymszfJPoxucIUhK7NayQ+/C4Kv0nDFMIsbtbEHldv3V8PU494/ueQ==}
 
@@ -2031,8 +2052,8 @@ packages:
   quansync@1.0.0:
     resolution: {integrity: sha512-5xZacEEufv3HSTPQuchrvV6soaiACMFnq1H8wkVioctoH3TRha9Sz66lOxRwPK/qZj7HPiSveih9yAyh98gvqA==}
 
-  react@19.3.0:
-    resolution: {integrity: sha512-E8LUcbtBWt20bbl2YoHfx4ZDBdxVTfOKtCZn9cDSJ4l6/nuoApcpIBcj47t2wZoVX8g2ZHuMHbiShgCR1T5Sog==}
+  react@19.3.1:
+    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
     engines: {node: '>=0.10.0'}
 
   readdirp@4.1.2:
@@ -4181,6 +4202,8 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
+  headroom-ai@0.1.0: {}
+
   ico-endec@0.1.6: {}
 
   idb@7.1.1: {}
@@ -4495,9 +4518,9 @@ snapshots:
 
   picomatch@4.0.4: {}
 
-  pixelarticons@2.4.2(react@19.3.0):
+  pixelarticons@2.4.2(react@19.3.1):
     dependencies:
-      react: 19.3.0
+      react: 19.3.1
 
   possible-typed-array-names@1.1.0: {}
 
@@ -4515,7 +4538,7 @@ snapshots:
 
   quansync@1.0.0: {}
 
-  react@19.3.0: {}
+  react@19.3.1: {}
 
   readdirp@4.1.2: {}
 

@@ -25,17 +25,8 @@ fn get_docs() -> SwaggerUIConfig {
     }
 }
 
-/// Precompute and cache waveform peaks for every finalized track not already
-/// cached, so the scrubber is instant on first play. Deliberately gentle: starts
-/// after a delay and decodes one track at a time with a breather between each, so
-/// ffmpeg never contends with foreground audio/waveform requests on a busy or
-/// shared box. Anything played before the backfill reaches it is computed on
-/// demand instead, so a slow warm-up costs nothing.
 fn backfill_waveforms(services: &ServiceLayer, db_url: &str) {
     use std::time::Duration;
-
-    // Let the server settle: a reload + play right after launch must not compete
-    // with the initial decode work.
     std::thread::sleep(Duration::from_secs(20));
 
     let mut conn = database::init_connection(db_url);
@@ -48,7 +39,6 @@ fn backfill_waveforms(services: &ServiceLayer, db_url: &str) {
     };
     drop(conn);
 
-    // Only decode what is missing; a stat per track is cheap on later runs.
     let pending: Vec<(i32, std::path::PathBuf)> = tracks
         .into_iter()
         .filter_map(|t| Some((t.id?, t.file_path?)))
@@ -66,25 +56,14 @@ fn backfill_waveforms(services: &ServiceLayer, db_url: &str) {
             Ok(_) => ok += 1,
             Err(e) => tracing::debug!("Waveform backfill: track {id} failed: {e}"),
         }
-        // One decode at a time, with a breather, keeps a single ffmpeg well below
-        // saturation and yields the CPU to playback between tracks.
         std::thread::sleep(Duration::from_millis(150));
     }
 
     tracing::info!("Waveform backfill complete: {ok}/{total} newly cached");
 }
 
-/// Precompute and cache the small cover thumbnail for every track with a local
-/// file that carries embedded art, so the Library and Validations lists (which
-/// render hundreds of covers at once) show artwork instantly instead of pulling
-/// the multi-megabyte raw pictures. Gentle like the waveform backfill: a delayed
-/// start and a breather between tracks so image decoding never contends with
-/// foreground requests. Anything viewed first is computed on demand and cached.
 fn backfill_covers(services: &ServiceLayer, db_url: &str) {
     use std::time::Duration;
-
-    // Start after the waveform backfill has a head start so the two never
-    // saturate the CPU together right after launch.
     std::thread::sleep(Duration::from_secs(30));
 
     let mut conn = database::init_connection(db_url);
@@ -98,7 +77,6 @@ fn backfill_covers(services: &ServiceLayer, db_url: &str) {
     drop(conn);
 
     let px = routes::tracks::COVER_THUMB_PX;
-    // Only build what is missing; a stat per track is cheap on later runs.
     let pending: Vec<(i32, std::path::PathBuf)> = tracks
         .into_iter()
         .filter_map(|t| Some((t.id?, t.file_path?)))
@@ -121,14 +99,8 @@ fn backfill_covers(services: &ServiceLayer, db_url: &str) {
     tracing::info!("Cover backfill complete: {ok}/{total} newly cached");
 }
 
-/// Precompute and cache each track's integrated loudness so the player can
-/// normalize volume from the first play instead of decoding the file on demand.
-/// Gentle like the other backfills: a delayed start and a breather between tracks
-/// so ffmpeg never contends with foreground playback.
 fn backfill_loudness(services: &ServiceLayer, db_url: &str) {
     use std::time::Duration;
-
-    // Start last of the three backfills so they never saturate the CPU together.
     std::thread::sleep(Duration::from_secs(40));
 
     let mut conn = database::init_connection(db_url);
@@ -183,6 +155,24 @@ fn rocket() -> _ {
     // instead of the throttle-prone /me/tracks Web API.
     downloader::spotify::register_liked_provider();
 
+    // Resolve (and, if configured, download) the yt-dlp binary to use.
+    // This performs network I/O, so it needs a tokio runtime. `#[launch]`'s
+    // generated `main()` calls this function synchronously *before* Rocket's
+    // own runtime is created (that runtime only starts once we return a
+    // built `Rocket<Build>` and `.launch()` is driven), so there is no
+    // existing reactor to attach to here. We spin up a short-lived runtime
+    // just for this one-off boot task and drop it once done. Never fails:
+    // it falls back to "yt-dlp" from PATH on any error (see its doc comment).
+    match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt.block_on(shared::ytdlp_binary::init()),
+        Err(e) => {
+            tracing::error!(
+                "Failed to create runtime for yt-dlp binary provisioning, falling back to \"yt-dlp\" from PATH: {}",
+                e
+            );
+        }
+    }
+
     // Initialize database and run migrations
     let db_url = Config::get().database.url.clone();
     if let Err(e) = database::init_database(&db_url) {
@@ -197,6 +187,10 @@ fn rocket() -> _ {
     let task_repo = Arc::new(repositories::task::DieselTaskRepository::new());
     let sync_schedule_repo =
         Arc::new(repositories::sync_schedule::DieselSyncScheduleRepository::new());
+    let sync_settings_repo =
+        Arc::new(repositories::sync_settings::DieselSyncSettingsRepository::new());
+    let data_quality_repo =
+        Arc::new(repositories::data_quality::DieselDataQualityRepository::new());
 
     let repositories = Arc::new(RepositoryLayer {
         track: track_repo.clone(),
@@ -205,6 +199,8 @@ fn rocket() -> _ {
         playlist: playlist_repo.clone(),
         task: task_repo.clone(),
         sync_schedule: sync_schedule_repo.clone(),
+        sync_settings: sync_settings_repo.clone(),
+        data_quality: data_quality_repo.clone(),
     });
 
     let services = Arc::new(ServiceLayer::new(repositories));
@@ -265,6 +261,9 @@ fn rocket() -> _ {
                         shared::models::TaskType::SyncAlbum => {
                             task_executor.enqueue_album_sync(task_id, url, cancel_flag);
                         }
+                        shared::models::TaskType::ReferenceAudit => {
+                            task_executor.enqueue_reference_audit(task_id, cancel_flag);
+                        }
                         _ => {
                             task_executor.enqueue_playlist_sync(task_id, url, cancel_flag);
                         }
@@ -282,7 +281,6 @@ fn rocket() -> _ {
     // left over from a previous run as failed so the page frees up; both are
     // idempotent and cheap to re-run from the button.
     {
-        let db_url = Config::get().database.url.clone();
         let conn = &mut database::init_connection(&db_url);
         if let Ok(stale) = services.task_service.get_stale_running(conn) {
             for task in stale {
@@ -291,41 +289,20 @@ fn rocket() -> _ {
                     shared::models::TaskType::EmbedArtworkBackfill
                         | shared::models::TaskType::FingerprintBackfill
                 );
-                if is_backfill {
-                    if let Some(id) = task.id {
-                        let _ = services.task_service.set_failed(
-                            conn,
-                            id,
-                            "Interrupted by a server restart",
-                        );
-                    }
+                if let (true, Some(id)) = (is_backfill, task.id) {
+                    let _ = services.task_service.set_failed(
+                        conn,
+                        id,
+                        "Interrupted by a server restart",
+                    );
                 }
             }
         }
     }
 
-    // Warm the audio-quality cache in the background. The library list probes every
-    // track's file for its format/bitrate; on a cold cache that scales with the
-    // library and is the dominant cost of the first Tracks page load. Doing it here
-    // moves that work off the request path so the page is fast for the user.
-    {
-        let db_url = Config::get().database.url.clone();
-        let services_for_warm = services.clone();
-        std::thread::spawn(move || {
-            let conn = &mut database::init_connection(&db_url);
-            match services_for_warm.track_service.get_all_finalized(conn) {
-                Ok(tracks) => {
-                    for track in &tracks {
-                        let _ = soundome_server::utils::quality_cache::probe(track);
-                    }
-                    tracing::info!("Quality cache warmed for {} track(s)", tracks.len());
-                }
-                Err(e) => tracing::warn!("Quality cache warm-up failed: {}", e),
-            }
-        });
-    }
-
-    // Spawn the background sync scheduler (checks every 60 seconds)
+    // Spawn the background sync scheduler (checks every 60 seconds).
+    // A single global cron (`sync_settings`) decides *when* to run; when due,
+    // every enabled subscription (`sync_schedule`) is enqueued in one pass.
     {
         let db_url = Config::get().database.url.clone();
         let services_for_scheduler = services.clone();
@@ -335,40 +312,78 @@ fn rocket() -> _ {
             std::thread::sleep(std::time::Duration::from_secs(60));
 
             let conn = &mut database::init_connection(&db_url);
-            let due = match services_for_scheduler.sync_schedule_service.get_due(conn) {
+
+            let settings = match services_for_scheduler.sync_settings_service.get(conn) {
                 Ok(v) => v,
                 Err(e) => {
-                    tracing::error!("Scheduler: failed to query due schedules: {}", e);
+                    tracing::error!("Scheduler: failed to load global sync settings: {}", e);
                     continue;
                 }
             };
-            for schedule in due {
-                let schedule_id = match schedule.id {
+
+            let now = chrono::Utc::now().naive_utc();
+            let is_due = settings.enabled
+                && settings
+                    .next_run
+                    .map(|next_run| next_run <= now)
+                    .unwrap_or(true);
+            if !is_due {
+                continue;
+            }
+
+            if let Err(e) = services_for_scheduler.sync_settings_service.mark_ran(conn) {
+                tracing::error!(
+                    "Scheduler: failed to mark global sync settings as ran: {}",
+                    e
+                );
+                continue;
+            }
+
+            let subscriptions = match services_for_scheduler
+                .sync_schedule_service
+                .get_enabled(conn)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::error!("Scheduler: failed to query enabled subscriptions: {}", e);
+                    continue;
+                }
+            };
+
+            for subscription in subscriptions {
+                let subscription_id = match subscription.id {
                     Some(id) => id,
                     None => continue,
                 };
-                let url = schedule.playlist_url.clone();
-                let label = schedule.label.clone();
+                let url = subscription.url.clone();
+                let label = subscription.label.clone();
+
                 if let Err(e) = services_for_scheduler
                     .sync_schedule_service
-                    .mark_ran(conn, schedule_id)
+                    .mark_ran(conn, subscription_id)
                 {
                     tracing::error!(
-                        "Scheduler: failed to mark schedule {} as ran: {}",
-                        schedule_id,
+                        "Scheduler: failed to mark subscription {} as ran: {}",
+                        subscription_id,
                         e
                     );
                     continue;
                 }
-                let task = match services_for_scheduler
-                    .task_service
-                    .create_playlist_sync(conn, &url, label)
-                {
+
+                let task = match subscription.entity_type {
+                    shared::models::SyncEntityType::Playlist => services_for_scheduler
+                        .task_service
+                        .create_playlist_sync(conn, &url, label),
+                    shared::models::SyncEntityType::Artist => services_for_scheduler
+                        .task_service
+                        .create_artist_sync(conn, &url, label),
+                };
+                let task = match task {
                     Ok(t) => t,
                     Err(e) => {
                         tracing::error!(
-                            "Scheduler: failed to create task for schedule {}: {}",
-                            schedule_id,
+                            "Scheduler: failed to create task for subscription {}: {}",
+                            subscription_id,
                             e
                         );
                         continue;
@@ -380,11 +395,19 @@ fn rocket() -> _ {
                 };
                 let cancel_flag = registry_for_scheduler.register(task_id);
                 tracing::info!(
-                    "Scheduler: enqueueing sync for schedule {} (url={})",
-                    schedule_id,
+                    "Scheduler: enqueueing sync for subscription {} (type={:?}, url={})",
+                    subscription_id,
+                    subscription.entity_type,
                     url
                 );
-                executor_for_scheduler.enqueue_playlist_sync(task_id, url, cancel_flag);
+                match subscription.entity_type {
+                    shared::models::SyncEntityType::Playlist => {
+                        executor_for_scheduler.enqueue_playlist_sync(task_id, url, cancel_flag);
+                    }
+                    shared::models::SyncEntityType::Artist => {
+                        executor_for_scheduler.enqueue_artist_sync(task_id, url, cancel_flag);
+                    }
+                }
             }
         });
     }
@@ -415,11 +438,28 @@ fn rocket() -> _ {
     };
 
     let waveform_services = services.clone();
-    let waveform_db_url = db_url.clone();
+    let waveform_db_url = Config::get().database.url.clone();
     let cover_services = services.clone();
-    let cover_db_url = db_url.clone();
+    let cover_db_url = waveform_db_url.clone();
     let loudness_services = services.clone();
-    let loudness_db_url = db_url.clone();
+    let loudness_db_url = waveform_db_url.clone();
+
+    {
+        let db_url = waveform_db_url.clone();
+        let services_for_warm = services.clone();
+        std::thread::spawn(move || {
+            let conn = &mut database::init_connection(&db_url);
+            match services_for_warm.track_service.get_all_finalized(conn) {
+                Ok(tracks) => {
+                    for track in &tracks {
+                        let _ = soundome_server::utils::quality_cache::probe(track);
+                    }
+                    tracing::info!("Quality cache warmed for {} track(s)", tracks.len());
+                }
+                Err(e) => tracing::warn!("Failed to warm quality cache: {e}"),
+            }
+        });
+    }
 
     rocket::custom(figment)
         .attach(Cors)
@@ -466,14 +506,32 @@ fn rocket() -> _ {
                 routes::misc::get_all,
                 routes::misc::get_providers,
                 routes::misc::get_version,
+                routes::data_quality::get_structural_findings,
+                routes::data_quality::get_duplicate_groups,
+                routes::data_quality::get_ignored_duplicates,
+                routes::data_quality::ignore_duplicate,
+                routes::data_quality::restore_ignored_duplicate,
+                routes::data_quality::start_remote_reference_audit,
+                routes::data_quality::get_remote_reference_audit,
+                routes::data_quality::apply_remote_reference_name,
+                routes::data_quality::dismiss_remote_reference_audit,
+                routes::data_quality::delete_audited_reference,
+                routes::data_quality::get_orphans,
+                routes::data_quality::cleanup_orphans,
+                routes::data_quality::get_playlist_issues,
+                routes::data_quality::renumber_playlist,
+                routes::data_quality::get_ai_cleanup_log,
                 routes::validations::get_pending,
+                routes::validations::get_pending_count,
                 routes::validations::get_recent,
                 routes::validations::approve_validation,
                 routes::validations::reject_validation,
                 routes::validations::get_match_candidates,
                 routes::validations::get_youtube_provider_candidates,
+                routes::validations::reenrich_pending,
                 routes::download::download,
                 routes::tasks::get_all,
+                routes::tasks::get_active_count,
                 routes::tasks::get_by_id,
                 routes::tasks::retry,
                 routes::tasks::cancel,
@@ -483,7 +541,11 @@ fn rocket() -> _ {
                 routes::sync_schedules::update,
                 routes::sync_schedules::delete,
                 routes::sync_schedules::trigger,
+                routes::sync_settings::get_settings,
+                routes::sync_settings::update_settings,
+                routes::sync_settings::trigger_all,
                 routes::tracks::get_all,
+                routes::tracks::merge,
                 routes::tracks::get,
                 routes::tracks::update,
                 routes::tracks::delete,
@@ -494,6 +556,8 @@ fn rocket() -> _ {
                 routes::tracks::add_reference,
                 routes::tracks::delete_reference,
                 routes::albums::get_all,
+                routes::albums::get_names,
+                routes::albums::get_tracks,
                 routes::albums::get,
                 routes::albums::update,
                 routes::albums::delete,
@@ -503,6 +567,9 @@ fn rocket() -> _ {
                 routes::albums::delete_reference,
                 routes::images::fetch_album_cover,
                 routes::artists::get_all,
+                routes::artists::get_names,
+                routes::artists::get_tracks,
+                routes::artists::get_albums,
                 routes::artists::get,
                 routes::artists::update,
                 routes::artists::delete,
@@ -512,9 +579,11 @@ fn rocket() -> _ {
                 routes::artists::delete_reference,
                 routes::images::fetch_artist_icon,
                 routes::playlists::get_all,
+                routes::playlists::get_filters,
                 routes::playlists::get_tracks,
                 routes::playlists::export,
                 routes::playlists::delete,
+                routes::library::counts,
                 routes::library::scan,
                 routes::library::ingest,
                 routes::library::list_ingest_files,
@@ -559,7 +628,7 @@ fn rocket() -> _ {
                 routes::library::dedupe,
             ],
         )
-        .mount("/", routes![routes::metrics::metrics])
+        .mount("/", routes![routes::misc::health, routes::metrics::metrics])
         .mount("/swagger", make_swagger_ui(&get_docs()))
         .mount("/", FileServer::from("data/web"))
 }
