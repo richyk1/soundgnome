@@ -13,6 +13,7 @@
   import DataQuality from './pages/DataQuality.svelte';
   import HelpModal from './lib/HelpModal.svelte';
   import ThemeModal from './lib/ThemeModal.svelte';
+  import AccountModal from './lib/AccountModal.svelte';
   import PWAUpdatePrompt from './components/PWAUpdatePrompt.svelte';
   import InstallPrompt from './components/InstallPrompt.svelte';
   import AudioPlayer from './lib/AudioPlayer.svelte';
@@ -21,6 +22,7 @@
   import PixelCover from './lib/PixelCover.svelte';
   import { observeViewport } from './lib/viewport';
   import { observeTheme, theme, getThemeLabel, isLightTheme } from './lib/theme.svelte';
+  import { access, checkAccess, signIn } from './lib/access.svelte';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
   import {
@@ -36,6 +38,7 @@
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
   let themeOpen = $state(false);
+  let accountOpen = $state(false);
   let version = $state('');
   let moreOpen = $state(false);
   let moreTrigger: HTMLButtonElement | undefined;
@@ -72,7 +75,8 @@
     try {
       activeTasksCount = await getActiveTasksCount();
     } catch {
-      // ignore
+      // An ended login session fails here like a network error does.
+      void checkAccess();
     }
   }
 
@@ -81,6 +85,7 @@
     const stopTheme = observeTheme();
     const stopHaptics = installHaptics();
     refreshCounts();
+    void checkAccess();
     lib.loadCounts();
     getVersion().then((v) => (version = v));
     const interval = setInterval(refreshCounts, 5_000);
@@ -285,6 +290,17 @@
         <span class="nav-text">Help</span>
         <kbd aria-hidden="true">?</kbd>
       </button>
+      {#if access.account}
+        <button class="nav-item" onclick={() => (accountOpen = true)} aria-label="Account: {access.account.email}" title={access.account.email}>
+          <i class="pxi pxi-user" aria-hidden="true"></i>
+          <span class="nav-text">{access.account.email}</span>
+        </button>
+      {:else if access.signedOut}
+        <button class="nav-item" onclick={signIn}>
+          <i class="pxi pxi-user" aria-hidden="true"></i>
+          <span class="nav-text">Sign in</span>
+        </button>
+      {/if}
     </div>
   </aside>
 
@@ -338,6 +354,7 @@
 
 <HelpModal open={helpOpen} onClose={() => (helpOpen = false)} />
 <ThemeModal open={themeOpen} onClose={() => (themeOpen = false)} />
+<AccountModal open={accountOpen} onClose={() => (accountOpen = false)} />
 <PWAUpdatePrompt />
 
 {#if moreOpen}
@@ -381,6 +398,15 @@
     <button class="more-item" onclick={() => { helpOpen = true; moreOpen = false; }}>
       <i class="pxi pxi-circle-question" aria-hidden="true"></i>Help
     </button>
+    {#if access.account}
+      <button class="more-item" onclick={() => { accountOpen = true; moreOpen = false; }}>
+        <i class="pxi pxi-user" aria-hidden="true"></i>Account
+      </button>
+    {:else if access.signedOut}
+      <button class="more-item" onclick={signIn}>
+        <i class="pxi pxi-user" aria-hidden="true"></i>Sign in
+      </button>
+    {/if}
   </dialog>
 {/if}
 

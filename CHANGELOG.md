@@ -9,6 +9,12 @@ changed after that point.
 
 ## [Unreleased]
 
+### Added
+
+- Behind Cloudflare Access, an account menu shows who is signed in, links to
+  passkeys and second-step devices, and signs out. When the session ends, the
+  app goes to the login page instead of showing "Failed to fetch".
+
 ### Changed
 
 - Synced with Soundome's `develop` branch (after `v0.4.1`): scheduled sync for
