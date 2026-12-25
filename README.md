@@ -4,7 +4,18 @@
 
 > **Soundgnome is a friendly fork of [Soundome](https://github.com/barthofu/soundome)** by Bartholomé Gili ([@barthofu](https://github.com/barthofu)), used under the MIT License. See [CHANGELOG.md](CHANGELOG.md) for what this fork changed.
 >
-> **Update, 24 December 2026:** Soundgnome began as a separate project, but Soundome is actively developed and has started adopting work from this fork. I'm now realigning with upstream: undoing internal renames, syncing with its `develop` branch, and offering generally useful changes back as pull requests. Soundgnome keeps its own branding and a few personal preferences.
+> **Update, 25 December 2026:** Soundgnome started out as its own thing, but Soundome is actively developed and has picked up work from this fork, so I've lined the two back up:
+>
+> - `main` includes everything on Soundome's `develop` as of [`b35b249`](https://github.com/barthofu/soundome/commit/b35b249), and I plan to keep merging from it.
+> - Soundome's internal names, `SOUNDOME__` settings prefix, and default port are back. The Soundgnome name now only covers the branding.
+>
+> **@barthofu:** thanks for bringing my work into Soundome! Take anything you find useful from here. These are the differences worth a look:
+>
+> - **Validations:** tracks flagged `audio_duration_mismatch` don't appear in any tab on `develop`. They do here.
+> - **Downloads:** a shortened file no longer replaces a complete one, and SoundCloud downloads keep their original metadata when no AI backend is available.
+> - **Speed:** track lists load their albums, artists, and references in bulk instead of one track at a time.
+> - **Web app:** it works behind a login proxy such as Cloudflare Access, and buttons no longer stay highlighted after a tap on iOS.
+> - **Migrations:** `rebucket_drm_validation`, `unflag_finalized_validation`, and `add_track_rating` keep their original `2026-08-16` versions here, because existing Soundgnome databases have already run them. On `develop` they are dated `2026-10-10`, so a database can't move between the two projects without fixing that first.
 
 ## What is Soundgnome?
 
