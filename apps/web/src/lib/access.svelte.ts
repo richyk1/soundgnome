@@ -19,7 +19,7 @@ export const access: { account: Account | null; signedOut: boolean } = $state({
 });
 
 export function signOut(): void {
-  window.location.assign(`/cdn-cgi/access/logout?returnTo=${encodeURIComponent(window.location.origin)}`);
+  window.location.assign('/api/access/logout');
 }
 
 /** Load the app from the network, which makes Access show its login page. */
