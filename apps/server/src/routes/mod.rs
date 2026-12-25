@@ -1,5 +1,6 @@
 /* other */
 pub mod access;
+pub mod ai;
 pub mod audio;
 pub mod data_quality;
 pub mod download;

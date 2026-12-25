@@ -31,6 +31,9 @@ tracing-subscriber = { workspace = true }
 tracing = { workspace = true }
 
 reqwest = { workspace = true }
+base64 = { workspace = true }
+rand = { workspace = true }
+sha2 = { workspace = true }
 rocket = { workspace = true }
 rocket_sync_db_pools = { version = "0.1.0", features = ["diesel_sqlite_pool"] }
 diesel = { workspace = true, features = ["sqlite", "r2d2"] }

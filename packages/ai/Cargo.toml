@@ -16,7 +16,8 @@ ollama-rs = "0.3.4"
 schemars-v1 = { package = "schemars", version = "1" }
 
 tracing = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["net", "time"] }
+reqwest = { workspace = true }
 
 async-trait = { workspace = true }
 serde = { version = "1.0.219", features = ["derive"] }

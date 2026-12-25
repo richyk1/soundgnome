@@ -78,7 +78,7 @@ pub fn curate_source_url(url: &str) -> String {
 /// `Match::None`. Returns `Ok(true)` if the title or artists actually changed,
 /// or `Ok(false)` when AI is unavailable or made no changes.
 pub async fn clean_single_track_with_ai(track: &mut Track) -> SoundomeResult<bool> {
-    let Ok(ai_client) = ai::AIClient::new() else {
+    let Ok(ai_client) = ai::automatic_client(ai::Cleanup::Unmatched).await else {
         return Ok(false);
     };
     let prompt = ai::prompts::clean_track_title_and_artist_name(true)?;
@@ -93,9 +93,13 @@ pub async fn clean_single_track_with_ai(track: &mut Track) -> SoundomeResult<boo
 
     let processed: SimplifiedTrack =
         match ai_client.generate_with_data(&prompt, input.clone()).await {
-            Ok(p) => p,
+            Ok(p) => {
+                ai::record_success();
+                p
+            }
             Err(e) => {
                 tracing::warn!("Fallback AI cleanup failed for '{}': {}", track.title, e);
+                ai::record_failure(&e);
                 return Ok(false);
             }
         };

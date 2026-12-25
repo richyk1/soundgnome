@@ -57,6 +57,7 @@ dependencies = [
  "config 0.1.0",
  "ollama-rs",
  "openrouter_api",
+ "reqwest 0.12.28",
  "schemars 0.8.22",
  "schemars 1.2.1",
  "serde",
@@ -5006,6 +5007,7 @@ name = "soundome-server"
 version = "0.4.1"
 dependencies = [
  "ai",
+ "base64 0.22.1",
  "chrono",
  "config 0.1.0",
  "database",
@@ -5017,6 +5019,7 @@ dependencies = [
  "libsqlite3-sys",
  "md5",
  "okapi",
+ "rand 0.8.5",
  "reqwest 0.12.28",
  "rocket",
  "rocket_okapi",
@@ -5024,6 +5027,7 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
+ "sha2",
  "shared",
  "tagger",
  "thiserror 2.0.18",

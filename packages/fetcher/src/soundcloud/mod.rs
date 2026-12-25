@@ -403,12 +403,10 @@ impl Soundcloud {
         tracks: &mut [&mut Track],
         mut on_batch: Option<&mut (dyn FnMut(usize, usize) + Send)>,
     ) -> SoundomeResult<()> {
-        // AI cleanup is an enhancement, never a requirement: an unconfigured or
-        // disabled backend must leave the raw SoundCloud metadata in place
-        // rather than failing the download. Only backend availability is
-        // tolerated here; a configured backend that errors mid-run still
-        // propagates, since that is a real failure the user should see.
-        let ai_client = match ai::AIClient::new() {
+        // AI cleanup is an enhancement, never a requirement: whether it is turned
+        // off, unreachable, or failing, the raw SoundCloud metadata stays in place
+        // and the download goes on. The AI page shows what went wrong.
+        let ai_client = match ai::automatic_client(ai::Cleanup::SoundCloud).await {
             Ok(client) => client,
             Err(e) => {
                 tracing::warn!(
@@ -447,10 +445,27 @@ impl Soundcloud {
                 "Sending {} tracks to AI for processing",
                 simplified_tracks.len()
             );
-            let processed_tracks = ai_client
+            let processed_tracks = match ai_client
                 .generate_with_data(&prompt, simplified_tracks.clone())
                 .await
-                .map_err(|e| Error::Internal(format!("AI processing failed: {}", e)))?;
+            {
+                Ok(processed) => {
+                    ai::record_success();
+                    processed
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "AI cleanup failed for {} track(s), keeping their original metadata: {}",
+                        simplified_tracks.len(),
+                        e
+                    );
+                    if ai::record_failure(&e) {
+                        return Ok(());
+                    }
+                    i += chunk_size;
+                    continue;
+                }
+            };
 
             tracing::info!("Processed tracks: {:#?}", processed_tracks);
 

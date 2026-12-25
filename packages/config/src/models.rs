@@ -79,6 +79,14 @@ impl Config {
             .join("lastfm_credentials.json")
     }
 
+    /// Where the AI connection set up through the UI is stored, API key included.
+    pub fn ai_settings_path(&self) -> PathBuf {
+        Path::new(&self.database.url)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("ai_settings.json")
+    }
+
     /// Where the connected Last.fm user session (session key + username) is
     /// stored. The session key does not expire, so this persists the login.
     pub fn lastfm_session_path(&self) -> PathBuf {

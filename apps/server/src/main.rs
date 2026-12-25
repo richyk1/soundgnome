@@ -502,6 +502,14 @@ fn rocket() -> _ {
                 routes::misc::get_all,
                 routes::misc::get_providers,
                 routes::misc::get_version,
+                routes::ai::get_status,
+                routes::ai::save_connection,
+                routes::ai::update_options,
+                routes::ai::remove_connection,
+                routes::ai::list_models,
+                routes::ai::get_usage,
+                routes::ai::start_openrouter,
+                routes::ai::finish_openrouter,
                 routes::data_quality::get_structural_findings,
                 routes::data_quality::get_duplicate_groups,
                 routes::data_quality::get_ignored_duplicates,
@@ -623,6 +631,7 @@ fn rocket() -> _ {
                 routes::tracks::loudness,
                 routes::library::dedupe,
                 routes::access::manage_passkeys,
+                routes::access::logout,
             ],
         )
         .mount("/", routes![routes::misc::health, routes::metrics::metrics])

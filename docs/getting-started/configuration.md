@@ -99,7 +99,7 @@ No dedicated config section. Search and download both shell out to the `yt-dlp` 
 
 ## `[ai]`
 
-AI-assisted metadata cleanup via `packages/ai`. Set `enabled = false` to skip all AI enrichment steps without removing the section.
+AI-assisted metadata cleanup via `packages/ai`. Set `enabled = false` to skip all AI enrichment steps without removing the section. A connection set up on the **AI** page of the web app takes precedence over this section.
 
 | Key | Type | Default | Description | Environment variable |
 |---|---|---|---|---|

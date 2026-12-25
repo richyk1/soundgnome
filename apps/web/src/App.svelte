@@ -11,6 +11,7 @@
   import Likes from './pages/Likes.svelte';
   import Search from './pages/Search.svelte';
   import DataQuality from './pages/DataQuality.svelte';
+  import Ai from './pages/Ai.svelte';
   import HelpModal from './lib/HelpModal.svelte';
   import ThemeModal from './lib/ThemeModal.svelte';
   import AccountModal from './lib/AccountModal.svelte';
@@ -23,6 +24,7 @@
   import { observeViewport } from './lib/viewport';
   import { observeTheme, theme, getThemeLabel, isLightTheme } from './lib/theme.svelte';
   import { access, checkAccess, signIn } from './lib/access.svelte';
+  import { returningFromOpenRouter } from './lib/ai';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
   import {
@@ -31,10 +33,10 @@
     type PlayerTrack,
     type PlayerHandle,
   } from './lib/player';
-  type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search' | 'data-quality';
+  type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search' | 'data-quality' | 'ai';
   type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
 
-  let page: Page = $state('library');
+  let page: Page = $state(returningFromOpenRouter() ? 'ai' : 'library');
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
   let themeOpen = $state(false);
@@ -160,6 +162,7 @@
     { id: 'likes', label: 'Liked', icon: 'heart' },
     { id: 'data-quality', label: 'Data Quality', icon: 'checkbox-on' },
     { id: 'tasks', label: 'Activity', icon: 'bell' },
+    { id: 'ai', label: 'AI', icon: 'sparkles' },
     { id: 'tools', label: 'Tools', icon: 'gear' },
   ];
   const mobileTabs: { id: Page; label: string; icon: string }[] = [
@@ -321,6 +324,8 @@
       <Search />
     {:else if page === 'data-quality'}
       <DataQuality />
+    {:else if page === 'ai'}
+      <Ai onNavigateLog={() => navigate('data-quality')} />
     {:else}
       <Tasks onNavigateValidations={() => navigate('validations')} />
     {/if}
@@ -383,6 +388,9 @@
     <button class="more-item" onclick={() => { navigate('tasks'); moreOpen = false; }}>
       <i class="pxi pxi-bell" aria-hidden="true"></i>Activity
       {#if activeTasksCount > 0}<span class="badge badge-live" aria-label="{activeTasksCount} running">{activeTasksCount}</span>{/if}
+    </button>
+    <button class="more-item" onclick={() => { navigate('ai'); moreOpen = false; }}>
+      <i class="pxi pxi-sparkles" aria-hidden="true"></i>AI
     </button>
     <button class="more-item" onclick={() => { navigate('tools'); moreOpen = false; }}>
       <i class="pxi pxi-gear" aria-hidden="true"></i>Tools

@@ -42,6 +42,10 @@ Enable AI cleanup if you:
 
 AI cleanup significantly reduces the number of tracks requiring manual review for SoundCloud content.
 
+## Setting it up in the app
+
+Open **AI** in the sidebar (under **More** on phones), choose a provider, and select **Test and save**. OpenRouter can be connected with one click. The connection takes effect immediately, is stored in `ai_settings.json` beside the database, and takes precedence over the configuration described below. The page also controls what AI is used for.
+
 ## Backends
 
 Two backends are supported. You can configure one or both; the `provider_order` list controls which is tried first. If the first fails (model unavailable, timeout), Soundome automatically tries the next one.
