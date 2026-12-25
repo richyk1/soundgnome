@@ -147,13 +147,9 @@ fn rocket() -> _ {
 
     tracing::info!("Starting server...");
 
-    // Mint Spotify Web API tokens from the librespot session instead of a
-    // fragile OAuth refresh token (avoids Spotify revoking it).
-    downloader::spotify::auth::register_token_minter();
-
-    // Read Liked Songs natively via the librespot session (spclient collection)
-    // instead of the throttle-prone /me/tracks Web API.
-    downloader::spotify::register_liked_provider();
+    // Wire librespot-backed Spotify providers (token minter, native Liked Songs,
+    // and native spclient catalogue reads) into `fetcher`.
+    downloader::spotify::register_providers();
 
     // Resolve (and, if configured, download) the yt-dlp binary to use.
     // This performs network I/O, so it needs a tokio runtime. `#[launch]`'s

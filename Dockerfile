@@ -22,7 +22,7 @@ FROM base AS libs
           *) echo "Unsupported architecture: $TARGETARCH" && exit 1 ;; \
         esac; \
         curl -L -f -o /yt-dlp \
-             "https://github.com/yt-dlp/yt-dlp/releases/download/2026.07.04/${YTDLP_BIN}"; \
+             "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/${YTDLP_BIN}"; \
         chmod +x /yt-dlp
 
 # ==================
@@ -52,7 +52,13 @@ FROM node-base AS web-builder
 FROM cargo-chef-base AS api-dependencies
     WORKDIR /app
 
-    COPY . .
+    COPY Cargo.toml Cargo.lock ./
+    COPY .cargo ./.cargo
+    COPY libs ./libs
+    COPY packages ./packages
+    COPY apps/server ./apps/server
+    COPY apps/cli ./apps/cli
+    COPY apps/mcp ./apps/mcp
 
     # use chef to prepare the dependency tree json
     RUN cargo chef prepare --recipe-path recipe.json
@@ -61,16 +67,25 @@ FROM cargo-chef-base AS api-dependencies
 # == api builder ===
 # ==================
 FROM cargo-chef-base AS api-builder
+    ARG CARGO_PROFILE_RELEASE_LTO=true
+    ENV CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO}
+
     WORKDIR /app
 
     RUN apk add --no-cache pkgconfig openssl-dev openssl-libs-static musl-dev
 
     # build dependencies in a separate layer to cache them
     COPY --from=api-dependencies /app/recipe.json .
-    RUN cargo chef cook --release --recipe-path recipe.json
+    RUN cargo chef cook --release --bin soundome-server --recipe-path recipe.json
 
-    # copy all the source code
-    COPY . .
+    # copy only Rust workspace source code (frontend changes won't bust this layer)
+    COPY Cargo.toml Cargo.lock ./
+    COPY .cargo ./.cargo
+    COPY libs ./libs
+    COPY packages ./packages
+    COPY apps/server ./apps/server
+    COPY apps/cli ./apps/cli
+    COPY apps/mcp ./apps/mcp
 
     # build the application
     RUN cargo build --release --bin soundome-server
@@ -99,9 +114,10 @@ FROM base AS runner
 
     # copy external tools from the libs stage (cached independently from the Rust build)
     COPY --from=libs /yt-dlp /usr/local/bin/yt-dlp
-    # ffmpeg: install from Alpine's repo (the runner is Alpine). Avoids depending
-    # on an external static-build host that blocks CI IPs.
-    RUN apk add --no-cache ffmpeg
+    # ffmpeg + nodejs: install from Alpine's repo (the runner is Alpine).
+    # nodejs provides the JavaScript runtime required by yt-dlp's EJS solver
+    # for YouTube signature / n-challenge decryption.
+    RUN apk add --no-cache ffmpeg nodejs
 
     # ensure runtime directories exist and belong to the app user.
     # note: when bind-mounted from the host, the host directory permissions take
