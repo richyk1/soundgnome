@@ -18,20 +18,6 @@ export const access: { account: Account | null; signedOut: boolean } = $state({
   signedOut: false,
 });
 
-/** Page for registering second-step devices. It only exists on the team domain,
- *  which the Access token names as its issuer. */
-export function mfaDeviceUrl(): string | null {
-  try {
-    const token = document.cookie.match(/(?:^|; )CF_Authorization=([^;]+)/)?.[1];
-    if (!token) return null;
-    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const issuer = new URL(JSON.parse(atob(payload)).iss);
-    return issuer.hostname.endsWith('.cloudflareaccess.com') ? `${issuer.origin}/AddMfaDevice` : null;
-  } catch {
-    return null;
-  }
-}
-
 export function signOut(): void {
   window.location.assign(`/cdn-cgi/access/logout?returnTo=${encodeURIComponent(window.location.origin)}`);
 }

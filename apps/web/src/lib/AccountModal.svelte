@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MANAGE_PASSKEYS_URL, access, mfaDeviceUrl, signOut } from './access.svelte';
+  import { MANAGE_PASSKEYS_URL, access, signOut } from './access.svelte';
 
   interface Props {
     open: boolean;
@@ -24,7 +24,6 @@
     onetimepin: 'an email code',
   };
   const method = $derived(access.account?.method ? METHODS[access.account.method] : undefined);
-  const mfaUrl = $derived(open ? mfaDeviceUrl() : null);
 </script>
 
 <dialog
@@ -59,16 +58,6 @@
       </span>
       <i class="pxi pxi-external-link" aria-hidden="true"></i>
     </a>
-    {#if mfaUrl}
-      <a class="row" href={mfaUrl} target="_blank" rel="noopener">
-        <i class="pxi pxi-plus" aria-hidden="true"></i>
-        <span class="row-meta">
-          <span class="row-name">Add a second step</span>
-          <span class="desc">Authenticator app, security key, or this device</span>
-        </span>
-        <i class="pxi pxi-external-link" aria-hidden="true"></i>
-      </a>
-    {/if}
 
     <button class="row" onclick={signOut}>
       <i class="pxi pxi-unlink" aria-hidden="true"></i>

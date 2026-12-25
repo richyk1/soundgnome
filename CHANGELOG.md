@@ -12,8 +12,8 @@ changed after that point.
 ### Added
 
 - Behind Cloudflare Access, an account menu shows who is signed in, links to
-  passkeys and second-step devices, and signs out. When the session ends, the
-  app goes to the login page instead of showing "Failed to fetch".
+  passkey management, and signs out. When the session ends, the app goes to the
+  login page instead of showing "Failed to fetch".
 
 ### Changed
 
