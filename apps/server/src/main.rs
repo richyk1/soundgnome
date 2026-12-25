@@ -622,6 +622,7 @@ fn rocket() -> _ {
                 routes::tracks::cover,
                 routes::tracks::loudness,
                 routes::library::dedupe,
+                routes::access::manage_passkeys,
             ],
         )
         .mount("/", routes![routes::misc::health, routes::metrics::metrics])

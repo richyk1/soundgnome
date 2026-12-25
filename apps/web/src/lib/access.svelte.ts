@@ -11,7 +11,7 @@ export interface Account {
 const PROBE = '/cdn-cgi/access/get-identity';
 const RELOADED_AT = 'soundome:access-reload';
 
-export const MANAGE_PASSKEYS_URL = '/cdn-cgi/access/passkeys/manage';
+export const MANAGE_PASSKEYS_URL = '/api/access/passkeys';
 
 export const access: { account: Account | null; signedOut: boolean } = $state({
   account: null,
