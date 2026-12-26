@@ -41,7 +41,7 @@ A Spotify-sourced track is downloaded straight from Spotify as Ogg Vorbis (320 k
 
 ### Liked Songs
 
-Click **Sync my Liked Songs** on the Spotify card (or submit `https://open.spotify.com/collection/tracks`). Soundome creates a Liked Songs playlist and downloads every liked track not already in your library, as a background task you can follow on the **Tasks** page.
+Turn on **Spotify Liked Songs** under **Playlists** (or submit `https://open.spotify.com/collection/tracks`). Soundome creates a Liked Songs playlist and downloads every liked track not already in your library, as a background task you can follow on the **Tasks** page.
 
 ### Metadata enrichment (tagger)
 

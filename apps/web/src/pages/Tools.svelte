@@ -13,7 +13,7 @@
     getSyncSettings, updateSyncSettings, triggerAllSyncSchedules,
     getYoutubeMusicStatus, disconnectYoutubeMusic,
     getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
-    getSpotifyAudioStatus, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, downloadUrl, embedArtwork, backfillFingerprints } from '../lib/api';
+    getSpotifyAudioStatus, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, embedArtwork, backfillFingerprints } from '../lib/api';
   import type { StorageStatsDto, SyncScheduleDto, SyncSettingsDto, SoundcloudStatusDto, SpotifyAudioStatusDto } from '../lib/api';
   import { getLastfmStatus, setLastfmCredentials, lastfmLogin, lastfmComplete, disconnectLastfm, type LastfmStatusDto } from '../lib/api';
   import { isScrobbleEnabled, setScrobbleEnabled, refreshStatus as refreshScrobbler } from '../lib/scrobbler';
@@ -283,7 +283,6 @@
   let scToken = $state('');
   let scPending = $state(false);
   let scError: string | null = $state(null);
-  let scSuccess: string | null = $state(null);
 
   async function loadSoundcloud() {
     try {
@@ -301,7 +300,6 @@
     if (!token || scPending) return;
     scPending = true;
     scError = null;
-    scSuccess = null;
     try {
       scStatus = await connectSoundcloud(token);
       scToken = '';
@@ -313,19 +311,8 @@
   }
 
   async function handleDisconnect() {
-    scSuccess = null;
     scStatus = await disconnectSoundcloud();
     scToken = '';
-  }
-
-  // SoundCloud's own likes URL. The backend recognises it and routes it
-  // through the normal playlist sync, so this reuses the download endpoint.
-  const SOUNDCLOUD_LIKES_URL = 'https://soundcloud.com/you/likes';
-
-  async function handleSyncLikes() {
-    scSuccess = null;
-    await downloadUrl(SOUNDCLOUD_LIKES_URL);
-    scSuccess = 'Sync started. Follow it in Activity.';
   }
 
   // ── YouTube Music ───────────────────────────────────────────────────────────
@@ -349,7 +336,6 @@
   let spaLoading = $state(true);
   let spaPending = $state(false);
   let spaError: string | null = $state(null);
-  let spaSuccess: string | null = $state(null);
   let spaAuthorizing = $state(false);
   let spaRedirectUrl = $state('');
 
@@ -363,10 +349,7 @@
     }
   }
 
-  const SPOTIFY_LIKED_URL = 'https://open.spotify.com/collection/tracks';
-
   async function handleSpotifyAudioConnect() {
-    spaSuccess = null;
     const authorizeUrl = await connectSpotifyAudio();
     window.open(authorizeUrl, '_blank', 'noopener');
     spaAuthorizing = true;
@@ -376,7 +359,6 @@
     if (spaPending || !spaRedirectUrl.trim()) return;
     spaPending = true;
     spaError = null;
-    spaSuccess = null;
     try {
       spaStatus = await completeSpotifyAudio(spaRedirectUrl.trim());
       spaAuthorizing = false;
@@ -388,14 +370,7 @@
     }
   }
 
-  async function handleSpotifyAudioSyncLikes() {
-    spaSuccess = null;
-    await downloadUrl(SPOTIFY_LIKED_URL);
-    spaSuccess = 'Sync started. Follow it in Activity.';
-  }
-
   async function handleSpotifyAudioDisconnect() {
-    spaSuccess = null;
     spaStatus = await disconnectSpotifyAudio();
   }
 
@@ -839,7 +814,6 @@
           </div>
           {#if scStatus?.connected}
             <div class="provider-actions">
-              <StatefulButton label="Sync my likes" variant="ghost" action={handleSyncLikes} onError={(m) => (scError = m)} />
               <StatefulButton label="Disconnect" variant="ghost" action={handleDisconnect} onError={(m) => (scError = m)} />
             </div>
           {/if}
@@ -850,9 +824,6 @@
             <i class="pxi pxi-square-alert" aria-hidden="true"></i>
             <div class="callout-body"><span>{scError}</span></div>
           </div>
-        {/if}
-        {#if scSuccess}
-          <p class="note" role="status">{scSuccess}</p>
         {/if}
 
         {#if !scLoading && !scStatus?.connected}
@@ -937,7 +908,6 @@
           </div>
           {#if spaStatus?.connected}
             <div class="provider-actions">
-              <StatefulButton label="Sync my Liked Songs" variant="ghost" action={handleSpotifyAudioSyncLikes} onError={(m) => (spaError = m)} />
               <StatefulButton label="Disconnect" variant="ghost" action={handleSpotifyAudioDisconnect} onError={(m) => (spaError = m)} />
             </div>
           {/if}
@@ -948,9 +918,6 @@
             <i class="pxi pxi-square-alert" aria-hidden="true"></i>
             <div class="callout-body"><span>{spaError}</span></div>
           </div>
-        {/if}
-        {#if spaSuccess}
-          <p class="note" role="status">{spaSuccess}</p>
         {/if}
 
         {#if !spaLoading && !spaStatus?.connected}

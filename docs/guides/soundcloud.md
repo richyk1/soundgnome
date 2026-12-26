@@ -96,7 +96,7 @@ The connection state is re-verified on each visit to the Providers tab. If you l
 
 ## Syncing your likes
 
-Once connected, **Tools**, then **Providers**, offers **Sync my likes**. The same thing happens if you paste `https://soundcloud.com/you/likes` into the Download box.
+Once connected, turn on **SoundCloud Likes** under **Playlists**. The same thing happens if you paste `https://soundcloud.com/you/likes` into the Download box.
 
 Your likes are treated as a playlist named `SoundCloud Likes`. That is not cosmetic: it means the whole existing pipeline applies unchanged. The sync runs as a background task with live progress, ordering is preserved, the playlist is exported to M3U8 like any other, and you can put it on a schedule from the Sync tab to keep it current.
 
@@ -113,7 +113,7 @@ The **Likes** page lists everything you have liked without downloading or persis
 
 Preview audio comes straight from SoundCloud's 128 kbps progressive stream, not from your library. The server only resolves a short-lived signed CDN URL and the browser plays it directly, so no audio passes through Soundome. Those URLs expire, and the player silently re-resolves once before reporting a failure.
 
-Downloading from a row does not interrupt playback, so you can keep listening while tracks queue up. Use **Sync my likes** on the Providers tab instead when you want all of them.
+Downloading from a row does not interrupt playback, so you can keep listening while tracks queue up. Turn on **SoundCloud Likes** under **Playlists** instead when you want all of them.
 
 ## DRM-protected tracks
 
