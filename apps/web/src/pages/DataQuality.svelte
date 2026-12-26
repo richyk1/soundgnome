@@ -100,13 +100,14 @@
   function keydown(event: KeyboardEvent) {
     if (event.metaKey || event.altKey || editing) return;
     const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, dialog, [role="slider"], [contenteditable]')) return;
+    // Everywhere but in a text field: the arrows swipe, even after a click in the player.
+    if (target.closest('input:not([type="range"]), textarea, select, dialog, [contenteditable]')) return;
     const key = event.key.toLowerCase();
     if (event.ctrlKey && key !== 'z') return;
     const track = heard(top);
     const run =
       key === 'z' ? () => deck.undo()
-        : deck.finished ? undefined
+        : deck.finished ? (key === 'enter' && deck.cards.length > 0 && !target.closest('button, a') ? () => deck.nextRound() : undefined)
           : key === 'arrowright' ? () => answer('yes')
             : key === 'arrowleft' ? () => answer('no')
               : key === 'arrowdown' ? () => answer('later')
@@ -116,6 +117,8 @@
     if (!run) return;
     event.preventDefault();
     event.stopPropagation();
+    // What was clicked last would show a focus ring at the first key.
+    if (key.startsWith('arrow')) (document.activeElement as HTMLElement | null)?.blur();
     if (!event.repeat) run();
   }
 
@@ -128,17 +131,14 @@
 
 <svelte:document onkeydowncapture={keydown} />
 
-<div class="page" class:playing={!deck.finished}>
+<!-- Clicking here never takes the keyboard from the cards; tabbing still does. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="page" class:playing={!deck.finished} onmousedown={(e) => e.preventDefault()}>
   <header>
     <h1>Data quality</h1>
-    {#if !deck.loading && deck.left > 0}<p class="left"><span class="num" use:roll={deck.left}>{n(deck.left)}</span> left</p>{/if}
+    {#if deck.started}<p class="left" role="status"><a href="#tasks/{deck.started.taskId}">Adding {n(deck.started.count)} matches</a></p>
+    {:else if !deck.loading && deck.left > 0}<p class="left"><span class="num" use:roll={deck.left}>{n(deck.left)}</span> left</p>{/if}
   </header>
-
-  {#if deck.started}
-    <p class="auto" role="status">Adding {n(deck.started.count)} matches. <a href="#tasks/{deck.started.taskId}">See them in Activity</a></p>
-  {:else if deck.auto !== null}
-    <p class="auto">Matches from {Math.round(deck.auto * 100)}% up are added for you. <a href="#tools/checks">Change</a></p>
-  {/if}
 
   {#if deck.failed}
     <p class="failed" role="alert">{deck.failed}</p>
@@ -156,11 +156,11 @@
           </li>
         {/each}
       </ul>
+      {#if deck.auto !== null}<p class="sub">Matches from {Math.round(deck.auto * 100)}% up are added for you. <a href="#tools/checks">Change</a></p>{/if}
       <div class="end-actions">
         {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={() => deck.undo()}>Undo last</button>{/if}
         {#if deck.cards.length > 0}
-          <!-- svelte-ignore a11y_autofocus -->
-          <button type="button" class="btn-primary" autofocus onclick={() => deck.nextRound()}>Next {ROUND}</button>
+          <button type="button" class="btn-primary" title="Next round (Enter)" onclick={() => deck.nextRound()}>Next {ROUND}</button>
         {:else if deck.aside > 0}
           <button type="button" class="btn-primary" onclick={() => void deck.restart()}>Go through the {n(deck.aside)} set aside</button>
         {/if}
@@ -244,15 +244,13 @@
     /* Centred on the window, like the player under it, as far as the space allows. */
     padding-right: clamp(var(--space-page), 100% - 420px - var(--space-page), var(--sidebar-width) + var(--space-page)); }
   .page.playing { flex: 1 0 auto; height: 0; min-height: 500px; }
-  header, .game, .end, .auto, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
+  header, .game, .end, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
   .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
   h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.05; letter-spacing: -0.035em; }
   .left { margin: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .num { display: inline-block; }
-  .auto { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--muted); }
-  .auto a { color: var(--accent); }
-  .auto + .failed { margin-top: 0; }
+  .left a, .sub a { color: var(--accent); }
   .failed { margin-bottom: 12px; font-size: 13px; line-height: 1.45; color: var(--error); }
 
   .round { display: flex; gap: 3px; margin-bottom: 16px; }
