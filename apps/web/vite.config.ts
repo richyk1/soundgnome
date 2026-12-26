@@ -101,6 +101,8 @@ export default defineConfig({
   },
   server: {
     host: '0.0.0.0',
+    // The name the home server has on its private network.
+    allowedHosts: ['worker'],
     proxy: {
       // Override when the API runs elsewhere or on another port:
       // SOUNDOME_API_URL=http://localhost:8100

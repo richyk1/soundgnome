@@ -33,19 +33,18 @@ pnpm --silent --filter @soundome/web build --outDir "$NEW_WEB" --emptyOutDir --l
 
 echo "Building server"
 # Published builds keep full LTO from Cargo.toml. It costs minutes per build, so
-# local deploys turn it off and compile incrementally.
-# The fastest linker installed wins. GCC has no -fuse-ld=wild, so wild is found as
-# `ld` in its own folder.
-if [ -x "$HOME/.local/lib/wild/ld" ]; then
-  export RUSTFLAGS="${RUSTFLAGS:-} -C linker-features=-lld -C link-arg=-B$HOME/.local/lib/wild"
-elif command -v mold >/dev/null; then
-  export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-fuse-ld=mold"
+# local deploys turn it off.
+export CARGO_TARGET_DIR="$BUILD" CARGO_PROFILE_RELEASE_LTO=off
+if [ -f "$HOME/.forge/env" ]; then . "$HOME/.forge/env"; fi
+if command -v forge >/dev/null; then
+  FORGE_LTO=0 forge build --quiet --release -p soundome-server
+else
+  if command -v mold >/dev/null; then
+    export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-fuse-ld=mold"
+  fi
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 CARGO_PROFILE_RELEASE_INCREMENTAL=true \
+    cargo build --quiet --release -p soundome-server
 fi
-CARGO_TARGET_DIR="$BUILD" \
-CARGO_PROFILE_RELEASE_LTO=off \
-CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
-CARGO_PROFILE_RELEASE_INCREMENTAL=true \
-  cargo build --quiet --release -p soundome-server
 
 counts() { curl -sf -m 20 "$URL/api/library/counts"; }
 
