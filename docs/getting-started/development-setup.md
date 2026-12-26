@@ -59,6 +59,16 @@ pnpm web:check
 pnpm web:build
 ```
 
+## Deploy to this machine
+
+```bash
+pnpm ship
+```
+
+Builds this checkout and puts it live when Soundgnome runs from it as a systemd user service. It backs up first, checks the result, and restores the previous version, database included, if a check fails. The server restarts only when its code changed, and never while a task is running. The last five backups are kept.
+
+The defaults are the `soundgnome-server` service, `http://localhost:8100`, and `~/backups`. Override them with `SOUNDOME_SERVICE`, `SOUNDOME_URL`, and `SOUNDOME_BACKUPS`.
+
 ## Working notes
 
 - The CLI crate exists but is still minimal.

@@ -18,6 +18,8 @@ changed after that point.
   OpenAI-style server or Ollama. Connections are tested before they are saved and
   apply without a restart. The API key stays on the server. Choose what AI is
   used for, and see this month's OpenRouter spend.
+- `pnpm ship` builds the checkout and deploys it to the local systemd service, with
+  a backup and automatic rollback.
 
 ### Changed
 
