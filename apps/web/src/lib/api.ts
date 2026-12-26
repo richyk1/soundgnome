@@ -62,15 +62,16 @@ const BASE = '/api';
 export async function getPendingPage(params: {
   group: ReviewGroup;
   search?: string;
-  offset: number;
+  /** Last id of the page before. */
+  after?: number;
   limit: number;
 }): Promise<PendingPageDto> {
   const query = new URLSearchParams({
     group: params.group,
-    offset: String(params.offset),
     limit: String(params.limit),
   });
   if (params.search) query.set('search', params.search);
+  if (params.after !== undefined) query.set('after', String(params.after));
   const res = await fetch(`${BASE}/validations/page?${query}`);
   if (!res.ok) throw new Error(`Failed to fetch tracks to review: ${res.statusText}`);
   return res.json();

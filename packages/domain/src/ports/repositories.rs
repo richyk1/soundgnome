@@ -132,6 +132,7 @@ pub enum ReviewGroup {
 }
 
 impl ReviewGroup {
+    pub const PARTIAL_MATCH: &'static str = "metadata_partial_match";
     pub const NO_MATCH: &'static str = "metadata_no_match";
     pub const BLOCKED: &'static str = "soundcloud_drm_protected";
 
@@ -168,15 +169,21 @@ pub trait TrackRepository: Send + Sync {
 
     fn get_recent(&self, conn: &mut SqliteConnection, limit: i64) -> SoundomeResult<Vec<Track>>;
     fn get_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>>;
-    /// Pending tracks of one group, oldest first. `search` matches title, artist, or album.
+    /// Pending tracks of one group, oldest first, starting after the id `after`: unlike
+    /// an offset, that skips nothing when tracks leave or join the group in between.
+    /// `search` matches title, artist, or album. `total` ignores `after`.
     fn get_pending_page(
         &self,
         conn: &mut SqliteConnection,
         group: ReviewGroup,
         search: Option<&str>,
-        offset: i64,
+        after: Option<i32>,
         limit: i64,
     ) -> SoundomeResult<Page<Track>>;
+    /// Move a track from the "no match" group to the possible matches. Does nothing
+    /// if it was dealt with in the meantime.
+    fn promote_to_possible_match(&self, conn: &mut SqliteConnection, id: i32)
+        -> SoundomeResult<()>;
     /// Number of pending tracks per `validation_reason`.
     fn count_pending_by_reason(
         &self,
@@ -583,6 +590,8 @@ pub trait MatchCacheRepository: Send + Sync {
     ) -> SoundomeResult<Vec<MatchCacheEntry>>;
     fn save(&self, conn: &mut SqliteConnection, entry: &MatchCacheEntry) -> SoundomeResult<()>;
     fn delete(&self, conn: &mut SqliteConnection, track_ids: &[i32]) -> SoundomeResult<()>;
+    /// Number of tracks in the "no match" group without an entry.
+    fn count_unchecked_no_match(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
     /// Delete the entries of tracks that no longer await validation.
     fn delete_resolved(&self, conn: &mut SqliteConnection) -> SoundomeResult<usize>;
 }

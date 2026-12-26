@@ -84,6 +84,8 @@ export interface PendingPageDto {
   items: PendingValidationDto[];
   total: number;
   counts: Record<ReviewGroup, number>;
+  /** Tracks in `no_match` the server is still checking again. */
+  rechecking: number;
 }
 
 export type TaskStatus = 'Pending' | 'Running' | 'Completed' | 'Failed' | 'Cancelled' | 'Cancelling';

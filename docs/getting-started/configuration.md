@@ -139,6 +139,7 @@ Controls which metadata providers are used when enriching and tagging audio file
 |---|---|---|---|---|
 | `tagger.metadata_providers` | string array | `["musicbrainz", "bandcamp", "spotify"]` | Ordered list of metadata providers used during download-based enrichment. Tried in order; first successful result is used. Supported values: `"musicbrainz"`, `"bandcamp"`, `"spotify"`. | `SOUNDOME__TAGGER__METADATA_PROVIDERS` |
 | `tagger.ingest_metadata_providers` | string array | `["spotify", "musicbrainz", "bandcamp"]` | Provider order used specifically for local-file ingest. Spotify is placed first because it provides richer metadata (cover art, ISRC, track number) and avoids false-match issues that MusicBrainz can exhibit with tracks from the same album. | `SOUNDOME__TAGGER__INGEST_METADATA_PROVIDERS` |
+| `tagger.acoustid_api_key` | string | — | Recognizes tracks by how they sound, for those a search by artist and title doesn't find. Use the **application** key from [acoustid.org/my-applications](https://acoustid.org/my-applications); the user key shown after signing in is rejected. | `SOUNDOME__TAGGER__ACOUSTID_API_KEY` |
 
 ---
 

@@ -6,19 +6,27 @@
 //! serves the tracks on the user's screen, so those never wait behind the rest.
 //! Neither holds a pooled database connection while waiting on the network.
 //!
+//! Tracks filed as "no match" are checked after the possible matches, by their
+//! audio only: that is quick, and a search by name already came up empty. Those
+//! recognized move to the possible matches.
+//!
 //! Only complete answers are saved. If a provider failed, "nothing found" could
 //! be wrong, so the track is tried again later.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
 use config::Config;
 use diesel::{connection::SimpleConnection, SqliteConnection};
-use domain::services::{download_service::MatchCandidate, ServiceLayer};
+use domain::{
+    ports::repositories::ReviewGroup,
+    services::{download_service::MatchCandidate, match_service, ServiceLayer},
+};
 use shared::{models::Track, types::SoundomeResult};
+use tagger::enricher::CandidateSearch;
 use tokio::sync::Notify;
 
 /// How long a request for visible tracks counts. The page repeats it while it
@@ -30,6 +38,8 @@ const RETRY_QUEUE: Duration = Duration::from_secs(5 * 60);
 /// Failed lookups in a row before the queue takes a break.
 const MAX_FAILURES: u32 = 5;
 const IDLE: Duration = Duration::from_secs(30);
+/// How long the list of tracks to check again is used before it is read anew.
+const RECHECK_LIST_FOR: Duration = Duration::from_secs(10 * 60);
 
 struct Failed {
     at: Instant,
@@ -52,6 +62,15 @@ impl State {
 
     fn wanted_now(&self) -> bool {
         !self.wanted.is_empty() && self.wanted_at.is_some_and(|at| at.elapsed() < WANTED_FOR)
+    }
+
+    /// Whether a visible track is being looked up or could be right now.
+    fn serving_visible(&self) -> bool {
+        self.wanted_now()
+            && self
+                .wanted
+                .iter()
+                .any(|id| self.running.contains(id) || self.is_due(*id, RETRY_WANTED))
     }
 }
 
@@ -145,7 +164,8 @@ impl MatchLookup {
             };
             match services.track_service.get_by_id(conn, id) {
                 Ok(track) => {
-                    self.look_up(conn, services, &track).await;
+                    let search = match_service::search(&track).await;
+                    self.finish(conn, services, &track, search);
                 }
                 // Removed since it was requested.
                 Err(_) => {
@@ -158,10 +178,18 @@ impl MatchLookup {
     async fn serve_queue(&self, services: &ServiceLayer) {
         let conn = &mut connect();
         let mut failures = 0;
+        let mut recheck = Recheck::default();
         loop {
-            match self.take_queued(conn, services) {
+            match self.take_queued(conn, services, &mut recheck) {
                 Ok(Some(track)) => {
-                    if self.look_up(conn, services, &track).await {
+                    let by_sound =
+                        track.validation_reason.as_deref() == Some(ReviewGroup::NO_MATCH);
+                    let search = if by_sound {
+                        match_service::search_by_sound(&track).await
+                    } else {
+                        match_service::search(&track).await
+                    };
+                    if self.finish(conn, services, &track, search) {
                         failures = 0;
                     } else {
                         failures += 1;
@@ -187,39 +215,70 @@ impl MatchLookup {
         &self,
         conn: &mut SqliteConnection,
         services: &ServiceLayer,
+        recheck: &mut Recheck,
     ) -> SoundomeResult<Option<Track>> {
-        if self.state().wanted_now() || tasks_active(conn, services)? {
+        if self.state().serving_visible() || tasks_active(conn, services)? {
             return Ok(None);
         }
-        let unsaved = services.match_service.unsaved(conn)?;
-        let mut state = self.state();
-        if unsaved.is_empty() {
-            state.failed.clear();
-            drop(state);
+        if recheck.no_possible_at.is_none_or(|at| at.elapsed() >= IDLE) {
+            let possible = services
+                .match_service
+                .unsaved(conn, ReviewGroup::Possible)?;
+            if let Some(track) = possible.into_iter().find(|t| self.take(t, RETRY_QUEUE)) {
+                return Ok(Some(track));
+            }
+            recheck.no_possible_at = Some(Instant::now());
+        }
+
+        if !tagger::enricher::recognizes_sound() {
+            return Ok(None);
+        }
+        if recheck
+            .read_at
+            .is_none_or(|at| at.elapsed() >= RECHECK_LIST_FOR)
+        {
             services.match_service.forget_resolved(conn)?;
-            return Ok(None);
+            recheck.ids = services
+                .match_service
+                .unsaved(conn, ReviewGroup::NoMatch)?
+                .iter()
+                .filter_map(|t| t.id)
+                .collect();
+            recheck.read_at = Some(Instant::now());
         }
-        let next = unsaved
-            .into_iter()
-            .find(|t| t.id.is_some_and(|id| state.is_due(id, RETRY_QUEUE)));
-        if let Some(id) = next.as_ref().and_then(|t| t.id) {
-            state.running.insert(id);
+        while let Some(id) = recheck.ids.pop_front() {
+            // Dealt with, or removed, since the list was read.
+            let Ok(track) = services.track_service.get_by_id(conn, id) else {
+                continue;
+            };
+            let waiting = track.needs_validation
+                && track.validation_reason.as_deref() == Some(ReviewGroup::NO_MATCH);
+            if waiting && self.take(&track, RETRY_QUEUE) {
+                return Ok(Some(track));
+            }
         }
-        Ok(next)
+        Ok(None)
     }
 
-    /// Returns whether every provider answered.
-    async fn look_up(
+    /// Claim a track, unless it is being looked up or failed too recently.
+    fn take(&self, track: &Track, pause: Duration) -> bool {
+        let mut state = self.state();
+        match track.id {
+            Some(id) if state.is_due(id, pause) => state.running.insert(id),
+            _ => false,
+        }
+    }
+
+    /// Save a finished lookup. Returns whether every provider answered.
+    fn finish(
         &self,
         conn: &mut SqliteConnection,
         services: &ServiceLayer,
         track: &Track,
+        search: CandidateSearch,
     ) -> bool {
-        let search = tagger::enricher::get_candidates_for_track(track).await;
         let saved = search.complete
-            && services
-                .match_service
-                .save(conn, track, &search.candidates)
+            && store(conn, services, track, &search.candidates)
                 .inspect_err(|e| tracing::warn!("Match lookup: could not save matches: {e}"))
                 .is_ok();
 
@@ -241,6 +300,30 @@ impl MatchLookup {
         }
         saved
     }
+}
+
+/// Tracks filed as "no match" still to be checked again. There can be thousands,
+/// so the list is kept instead of read for every lookup.
+#[derive(Default)]
+struct Recheck {
+    ids: VecDeque<i32>,
+    read_at: Option<Instant>,
+    /// When no possible match was left to look up. They go first, but checking for
+    /// new ones before every track would mean reading them all each time.
+    no_possible_at: Option<Instant>,
+}
+
+fn store(
+    conn: &mut SqliteConnection,
+    services: &ServiceLayer,
+    track: &Track,
+    candidates: &[MatchCandidate],
+) -> SoundomeResult<()> {
+    // First, so that failing to save only means looking the track up once more.
+    if let (Some(id), false) = (track.id, candidates.is_empty()) {
+        services.match_service.promote(conn, id)?;
+    }
+    services.match_service.save(conn, track, candidates)
 }
 
 fn tasks_active(conn: &mut SqliteConnection, services: &ServiceLayer) -> SoundomeResult<bool> {

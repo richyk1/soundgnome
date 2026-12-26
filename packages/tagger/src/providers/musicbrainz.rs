@@ -157,12 +157,13 @@ impl MusicBrainz {
         }
     }
 
-    /// Fetch a specific MusicBrainz recording by MBID (used e.g. after AcoustID lookup).
+    /// Fetch a specific MusicBrainz recording by MBID (used e.g. after AcoustID
+    /// lookup). `None` when it doesn't exist.
     pub async fn fetch_recording_by_id(
         &self,
         mbid: &str,
         preferred_album: Option<&str>,
-    ) -> Option<Track> {
+    ) -> SoundomeResult<Option<Track>> {
         let client = mb_client();
         for attempt in 1..=MB_MAX_ATTEMPTS {
             throttle_musicbrainz().await;
@@ -177,7 +178,8 @@ impl MusicBrainz {
                 .execute_with_client(client)
                 .await;
             match res {
-                Ok(recording) => return Some(convert_to_track(&recording, preferred_album)),
+                Ok(recording) => return Ok(Some(convert_to_track(&recording, preferred_album))),
+                Err(musicbrainz_rs::Error::NotFound(_)) => return Ok(None),
                 Err(err) if attempt < MB_MAX_ATTEMPTS => {
                     let wait_ms = MB_RETRY_BACKOFF_MS[attempt - 1];
                     tracing::warn!(
@@ -189,11 +191,11 @@ impl MusicBrainz {
                     tracing::warn!(
                         "MusicBrainz fetch for {mbid} failed after {MB_MAX_ATTEMPTS} attempts: {err}"
                     );
-                    return None;
+                    return Err(Error::Network(err.to_string()));
                 }
             }
         }
-        None
+        Ok(None)
     }
 }
 

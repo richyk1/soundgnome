@@ -32,6 +32,11 @@ changed after that point.
   suggested match would change before you accept it. **Ingest** is now **Add music**.
 - Review loads its list in pages, and suggested matches are looked up in the
   background and saved instead of on every visit. Tracks on screen go first.
+- Tracks filed as **No match** are checked in the background by how they sound
+  (needs a free AcoustID key), so a messy title no longer matters. Those
+  recognized move to **Possible match**; nothing is added to the library by itself.
+- Lookups by sound pick the recording named like the track instead of the first one
+  listed, and only file a new track without asking when the names agree.
 - The sync schedule is set in words (every day, every few hours, every week); a
   custom cron expression still works.
 - Synced with Soundome's `develop` branch (after `v0.4.1`): scheduled sync for

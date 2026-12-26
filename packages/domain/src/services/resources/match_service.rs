@@ -5,15 +5,58 @@ use std::{collections::HashMap, sync::Arc};
 use diesel::SqliteConnection;
 use sha2::{Digest, Sha256};
 use shared::{models::Track, types::SoundomeResult};
-use tagger::enricher::{self, MatchCandidate};
+use tagger::enricher::{self, CandidateSearch, MatchCandidate};
 
-use crate::ports::repositories::{
-    MatchCacheEntry, MatchCacheRepository, ReviewGroup, TrackRepository,
+use crate::{
+    ports::repositories::{MatchCacheEntry, MatchCacheRepository, ReviewGroup, TrackRepository},
+    services::download_service::stored_fingerprint,
 };
 
 pub struct MatchService {
     match_repo: Arc<dyn MatchCacheRepository>,
     track_repo: Arc<dyn TrackRepository>,
+}
+
+/// Search for a track by its audio. Finds nothing without a fingerprint or an
+/// AcoustID key.
+pub async fn search_by_sound(track: &Track) -> CandidateSearch {
+    let fingerprint = enricher::recognizes_sound()
+        .then(|| stored_fingerprint(track))
+        .flatten();
+    let duration = track
+        .duration
+        .or_else(|| Track::probe_audio_duration(track.file_path.as_deref()?));
+    match (fingerprint, duration) {
+        (Some(fingerprint), Some(duration)) => {
+            enricher::get_candidates_by_sound(&fingerprint, duration, track).await
+        }
+        _ => CandidateSearch {
+            candidates: Vec::new(),
+            complete: true,
+        },
+    }
+}
+
+/// Search for a track by its audio and by its artist and title.
+pub async fn search(track: &Track) -> CandidateSearch {
+    let by_sound = search_by_sound(track).await;
+    let by_name = enricher::get_candidates_for_track(track).await;
+
+    let mut candidates = by_sound.candidates;
+    let recording =
+        |c: &MatchCandidate| c.track.get_metadata().and_then(|r| r.external_url.clone());
+    let heard = candidates.first().and_then(recording);
+    candidates.extend(
+        by_name
+            .candidates
+            .into_iter()
+            .filter(|c| heard.is_none() || recording(c) != heard),
+    );
+    candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+    CandidateSearch {
+        candidates,
+        complete: by_sound.complete && by_name.complete,
+    }
 }
 
 /// Fingerprint of everything a lookup's result depends on: what is searched for
@@ -30,6 +73,7 @@ fn lookup_key(track: &Track) -> SoundomeResult<String> {
         track.duration,
         track.track_number,
         enricher::provider_names(),
+        enricher::recognizes_sound(),
     ))?;
     Ok(format!("{:x}", Sha256::digest(inputs)))
 }
@@ -100,13 +144,35 @@ impl MatchService {
         self.match_repo.delete_resolved(conn)
     }
 
-    /// Tracks in Review that would show a match but have none saved.
-    pub fn unsaved(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>> {
+    /// A lookup found matches for a track that had none.
+    pub fn promote(&self, conn: &mut SqliteConnection, track_id: i32) -> SoundomeResult<()> {
+        self.track_repo.promote_to_possible_match(conn, track_id)
+    }
+
+    /// Number of tracks filed as "no match" that are still to be checked by sound.
+    pub fn count_unchecked(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
+        if !enricher::recognizes_sound() {
+            return Ok(0);
+        }
+        self.match_repo.count_unchecked_no_match(conn)
+    }
+
+    /// Tracks of a group with no saved result, among those a lookup is useful for.
+    pub fn unsaved(
+        &self,
+        conn: &mut SqliteConnection,
+        group: ReviewGroup,
+    ) -> SoundomeResult<Vec<Track>> {
         let mut tracks = self
             .track_repo
-            .get_pending_page(conn, ReviewGroup::Possible, None, 0, i64::MAX)?
+            .get_pending_page(conn, group, None, None, i64::MAX)?
             .items;
-        tracks.retain(|t| t.validation_reason.as_deref() == Some("metadata_partial_match"));
+        tracks.retain(|t| {
+            matches!(
+                t.validation_reason.as_deref(),
+                Some(ReviewGroup::PARTIAL_MATCH | ReviewGroup::NO_MATCH)
+            )
+        });
         let saved = self.saved(conn, &tracks)?;
         tracks.retain(|t| t.id.is_some_and(|id| !saved.contains_key(&id)));
         Ok(tracks)

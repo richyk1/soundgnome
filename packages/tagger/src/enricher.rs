@@ -140,6 +140,39 @@ pub async fn lookup_by_fingerprint(
     Match::Exact(exact)
 }
 
+/// Whether tracks can be recognized by their audio.
+pub fn recognizes_sound() -> bool {
+    providers::acoustid::is_enabled()
+}
+
+/// Candidates found by the audio itself, whatever the track is called.
+pub async fn get_candidates_by_sound(
+    raw_fp: &[u32],
+    duration_secs: i32,
+    track: &Track,
+) -> CandidateSearch {
+    match providers::acoustid::candidate_by_sound(raw_fp, duration_secs, track).await {
+        Ok(found) => CandidateSearch {
+            candidates: found
+                .into_iter()
+                .map(|(track, score)| MatchCandidate {
+                    track,
+                    score,
+                    provider: "acoustid".to_string(),
+                })
+                .collect(),
+            complete: true,
+        },
+        Err(e) => {
+            tracing::warn!("Could not look up {:?} by sound: {e}", track.title);
+            CandidateSearch {
+                candidates: Vec::new(),
+                complete: false,
+            }
+        }
+    }
+}
+
 /// Minimum score for each partial candidate to qualify for cross-provider consensus.
 const CONSENSUS_PARTIAL_MIN_SCORE: f64 = 0.72;
 /// Minimum agreement score between two independent providers to promote a consensus match.

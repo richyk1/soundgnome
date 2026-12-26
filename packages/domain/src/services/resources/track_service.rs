@@ -247,11 +247,11 @@ impl TrackService {
         conn: &mut SqliteConnection,
         group: ReviewGroup,
         search: Option<&str>,
-        offset: i64,
+        after: Option<i32>,
         limit: i64,
     ) -> SoundomeResult<Page<Track>> {
         self.track_repo
-            .get_pending_page(conn, group, search, offset, limit)
+            .get_pending_page(conn, group, search, after, limit)
     }
 
     pub fn count_pending_by_reason(

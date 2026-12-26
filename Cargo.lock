@@ -5454,6 +5454,7 @@ dependencies = [
  "musicbrainz_rs",
  "rusty-chromaprint",
  "serde",
+ "serde_json",
  "shared",
  "tokio",
  "tracing",

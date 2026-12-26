@@ -24,4 +24,5 @@ bandcamp = "0.3.4"
 image = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 lofty = { workspace = true }

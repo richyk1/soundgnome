@@ -278,6 +278,10 @@
   function providerName(p: string): string {
     return platformLabel(p.replace(/_/g, ''));
   }
+  function sureness(c: MatchCandidateDto): string {
+    const sure = `${Math.round(c.score * 100)}% sure`;
+    return c.provider === 'acoustid' ? `${sure} by sound` : sure;
+  }
   function providerUrl(c: MatchCandidateDto): string | null {
     return c.references.find((r) => r.ref_type === 'Provider' && r.external_url)?.external_url ?? null;
   }
@@ -517,7 +521,7 @@
               <p class="m-head">
                 {isDrmProtected ? 'Best YouTube version' : 'Suggested match'}
                 {#if !isDrmProtected}
-                  <span class="score">{Math.round(topMatch.score * 100)}% sure</span>
+                  <span class="score">{sureness(topMatch)}</span>
                 {:else if topMatch.provider}
                   <span class="score">{providerName(topMatch.provider)}</span>
                 {/if}
@@ -546,7 +550,7 @@
           {#each otherMatches as candidate, i (i + candidate.title + candidate.provider + candidate.score)}
             <li class="other">
               <div class="other-main">
-                {@render matchBody(candidate, isDrmProtected ? providerName(candidate.provider) : `${Math.round(candidate.score * 100)}% sure`)}
+                {@render matchBody(candidate, isDrmProtected ? providerName(candidate.provider) : sureness(candidate))}
               </div>
               {@render act(
                 `cand:${i}`,

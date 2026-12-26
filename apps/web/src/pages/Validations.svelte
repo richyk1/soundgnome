@@ -19,21 +19,33 @@
 
   let group: ReviewGroup = $state('possible');
   let tracks: PendingValidationDto[] = $state([]);
-  /** Tracks matching the group and search, of which `tracks` is the first part. */
+  /** Tracks matching the group and search when the list was loaded, minus those dealt with. */
   let total = $state(0);
   let counts: PendingPageDto['counts'] | null = $state(null);
+  let more = $state(false);
+  /** Tracks without a match the server is still checking again. */
+  let rechecking = $state(0);
   let loading = $state(true);
   let refreshing = $state(false);
+  let page: HTMLElement | undefined = $state();
   let loadingMore = $state(false);
   let error: string | null = $state(null);
   let search = $state('');
   /** The search `tracks` belongs to; the field may be ahead of it. */
   let searched = $state('');
   let latest = 0;
+  /** Where the next page starts; its row may have been dealt with since. */
+  let lastId: number | undefined;
 
   // Tracks the owner just dealt with. Only those collapse out of the list; rows
   // that merely leave because of a filter or a tab change disappear at once.
   const dealtWith = new Set<number>();
+
+  // Tracks that joined this group since the list was loaded. They wait behind a
+  // button: rows never appear under the pointer.
+  let newTracks = $derived(
+    counts && !loading && !error && searched === '' ? Math.max(0, counts[group] - total) : 0,
+  );
 
   const groups: { id: ReviewGroup; label: string; hint: string }[] = [
     {
@@ -60,11 +72,14 @@
     const term = search.trim();
     error = null;
     try {
-      const page = await getPendingPage({ group, search: term, offset: 0, limit });
+      const next = await getPendingPage({ group, search: term, limit });
       if (request !== latest) return;
-      tracks = page.items;
-      total = page.total;
-      counts = page.counts;
+      tracks = next.items;
+      lastId = next.items.at(-1)?.id;
+      total = next.total;
+      counts = next.counts;
+      rechecking = next.rechecking;
+      more = next.items.length === limit;
       searched = term;
     } catch (e: unknown) {
       if (request === latest) error = e instanceof Error ? e.message : String(e);
@@ -74,19 +89,17 @@
   }
 
   async function loadMore() {
-    if (loading || refreshing || loadingMore || error || tracks.length >= total) return;
+    if (loading || refreshing || loadingMore || error || !more) return;
     const request = ++latest;
     loadingMore = true;
     try {
-      // Tracks dealt with have left both lists, so what is shown is the offset.
-      const page = await getPendingPage({
-        group, search: searched, offset: tracks.length, limit: PAGE,
-      });
+      const next = await getPendingPage({ group, search: searched, after: lastId, limit: PAGE });
       if (request !== latest) return;
-      const shown = new Set(tracks.map((t) => t.id));
-      tracks = [...tracks, ...page.items.filter((t) => !shown.has(t.id))];
-      total = page.items.length === 0 ? tracks.length : page.total;
-      counts = page.counts;
+      tracks = [...tracks, ...next.items];
+      lastId = next.items.at(-1)?.id ?? lastId;
+      more = next.items.length === PAGE;
+      counts = next.counts;
+      rechecking = next.rechecking;
     } catch (e: unknown) {
       if (request === latest) error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -97,10 +110,28 @@
   function refresh() {
     refreshing = tracks.length > 0;
     loading = !refreshing;
-    void load(Math.max(PAGE, tracks.length));
+    void load(Math.min(500, Math.max(PAGE, tracks.length + newTracks)));
   }
 
-  onMount(() => void load());
+  /** Keep the numbers current while the server checks tracks again. */
+  async function updateCounts() {
+    if (document.hidden || !page?.offsetParent || rechecking === 0 || loading || refreshing) return;
+    const request = latest;
+    try {
+      const current = await getPendingPage({ group, limit: 1 });
+      if (request !== latest) return;
+      counts = current.counts;
+      rechecking = current.rechecking;
+    } catch {
+      // The next round will do.
+    }
+  }
+
+  onMount(() => {
+    void load();
+    const timer = setInterval(() => void updateCounts(), 20_000);
+    return () => clearInterval(timer);
+  });
 
   function pick(next: ReviewGroup) {
     if (next === group) return;
@@ -135,7 +166,7 @@
   }
 </script>
 
-<div class="validations-page">
+<div class="validations-page" bind:this={page}>
   {#if error}
     <div class="callout callout-error" role="alert">
       <i class="pxi pxi-square-alert" aria-hidden="true"></i>
@@ -171,7 +202,12 @@
         </button>
       </div>
 
-      <p class="tab-hint">{groups.find((g) => g.id === group)?.hint}</p>
+      <p class="tab-hint">
+        {groups.find((g) => g.id === group)?.hint}
+        {#if group === 'no_match' && rechecking > 0}
+          Checking them by sound in the background, <span class="num" use:roll={rechecking}>{rechecking.toLocaleString()}</span> left. Any with a match move to Possible match.
+        {/if}
+      </p>
 
       {#if counts[group] > 0}
         <div class="filter-row">
@@ -193,6 +229,12 @@
           {/if}
         </div>
       {/if}
+    {/if}
+
+    {#if newTracks > 0}
+      <button class="btn-secondary btn-sm show-new" onclick={refresh} disabled={refreshing}>
+        Show {newTracks} new
+      </button>
     {/if}
 
     {#if loading}
@@ -224,7 +266,7 @@
             </li>
           {/each}
         </ul>
-        {#if tracks.length < total}
+        {#if more}
           <!-- Recreated per page: an observer only fires when it comes into view. -->
           {#key tracks.length}
             <div class="load-more" use:infiniteScroll={() => void loadMore()} role="status">
@@ -303,6 +345,8 @@
     margin: 0;
   }
 
+  .show-new { align-self: flex-start; }
+  .num { display: inline-block; font-variant-numeric: tabular-nums; }
   .load-more {
     display: flex;
     align-items: center;

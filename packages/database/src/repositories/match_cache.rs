@@ -1,5 +1,5 @@
 use diesel::{ExpressionMethods, QueryDsl, RunQueryDsl, SqliteConnection};
-use domain::ports::repositories::{MatchCacheEntry, MatchCacheRepository};
+use domain::ports::repositories::{MatchCacheEntry, MatchCacheRepository, ReviewGroup};
 use shared::types::SoundomeResult;
 
 use crate::{mappers::map_error, schema};
@@ -57,6 +57,19 @@ impl MatchCacheRepository for DieselMatchCacheRepository {
         .execute(conn)
         .map_err(map_error)?;
         Ok(())
+    }
+
+    fn count_unchecked_no_match(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
+        schema::track::table
+            .filter(schema::track::needs_validation.eq(true))
+            .filter(schema::track::validation_reason.eq(ReviewGroup::NO_MATCH))
+            .filter(
+                schema::track::id
+                    .ne_all(schema::match_cache::table.select(schema::match_cache::track_id)),
+            )
+            .count()
+            .get_result(conn)
+            .map_err(map_error)
     }
 
     fn delete_resolved(&self, conn: &mut SqliteConnection) -> SoundomeResult<usize> {

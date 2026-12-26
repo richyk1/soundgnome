@@ -219,7 +219,7 @@ impl TrackRepository for DieselTrackRepository {
         conn: &mut SqliteConnection,
         group: ReviewGroup,
         search: Option<&str>,
-        offset: i64,
+        after: Option<i32>,
         limit: i64,
     ) -> SoundomeResult<Page<Track>> {
         use schema::{album, artist, artist_tracks, track};
@@ -266,8 +266,8 @@ impl TrackRepository for DieselTrackRepository {
 
         let total = pending().count().get_result(conn).map_err(map_error)?;
         let tracks: Vec<TrackEntity> = pending()
+            .filter(track::id.gt(after.unwrap_or(0)))
             .order(track::id.asc())
-            .offset(offset)
             .limit(limit)
             .load(conn)
             .map_err(map_error)?;
@@ -275,6 +275,23 @@ impl TrackRepository for DieselTrackRepository {
             items: hydrate_tracks(conn, tracks)?,
             total,
         })
+    }
+
+    fn promote_to_possible_match(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+    ) -> SoundomeResult<()> {
+        diesel::update(
+            schema::track::table
+                .filter(schema::track::id.eq(id))
+                .filter(schema::track::needs_validation.eq(true))
+                .filter(schema::track::validation_reason.eq(ReviewGroup::NO_MATCH)),
+        )
+        .set(schema::track::validation_reason.eq(ReviewGroup::PARTIAL_MATCH))
+        .execute(conn)
+        .map_err(map_error)?;
+        Ok(())
     }
 
     fn count_pending_by_reason(
@@ -1175,22 +1192,49 @@ mod tests {
         )
         .unwrap();
         let repo = DieselTrackRepository::new();
-        let mut page = |group, search: Option<&str>, offset, limit| {
+        let mut page = |group, search: Option<&str>, after, limit| {
             let page = repo
-                .get_pending_page(&mut conn, group, search, offset, limit)
+                .get_pending_page(&mut conn, group, search, after, limit)
                 .unwrap();
             let ids: Vec<i32> = page.items.iter().filter_map(|t| t.id).collect();
             (ids, page.total)
         };
 
         // Reasons without a group of their own still show up somewhere.
-        assert_eq!(page(ReviewGroup::Possible, None, 0, 50), (vec![1, 2, 3], 3));
-        assert_eq!(page(ReviewGroup::NoMatch, None, 0, 50), (vec![4], 1));
-        assert_eq!(page(ReviewGroup::Blocked, None, 0, 50), (vec![5], 1));
-        assert_eq!(page(ReviewGroup::Possible, None, 1, 1), (vec![2], 3));
+        assert_eq!(
+            page(ReviewGroup::Possible, None, None, 50),
+            (vec![1, 2, 3], 3)
+        );
+        assert_eq!(page(ReviewGroup::NoMatch, None, None, 50), (vec![4], 1));
+        assert_eq!(page(ReviewGroup::Blocked, None, None, 50), (vec![5], 1));
+        assert_eq!(page(ReviewGroup::Possible, None, Some(1), 1), (vec![2], 3));
         // Title, artist, and album; `%` is a character, not a wildcard.
-        assert_eq!(page(ReviewGroup::Possible, Some("100%"), 0, 50).0, vec![1]);
-        assert_eq!(page(ReviewGroup::Possible, Some("artem"), 0, 50).0, vec![3]);
-        assert_eq!(page(ReviewGroup::Possible, Some("night"), 0, 50).0, vec![2]);
+        assert_eq!(
+            page(ReviewGroup::Possible, Some("100%"), None, 50).0,
+            vec![1]
+        );
+        assert_eq!(
+            page(ReviewGroup::Possible, Some("artem"), None, 50).0,
+            vec![3]
+        );
+        assert_eq!(
+            page(ReviewGroup::Possible, Some("night"), None, 50).0,
+            vec![2]
+        );
+
+        // Only a track still waiting without a match moves.
+        for id in [4, 5, 6] {
+            repo.promote_to_possible_match(&mut conn, id).unwrap();
+        }
+        let counts = repo.count_pending_by_reason(&mut conn).unwrap();
+        let count = |reason: &str| {
+            counts
+                .iter()
+                .find(|(r, _)| r.as_deref() == Some(reason))
+                .map_or(0, |(_, n)| *n)
+        };
+        assert_eq!(count(ReviewGroup::PARTIAL_MATCH), 2);
+        assert_eq!(count(ReviewGroup::NO_MATCH), 0);
+        assert_eq!(count(ReviewGroup::BLOCKED), 1);
     }
 }

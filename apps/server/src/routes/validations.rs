@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use domain::{
     ports::repositories::ReviewGroup,
-    services::{download_service::MatchCandidate, track_service::ValidationPatch, ServiceLayer},
+    services::{
+        download_service::MatchCandidate, match_service, track_service::ValidationPatch,
+        ServiceLayer,
+    },
 };
 use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
 use rocket_okapi::openapi;
@@ -181,15 +184,18 @@ pub struct PendingPageDto {
     pub total: i64,
     /// Size of every group, ignoring the search.
     pub counts: PendingCountsDto,
+    /// Tracks in `no_match` still to be checked again in the background.
+    pub rechecking: i64,
 }
 
-/// One page of a review group: `possible`, `no_match`, or `blocked`.
+/// One page of a review group: `possible`, `no_match`, or `blocked`. Pass the last
+/// id of a page as `after` to get the next.
 #[openapi]
-#[get("/validations/page?<group>&<search>&<offset>&<limit>")]
+#[get("/validations/page?<group>&<search>&<after>&<limit>")]
 pub async fn get_pending_page(
     group: &str,
     search: Option<String>,
-    offset: Option<i64>,
+    after: Option<i32>,
     limit: Option<i64>,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
@@ -215,7 +221,7 @@ pub async fn get_pending_page(
             conn,
             group,
             search.as_deref(),
-            offset.unwrap_or(0).max(0),
+            after,
             limit.unwrap_or(50).clamp(1, 500),
         )?;
         let mut counts = PendingCountsDto::default();
@@ -234,6 +240,7 @@ pub async fn get_pending_page(
                 .collect(),
             total: page.total,
             counts,
+            rechecking: services.match_service.count_unchecked(conn)?,
         }))
     })
     .await
@@ -427,7 +434,7 @@ pub async fn get_match_candidates(
     let candidates = match saved {
         Some(candidates) => candidates,
         None => {
-            let search = tagger::enricher::get_candidates_for_track(&track).await;
+            let search = match_service::search(&track).await;
             if search.complete {
                 let layer = Arc::clone(services);
                 let candidates = search.candidates.clone();

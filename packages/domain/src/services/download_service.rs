@@ -3423,6 +3423,15 @@ fn encode_fingerprint(fp: &[u32]) -> String {
     s
 }
 
+/// The acoustic fingerprint saved with a track.
+pub(crate) fn stored_fingerprint(track: &Track) -> Option<Vec<u32>> {
+    track
+        .references
+        .iter()
+        .find_map(|r| r.external_url.as_deref()?.strip_prefix(CHROMAPRINT_PREFIX))
+        .and_then(decode_fingerprint)
+}
+
 /// Inverse of [`encode_fingerprint`]. Returns `None` on any malformed input.
 fn decode_fingerprint(encoded: &str) -> Option<Vec<u32>> {
     if encoded.is_empty() || !encoded.len().is_multiple_of(8) {

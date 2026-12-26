@@ -246,6 +246,11 @@ metadata_providers = ["musicbrainz", "bandcamp", "spotify"]
 # ENV: SOUNDOME__TAGGER__INGEST_METADATA_PROVIDERS
 ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 
+# Application key from https://acoustid.org/my-applications (free), to recognize
+# tracks by how they sound. The user key shown after signing in does not work.
+# ENV: SOUNDOME__TAGGER__ACOUSTID_API_KEY
+# acoustid_api_key = ""
+
 
 # =============================================================================
 # [proxy]  (optional)
