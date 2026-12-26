@@ -69,7 +69,7 @@
   {@const album = lib.drillAlbum}
   <header class="detail-hero">
     <div class="cover-wrap detail-cover">
-      <PixelCover src={remoteCover(album.cover)} seed="album:{album.id}" alt={album.title} loading="eager" />
+      <PixelCover size="large" src={remoteCover(album.cover)} seed="album:{album.id}" alt={album.title} loading="eager" />
     </div>
     <div class="detail-info">
       <h1>{album.title}</h1>
@@ -93,7 +93,7 @@
   {@const artist = lib.drillArtist}
   <header class="detail-hero">
     <div class="cover-wrap artist-avatar detail-cover">
-      <PixelCover src={remoteCover(artist.icon)} seed="artist:{artist.id}" alt={artist.name} loading="eager" />
+      <PixelCover size="large" src={remoteCover(artist.icon)} seed="artist:{artist.id}" alt={artist.name} loading="eager" />
     </div>
     <div class="detail-info">
       <h1>{artist.name}</h1>
@@ -123,7 +123,7 @@
           onclick={(e) => openFromCard(e, () => lib.drillIntoAlbum(a))} role="button" tabindex="0"
           onkeydown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') openFromCard(e, () => lib.drillIntoAlbum(a)); }}>
           <div class="cover-wrap">
-            <PixelCover src={remoteCover(a.cover)} seed="album:{a.id}" alt={a.title} />
+            <PixelCover size="large" src={remoteCover(a.cover)} seed="album:{a.id}" alt={a.title} />
           </div>
           <div class="card-body">
             <div class="card-head">
@@ -287,7 +287,7 @@
           }}
         >
           <div class="cover-wrap artist-avatar">
-            <PixelCover src={remoteCover(a.icon)} seed="artist:{a.id}" alt={a.name} />
+            <PixelCover size="large" src={remoteCover(a.icon)} seed="artist:{a.id}" alt={a.name} />
           </div>
           <div class="card-body artist-card-body">
             <div class="card-head">

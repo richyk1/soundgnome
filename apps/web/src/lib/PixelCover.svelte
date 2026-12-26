@@ -2,6 +2,7 @@
   import { pixelCover } from './pixel-art';
   import { theme } from './theme.svelte';
   import { loadFade } from './motion';
+  import { artwork, isPlaceholder, type ArtSize } from './artwork';
 
   interface Props {
     /** Real artwork; the generated sprite stands in when it is missing or fails to load. */
@@ -10,15 +11,20 @@
     seed: string;
     alt?: string;
     loading?: 'lazy' | 'eager';
+    /** `large` when it is shown bigger than about 100px. */
+    size?: ArtSize;
   }
 
-  let { src = null, seed, alt = '', loading = 'lazy' }: Props = $props();
-  let failedSrc = $state<string | null>(null);
-  const art = $derived(src && src !== failedSrc ? src : null);
+  let { src = null, seed, alt = '', loading = 'lazy', size = 'small' }: Props = $props();
+  /** Addresses that didn't load for this `src`: first the right size, then the original. */
+  let failed = $state<{ src: string | null; count: number }>({ src: null, count: 0 });
+  const options = $derived(src ? [...new Set([artwork(src, size), src])] : []);
+  const art = $derived(options[failed.src === src ? failed.count : 0] ?? null);
+  const fail = () => { failed = { src, count: (failed.src === src ? failed.count : 0) + 1 }; };
 </script>
 
 {#if art}
-  <img class="cover-art" src={art} {alt} {loading} decoding="async" use:loadFade onerror={() => (failedSrc = art)} />
+  <img class="cover-art" src={art} {alt} {loading} decoding="async" use:loadFade onerror={fail} onload={(e) => { if (options.length > 1 && art !== src && isPlaceholder(e.currentTarget as HTMLImageElement)) fail(); }} />
 {:else}
   <img class="cover-art pixel" src={pixelCover(seed, theme.current)} {alt} decoding="async" />
 {/if}

@@ -39,7 +39,7 @@
           } else if (e.key === ' ') { e.preventDefault(); lib.toggleAlbumSelection(a.id); }
         }}>
         <div class="cover-wrap">
-          <PixelCover src={a.cover && /^https?:\/\//.test(a.cover) ? a.cover : null} seed="album:{a.id}" alt={a.title} />
+          <PixelCover size="large" src={a.cover && /^https?:\/\//.test(a.cover) ? a.cover : null} seed="album:{a.id}" alt={a.title} />
         </div>
         <div class="card-body">
           <div class="card-head">

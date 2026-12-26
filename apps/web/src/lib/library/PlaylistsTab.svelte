@@ -95,7 +95,7 @@
     {#if playlist}
       <header class="detail-hero">
         <div class="cover-wrap detail-cover">
-          <PixelCover src={remoteCover(playlist.cover)} seed="playlist:{playlist.id}" alt={playlist.name} loading="eager" />
+          <PixelCover size="large" src={remoteCover(playlist.cover)} seed="playlist:{playlist.id}" alt={playlist.name} loading="eager" />
         </div>
         <div class="detail-info">
           <h1>{playlist.name}</h1>

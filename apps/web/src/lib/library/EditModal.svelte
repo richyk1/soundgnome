@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { artwork } from '../artwork';
   import { lib } from './store.svelte';
   import ReferencesPanel from './ReferencesPanel.svelte';
   import ArtistMultiSelect from './ArtistMultiSelect.svelte';
@@ -66,7 +67,7 @@
             {#if lib.imageUploading}
               <i class="pxi pxi-loader pxi-spin upload-loader" aria-hidden="true"></i>
             {:else if lib.editState.item.cover}
-              <img src={lib.editState.item.cover} alt="" class="image-preview" />
+              <img src={artwork(lib.editState.item.cover, 'large')} alt="" class="image-preview" />
               <span class="image-overlay">Change</span>
             {:else}
               <span class="upload-placeholder">
@@ -160,7 +161,7 @@
               {#if lib.imageUploading}
                 <i class="pxi pxi-loader pxi-spin upload-loader" aria-hidden="true"></i>
               {:else if lib.albumDraft.cover}
-                <img src={lib.albumDraft.cover} alt="" class="image-preview" />
+                <img src={artwork(lib.albumDraft.cover, 'large')} alt="" class="image-preview" />
                 <span class="image-overlay">Change</span>
               {:else}
                 <span class="upload-placeholder">
@@ -243,7 +244,7 @@
               {#if lib.imageUploading}
                 <i class="pxi pxi-loader pxi-spin upload-loader" aria-hidden="true"></i>
               {:else if lib.artistDraft.icon}
-                <img src={lib.artistDraft.icon} alt="" class="image-preview" />
+                <img src={artwork(lib.artistDraft.icon, 'large')} alt="" class="image-preview" />
                 <span class="image-overlay">Change</span>
               {:else}
                 <span class="upload-placeholder">

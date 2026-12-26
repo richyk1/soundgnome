@@ -30,6 +30,7 @@
   import Waveform from './Waveform.svelte';
   import EqPanel from './EqPanel.svelte';
   import PixelCover from './PixelCover.svelte';
+  import { artwork } from './artwork';
   import { pop, duration as motionMs } from './motion';
   import { fly, slide, type TransitionConfig } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -402,7 +403,7 @@
   }
 
   $effect(() => {
-    publishMetadata(current, displayTitle, displayArtist, npArt);
+    publishMetadata(current, displayTitle, displayArtist, lockArt);
   });
 
   function message(err: unknown): string {
@@ -1078,15 +1079,10 @@
   );
   // Artwork: prefer the live library track's cover so it stays correct after an
   // edit and after a reload (the persisted `current` snapshot can predate the
-  // cover being generated). External URLs (Spotify/SoundCloud) are used as-is;
-  // our own cover route is sized per surface - small thumb in the bar, 512px for
-  // the full-screen art.
-  function coverAtSize(url: string, size: 'large'): string {
-    return /^\/api\/tracks\/\d+\/cover$/.test(url) ? `${url}?size=${size}` : url;
-  }
+  // cover being generated). External URLs (Spotify/SoundCloud) work too.
   let coverBase = $derived(currentLibTrack?.cover ?? current?.artwork ?? resolvedArt ?? null);
-  let barArt = $derived(coverBase);
-  let npArt = $derived(coverBase ? coverAtSize(coverBase, 'large') : null);
+  // The lock screen can't fall back when a size is missing, which happens on YouTube.
+  let lockArt = $derived(coverBase && !coverBase.includes('ytimg.com') ? artwork(coverBase, 'large') : coverBase);
   let coverSeed = $derived(current ? (current.coverSeed ?? `track:${current.id}`) : '');
   // What the play button shows: playing (or about to), and whether to say it is still loading.
   let showPause = $derived(!paused || resolvingId != null);
@@ -1161,7 +1157,7 @@
               in:fly={{ x: coverDir * 14, duration: motionMs(200), easing: cubicOut }}
               out:fly={{ x: coverDir * -14, duration: motionMs(200), easing: cubicOut }}
             >
-              <PixelCover src={barArt} seed={coverSeed} loading="eager" />
+              <PixelCover src={coverBase} seed={coverSeed} loading="eager" />
             </div>
           {/key}
         </div>
@@ -1304,7 +1300,7 @@
             in:fly={{ x: coverDir * 36, duration: motionMs(220), easing: cubicOut }}
             out:fly={{ x: coverDir * -36, duration: motionMs(220), easing: cubicOut }}
           >
-            <PixelCover src={npArt} seed={coverSeed} loading="eager" />
+            <PixelCover size="large" src={coverBase} seed={coverSeed} loading="eager" />
           </div>
         {/key}
       </div>

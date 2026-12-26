@@ -54,7 +54,7 @@
   {@const album = lib.drillAlbum}
   <header class="detail-hero">
     <div class="cover-wrap detail-cover">
-      <PixelCover src={remoteCover(album.cover)} seed="album:{album.id}" alt={album.title} loading="eager" />
+      <PixelCover size="large" src={remoteCover(album.cover)} seed="album:{album.id}" alt={album.title} loading="eager" />
     </div>
     <div class="detail-info">
       <h1>{album.title}</h1>

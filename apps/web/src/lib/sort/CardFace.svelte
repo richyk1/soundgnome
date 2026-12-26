@@ -22,7 +22,7 @@
 
 {#snippet art(track: PendingValidationDto, src: string | null)}
   <div class="art">
-    <PixelCover src={usable(src)} seed="track:{track.id}" loading="eager" />
+    <PixelCover size="large" src={usable(src)} seed="track:{track.id}" loading="eager" />
     {#if player && playable(track)}
       {@const on = player.isPlaying(track.id, 'library')}
       <button type="button" class="play" aria-label={on ? `Pause ${track.title}` : `Play ${track.title}`} onclick={() => player.play(toPlayer(track))}>
@@ -85,7 +85,7 @@
     {#each reading.sides as side (side.id)}
       {@const about = deck.about.get(`${reading.type}:${side.id}`)}
       <button type="button" role="radio" aria-checked={reading.keep === side.id} class="side" class:keep={reading.keep === side.id} onclick={() => deck.keepSide(side.id)}>
-        <span class="side-art" class:round={reading.type === 'artist'}><PixelCover src={usable(about?.art ?? null)} seed="{reading.type}:{side.id}" loading="eager" /></span>
+        <span class="side-art" class:round={reading.type === 'artist'}><PixelCover size="large" src={usable(about?.art ?? null)} seed="{reading.type}:{side.id}" loading="eager" /></span>
         <span class="t">{side.name}</span>
         <span class="sub">{side.detail}</span>
         {#if about?.songs.length}<span class="songs">{about.songs.join(', ')}</span>{/if}

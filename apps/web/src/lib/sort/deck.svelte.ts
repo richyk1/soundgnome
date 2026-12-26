@@ -5,6 +5,7 @@ import {
   getPendingPage, getRemoteReferenceAudit, getStructuralFindings, getSureMatches, getTrack, getYoutubeCandidates,
   ignoreDuplicatePair, lookUpMatches, mergeAlbums, mergeArtists, mergeTracks, rejectValidation,
 } from '../api';
+import { artwork } from '../artwork';
 import { failure } from '../reasons';
 import type {
   DuplicateEntityType, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
@@ -340,7 +341,7 @@ export class Deck {
     if (card.kind === 'pair') for (const side of card.sides) void this.describe(card.type, side.id);
     if (card.kind === 'blocked' && !this.versions.has(card.track.id)) void this.findVersions(card.track.id);
     const cover = card.kind === 'match' ? card.candidate.cover ?? card.track.cover : 'track' in card ? card.track.cover : null;
-    if (cover) new Image().src = cover;
+    if (cover) new Image().src = artwork(cover, 'large');
   }
 
   private async describe(type: Kind, id: number) {

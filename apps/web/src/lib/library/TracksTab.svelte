@@ -84,7 +84,7 @@
           onmouseenter={() => (lib.hoveredItem = { type: 'track', id: t.id })}
           onmouseleave={() => (lib.hoveredItem = null)}>
           <div class="cover-wrap">
-            <PixelCover src={coverUrl(t.cover)} seed={trackCoverSeed(t)} alt={t.title} />
+            <PixelCover size="large" src={coverUrl(t.cover)} seed={trackCoverSeed(t)} alt={t.title} />
           </div>
           {#if player}
             <CardPlay

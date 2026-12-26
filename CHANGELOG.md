@@ -35,6 +35,7 @@ changed after that point.
   card plays by itself.
 - What AI changed is listed on the **AI** page. Finding missing images and checking
   names online moved to **Tools**.
+- Fixed: blurry covers. Every picture is requested at the size it is shown, instead of the small preview a site hands out.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.
