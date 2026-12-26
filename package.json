@@ -5,7 +5,6 @@
   "scripts": {
     "dev": "concurrently \"pnpm web:dev\" \"pnpm server:dev\"",
     "build": "pnpm web:build && pnpm server:build",
-    "ux": "SOUNDOME_API_URL=${SOUNDOME_URL:-http://localhost:8100} pnpm --filter @soundome/web dev --port ${SOUNDOME_UX_PORT:-8101} --strictPort",
     "web:dev": "pnpm --filter @soundome/web dev",
     "web:build": "pnpm --filter @soundome/web build",
     "web:check": "pnpm --filter @soundome/web check",

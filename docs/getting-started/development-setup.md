@@ -50,14 +50,6 @@ This starts:
 - the Rocket server on `http://localhost:8777`
 - the Vite frontend on `http://localhost:5173`
 
-To work on the design with a real library, run the frontend against a server that is already up:
-
-```bash
-pnpm ux
-```
-
-Open `http://localhost:8101`. It uses the server on `http://localhost:8100` unless `SOUNDOME_URL` says otherwise. Saved changes show in the browser at once. Anything you click changes that server's library.
-
 ## Useful commands
 
 ```bash
