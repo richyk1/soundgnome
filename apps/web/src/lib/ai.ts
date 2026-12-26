@@ -71,25 +71,41 @@ export function returningFromOpenRouter(): boolean {
   return new URLSearchParams(location.search).get(RETURN_PARAM) === 'openrouter';
 }
 
-export async function connectOpenRouter(): Promise<void> {
-  const { url } = await request<{ url: string }>('/openrouter/start', 'POST', {
-    callback_url: `${location.origin}/?${RETURN_PARAM}=openrouter`,
+export interface OpenRouterLogin {
+  url: string;
+  state: string;
+}
+
+export interface OpenRouterResult {
+  status: AiStatusDto;
+  warning: string | null;
+}
+
+/** OpenRouter only documents returning to https addresses and localhost. From any
+ *  other address, such as a LAN name, it shows a code to paste instead: this then
+ *  resolves to the login to finish with `exchangeOpenRouterCode`. */
+export async function connectOpenRouter(): Promise<OpenRouterLogin | null> {
+  const canReturn = location.protocol === 'https:' || location.hostname === 'localhost';
+  const login = await request<OpenRouterLogin>('/openrouter/start', 'POST', {
+    callback_url: canReturn ? `${location.origin}/?${RETURN_PARAM}=openrouter` : undefined,
     label: document.title,
   });
-  location.assign(url);
+  if (!canReturn) return login;
+  location.assign(login.url);
+  return null;
 }
+
+export const exchangeOpenRouterCode = (code: string, state: string) =>
+  request<OpenRouterResult>('/openrouter/finish', 'POST', { code, state });
 
 /** Finish a sign-in this page load returned from. `null` when there is none, or
  *  when the user declined. The code works once, so it leaves the address first. */
-export async function finishOpenRouter(): Promise<{
-  status: AiStatusDto;
-  warning: string | null;
-} | null> {
+export async function finishOpenRouter(): Promise<OpenRouterResult | null> {
   if (!returningFromOpenRouter()) return null;
   const params = new URLSearchParams(location.search);
   const code = params.get('code');
   const state = params.get('state');
   history.replaceState(null, '', location.pathname + location.hash);
   if (!code || !state) return null;
-  return request('/openrouter/finish', 'POST', { code, state });
+  return exchangeOpenRouterCode(code, state);
 }

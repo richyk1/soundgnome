@@ -44,7 +44,7 @@ AI cleanup significantly reduces the number of tracks requiring manual review fo
 
 ## Setting it up in the app
 
-Open **AI** in the sidebar (under **More** on phones), choose a provider, and select **Test and save**. OpenRouter can be connected with one click. The connection takes effect immediately, is stored in `ai_settings.json` beside the database, and takes precedence over the configuration described below. The page also controls what AI is used for.
+Open **AI** in the sidebar (under **More** on phones), choose a provider, and select **Test and save**. OpenRouter can be connected with one click; from a plain `http://` address other than `localhost`, it shows a code to paste back instead. The connection takes effect immediately, is stored in `ai_settings.json` beside the database, and takes precedence over the configuration described below. The page also controls what AI is used for.
 
 ## Backends
 

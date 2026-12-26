@@ -237,8 +237,9 @@ fn random_token() -> String {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct OpenRouterStart {
-    /// Page to return to, on this app's own address.
-    pub callback_url: String,
+    /// Page to return to, on this app's own address. Leave out to have OpenRouter
+    /// show a code instead, for addresses it can't return to.
+    pub callback_url: Option<String>,
     /// Name OpenRouter gives the key.
     pub label: String,
 }
@@ -246,6 +247,8 @@ pub struct OpenRouterStart {
 #[derive(Serialize, JsonSchema)]
 pub struct OpenRouterLogin {
     pub url: String,
+    /// Send back with the code to finish.
+    pub state: String,
 }
 
 /// Begin the OpenRouter login and return the page where the user approves it.
@@ -255,26 +258,32 @@ pub fn start_openrouter(body: Json<OpenRouterStart>) -> Result<Json<OpenRouterLo
     let state = random_token();
     let verifier = random_token();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let url = Url::parse_with_params(
+    let mut url = Url::parse_with_params(
         "https://openrouter.ai/auth",
         [
-            ("callback_url", body.callback_url.as_str()),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
             ("key_label", body.label.as_str()),
             // Only prefilled: the user can change or clear it before approving.
             ("limit", "5"),
-            ("state", state.as_str()),
         ],
     )
     .map_err(failed)?;
+    if let Some(callback_url) = &body.callback_url {
+        url.query_pairs_mut()
+            .append_pair("callback_url", callback_url)
+            .append_pair("state", &state);
+    }
 
     *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(PendingLogin {
-        state,
+        state: state.clone(),
         verifier,
         started: Instant::now(),
     });
-    Ok(Json(OpenRouterLogin { url: url.into() }))
+    Ok(Json(OpenRouterLogin {
+        url: url.into(),
+        state,
+    }))
 }
 
 #[derive(Deserialize, JsonSchema)]

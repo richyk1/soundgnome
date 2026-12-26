@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     connectOpenRouter,
+    exchangeOpenRouterCode,
     finishOpenRouter,
     getAiStatus,
     getAiUsage,
@@ -13,6 +14,8 @@
     type AiModelDto,
     type AiProvider,
     type AiStatusDto,
+    type OpenRouterLogin,
+    type OpenRouterResult,
     type AiUsageDto,
   } from '../lib/ai';
 
@@ -39,6 +42,9 @@
   let baseUrl = $state('');
   let model = $state('');
   let editingKey = $state(false);
+  /** An OpenRouter login waiting for its code to be pasted. */
+  let login: OpenRouterLogin | null = $state(null);
+  let code = $state('');
 
   let models: AiModelDto[] = $state([]);
   let modelsLoading = $state(false);
@@ -82,6 +88,7 @@
     model = next.model ?? (provider === 'openrouter' ? next.default_model : '');
     apiKey = '';
     editingKey = false;
+    login = null;
     loadModels();
     loadUsage();
   }
@@ -94,6 +101,7 @@
     model = (current ? status.model : null) ?? (id === 'openrouter' ? status.default_model : '');
     apiKey = '';
     editingKey = false;
+    login = null;
     error = success = null;
     loadModels();
   }
@@ -148,7 +156,24 @@
     }
   }
 
-  const connect = () => run('connect', connectOpenRouter);
+  const connect = () => run('connect', async () => {
+    code = '';
+    login = await connectOpenRouter();
+  });
+
+  const submitCode = () => run('connect', async () => {
+    if (!login || !code.trim()) return;
+    const { state } = login;
+    // The server accepts one attempt per login.
+    login = null;
+    showConnected(await exchangeOpenRouterCode(code.trim(), state));
+  });
+
+  function showConnected(result: OpenRouterResult) {
+    apply(result.status);
+    if (result.warning) error = `Your key is saved, but the test failed. ${result.warning}`;
+    else success = 'OpenRouter is connected. The test title came back clean.';
+  }
 
   const save = (e: SubmitEvent) => {
     e.preventDefault();
@@ -186,9 +211,7 @@
     try {
       const finished = await finishOpenRouter();
       if (finished) {
-        apply(finished.status);
-        if (finished.warning) error = `Your key is saved, but the test failed. ${finished.warning}`;
-        else success = 'OpenRouter is connected. The test title came back clean.';
+        showConnected(finished);
         return;
       }
       apply(await getAiStatus());
@@ -272,15 +295,45 @@
       <p class="note">{providerNote}</p>
 
       {#if provider === 'openrouter' && !keepsKey}
-        <div class="actions">
-          <button type="button" class="btn-accent" disabled={busy !== null} onclick={connect}>
-            {#if busy === 'connect'}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Opening{:else}<i class="pxi pxi-link" aria-hidden="true"></i>Connect OpenRouter{/if}
-          </button>
-        </div>
-        <p class="note">
-          OpenRouter creates a key for this app and suggests a $5 spending limit, which you can change.
-          Or paste a key you already have:
-        </p>
+        {#if login}
+          <ol class="steps">
+            <li><a class="link" href={login.url} target="_blank" rel="noopener">Open OpenRouter</a> and approve the key. It suggests a $5 spending limit, which you can change.</li>
+            <li>Copy the code it shows and paste it here within 10 minutes.</li>
+          </ol>
+          <label class="field">
+            <span class="label">Code from OpenRouter</span>
+            <input
+              type="text"
+              bind:value={code}
+              onkeydown={(e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                void submitCode();
+              }}
+              disabled={busy !== null}
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+          </label>
+          <div class="actions">
+            <button type="button" class="btn-accent" disabled={busy !== null || !code.trim()} onclick={submitCode}>
+              <i class="pxi pxi-check" aria-hidden="true"></i>Finish connecting
+            </button>
+            <button type="button" class="btn-ghost" disabled={busy !== null} onclick={() => (login = null)}>Cancel</button>
+          </div>
+          <p class="note">Or paste a key you already have:</p>
+        {:else}
+          <div class="actions">
+            <button type="button" class="btn-accent" disabled={busy !== null} onclick={connect}>
+              {#if busy === 'connect'}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Connecting{:else}<i class="pxi pxi-link" aria-hidden="true"></i>Connect OpenRouter{/if}
+            </button>
+          </div>
+          <p class="note">
+            OpenRouter creates a key for this app and suggests a $5 spending limit, which you can change.
+            Or paste a key you already have:
+          </p>
+        {/if}
       {/if}
 
       {#if provider !== 'openrouter'}
@@ -452,6 +505,14 @@
     max-width: 64ch;
     font-size: 14px;
     line-height: 1.5;
+    color: var(--muted);
+  }
+
+  .steps {
+    margin: 0;
+    padding-left: 20px;
+    font-size: 14px;
+    line-height: 1.6;
     color: var(--muted);
   }
 
