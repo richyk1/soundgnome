@@ -4,6 +4,7 @@
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import StartTask from '../lib/StartTask.svelte';
+  import AutoApprove from '../lib/AutoApprove.svelte';
   import BackfillPanel from '../lib/BackfillPanel.svelte';
   import MissingFiles from '../lib/MissingFiles.svelte';
   import YoutubeMusicConnect from '../lib/YoutubeMusicConnect.svelte';
@@ -518,6 +519,7 @@
   <!-- ── Checks tab ──────────────────────────────────────────────────────────── -->
   {#if activeTab === 'checks'}
     <section class="tab-content">
+      <AutoApprove />
       <BackfillPanel
         title="Fingerprint library"
         description="Identifies each track by how it sounds, so a track you already have is recognized when you upload it again, even if its tags differ."

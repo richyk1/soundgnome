@@ -3,11 +3,13 @@ use std::sync::Arc;
 use domain::{
     ports::repositories::ReviewGroup,
     services::{
-        download_service::MatchCandidate, match_service, track_service::ValidationPatch,
+        download_service::MatchCandidate,
+        match_service::{self, Certain},
+        track_service::ValidationPatch,
         ServiceLayer,
     },
 };
-use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
+use rocket::{delete, get, http::Status, patch, post, put, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,7 @@ use shared::models::{Reference, TaskStatus, TaskType, Track};
 use crate::utils::{
     database::Db,
     error::{CustomError, Error},
+    match_approval::APPROVING,
     match_lookup::{tasks_active, MatchLookup},
     task_executor::{TaskExecutor, Work},
 };
@@ -268,10 +271,6 @@ pub async fn get_pending_count(
             })
         })
 }
-
-/// Two approvals at once would each create the artist or album they share, or fail
-/// on a locked database.
-static APPROVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[openapi]
 #[patch("/validations/<id>", data = "<body>")]
@@ -657,7 +656,7 @@ pub async fn get_sure_matches(
             Some(_) => Vec::new(),
             None => services
                 .match_service
-                .sure_matches(conn)?
+                .certain_matches(conn, Certain::Sure)?
                 .into_iter()
                 .filter_map(|(track, found)| {
                     Some(SureMatchDto {
@@ -668,6 +667,88 @@ pub async fn get_sure_matches(
                 .collect(),
         };
         Ok(Json(SureMatchesDto { items, running }))
+    })
+    .await
+    .map_err(internal)
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AutoApproveDto {
+    /// Matches at least this certain (0 to 1) are approved unasked. `null` when off.
+    pub from: Option<f64>,
+    /// How many tracks in Review that covers now.
+    pub matches: usize,
+}
+
+/// Whether certain matches are approved without asking. Pass `at` to count what
+/// another limit would cover.
+#[openapi]
+#[get("/validations/auto-approve?<at>")]
+pub async fn get_auto_approve(
+    at: Option<f64>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<AutoApproveDto>, Error> {
+    let services = Arc::clone(services);
+    db.run(move |conn| {
+        let from = services.match_service.auto_approve_from(conn)?;
+        let matches = match at.or(from) {
+            Some(limit) => services
+                .match_service
+                .certain_matches(conn, Certain::From(limit))?
+                .len(),
+            None => 0,
+        };
+        Ok(Json(AutoApproveDto { from, matches }))
+    })
+    .await
+    .map_err(internal)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AutoApproveBody {
+    /// 0.5 to 1, or `null` to ask about every match.
+    pub from: Option<f64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AutoApprovedDto {
+    pub from: Option<f64>,
+    /// The task adding what is covered already, if there is anything.
+    pub task_id: Option<i32>,
+    pub track_ids: Vec<i32>,
+}
+
+/// Approve matches from this certainty up without asking: those in Review now, in
+/// a background task, and later ones as they are found. Tracks whose length or
+/// version differs from the match are left for the user.
+#[openapi]
+#[put("/validations/auto-approve", data = "<body>")]
+pub async fn set_auto_approve(
+    body: Json<AutoApproveBody>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+    lookup: &rocket::State<Arc<MatchLookup>>,
+) -> Result<Json<AutoApprovedDto>, Error> {
+    let from = body.into_inner().from;
+    if from.is_some_and(|f| !(0.5..=1.0).contains(&f)) {
+        return Err(Error::Custom(CustomError {
+            status: Status::BadRequest,
+            code: "InvalidLimit".to_string(),
+            message: "The limit must be between 0.5 and 1".to_string(),
+        }));
+    }
+    let services = Arc::clone(services);
+    let lookup = Arc::clone(lookup);
+    db.run(move |conn| {
+        services.match_service.set_auto_approve_from(conn, from)?;
+        let started = lookup.auto_approve(conn, &services, true)?;
+        let (task_id, track_ids) = started.unzip();
+        Ok(Json(AutoApprovedDto {
+            from,
+            task_id,
+            track_ids: track_ids.unwrap_or_default(),
+        }))
     })
     .await
     .map_err(internal)
@@ -693,11 +774,21 @@ pub async fn approve_sure_matches(
     let services = Arc::clone(services);
     let queued = ids.clone();
     let task = db
-        .run(move |conn| services.task_service.create_match_approval(conn, &queued))
+        .run(move |conn| {
+            services
+                .task_service
+                .create_match_approval(conn, &queued, None)
+        })
         .await
         .map_err(internal)?;
     let task_id = task.id.expect("created task must have an id");
-    executor.enqueue(task_id, Work::ApproveMatches(ids));
+    executor.enqueue(
+        task_id,
+        Work::ApproveMatches {
+            track_ids: ids,
+            from: None,
+        },
+    );
     Ok(Json(ApprovalDto {
         task_id,
         progress: 0,

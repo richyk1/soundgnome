@@ -29,6 +29,7 @@
   import { usesNativeAudio } from './player';
   import Waveform from './Waveform.svelte';
   import EqPanel from './EqPanel.svelte';
+  import CoverGlow from './CoverGlow.svelte';
   import PixelCover from './PixelCover.svelte';
   import { artwork } from './artwork';
   import { pop, duration as motionMs } from './motion';
@@ -1282,6 +1283,8 @@
       <div class="np-grabber"></div>
     </div>
 
+    <CoverGlow src={coverBase} />
+
     <div class="np-stage">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -1768,6 +1771,7 @@
 
   /* ── Mobile Now Playing (full-screen sheet) ────────────────────────────── */
   .np {
+    --glow-inset: 0 -25% 46%;
     display: none;
     position: fixed;
     top: var(--app-top, 0px);
@@ -1867,7 +1871,8 @@
   }
   .np-artist {
     margin-top: 4px;
-    color: var(--muted);
+    /* On the glow of a bright cover, grey is too faint. */
+    color: var(--text);
     font-size: 15px;
     line-height: 1.4;
     white-space: nowrap;

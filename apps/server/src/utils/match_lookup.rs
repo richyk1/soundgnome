@@ -23,11 +23,20 @@ use config::Config;
 use diesel::{connection::SimpleConnection, SqliteConnection};
 use domain::{
     ports::repositories::ReviewGroup,
-    services::{download_service::MatchCandidate, match_service, ServiceLayer},
+    services::{
+        download_service::MatchCandidate,
+        match_service::{self, Certain},
+        ServiceLayer,
+    },
 };
-use shared::{models::Track, types::SoundomeResult};
+use shared::{
+    models::{TaskType, Track},
+    types::SoundomeResult,
+};
 use tagger::enricher::CandidateSearch;
 use tokio::sync::Notify;
+
+use crate::utils::task_executor::{TaskExecutor, Work};
 
 /// How long a request for visible tracks counts. The page repeats it while it
 /// waits, so an old one means the user has moved on.
@@ -38,6 +47,8 @@ const RETRY_QUEUE: Duration = Duration::from_secs(5 * 60);
 /// Failed lookups in a row before the queue takes a break.
 const MAX_FAILURES: u32 = 5;
 const IDLE: Duration = Duration::from_secs(30);
+/// Least time between two rounds of approving what the user no longer wants to see.
+const AUTO_APPROVE_EVERY: Duration = Duration::from_secs(60);
 /// How long the list of tracks to check again is used before it is read anew.
 const RECHECK_LIST_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -57,6 +68,11 @@ struct State {
     current: Option<String>,
     /// The queue is taking a break because the providers are failing.
     resting: bool,
+    /// Tracks approved unasked, so one that fails is not tried over and over.
+    auto_approved: HashSet<i32>,
+    /// No new match has come in since the last round of approving.
+    auto_settled: bool,
+    auto_ran_at: Option<Instant>,
 }
 
 impl State {
@@ -78,15 +94,19 @@ impl State {
     }
 }
 
-#[derive(Default)]
 pub struct MatchLookup {
+    executor: Arc<TaskExecutor>,
     state: Mutex<State>,
     wake: Notify,
 }
 
 impl MatchLookup {
-    pub fn start(services: Arc<ServiceLayer>) -> Arc<Self> {
-        let lookup = Arc::new(Self::default());
+    pub fn start(services: Arc<ServiceLayer>, executor: Arc<TaskExecutor>) -> Arc<Self> {
+        let lookup = Arc::new(Self {
+            executor,
+            state: Mutex::default(),
+            wake: Notify::new(),
+        });
         let handle = lookup.clone();
         std::thread::Builder::new()
             .name("soundome-match-lookup".to_string())
@@ -140,6 +160,67 @@ impl MatchLookup {
         }
     }
 
+    /// Approve every match the user wants approved unasked, in a background task.
+    /// Returns the task and its tracks, or `None` when there is nothing to do.
+    /// `again` includes tracks that were tried before.
+    pub fn auto_approve(
+        &self,
+        conn: &mut SqliteConnection,
+        services: &ServiceLayer,
+        again: bool,
+    ) -> SoundomeResult<Option<(i32, Vec<i32>)>> {
+        let Some(from) = services.match_service.auto_approve_from(conn)? else {
+            return Ok(None);
+        };
+        let running = services
+            .task_service
+            .get_active(conn, TaskType::ApproveMatches)?;
+        if !running.is_empty() {
+            // What it leaves is picked up by the next round.
+            self.state().auto_settled = false;
+            return Ok(None);
+        }
+        let found = services
+            .match_service
+            .certain_matches(conn, Certain::From(from))?;
+        let track_ids: Vec<i32> = {
+            let mut state = self.state();
+            state.auto_settled = true;
+            state.auto_ran_at = Some(Instant::now());
+            if again {
+                state.auto_approved.clear();
+            }
+            found
+                .into_iter()
+                .filter_map(|(track, _)| track.id)
+                .filter(|id| state.auto_approved.insert(*id))
+                .collect()
+        };
+        if track_ids.is_empty() {
+            return Ok(None);
+        }
+        let task = services
+            .task_service
+            .create_match_approval(conn, &track_ids, Some(from))?;
+        let task_id = task.id.expect("created task must have an id");
+        self.executor.enqueue(
+            task_id,
+            Work::ApproveMatches {
+                track_ids: track_ids.clone(),
+                from: Some(from),
+            },
+        );
+        Ok(Some((task_id, track_ids)))
+    }
+
+    fn auto_approve_due(&self) -> bool {
+        let state = self.state();
+        !state.auto_settled
+            && state
+                .auto_ran_at
+                .is_none_or(|at| at.elapsed() >= AUTO_APPROVE_EVERY)
+    }
+
     fn take_wanted(&self) -> Option<i32> {
         let mut state = self.state();
         if !state.wanted_now() {
@@ -190,6 +271,11 @@ impl MatchLookup {
         let mut failures = 0;
         let mut recheck = Recheck::default();
         loop {
+            if self.auto_approve_due() {
+                if let Err(e) = self.auto_approve(conn, services, false) {
+                    tracing::warn!("Could not approve matches: {e}");
+                }
+            }
             match self.take_queued(conn, services, &mut recheck) {
                 Ok(Some(track)) => {
                     self.state().current = Some(track.display());
@@ -303,6 +389,7 @@ impl MatchLookup {
         state.running.remove(&id);
         if saved {
             state.failed.remove(&id);
+            state.auto_settled = false;
         } else {
             state.failed.insert(
                 id,

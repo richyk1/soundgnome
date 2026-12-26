@@ -4,13 +4,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use diesel::SqliteConnection;
 use domain::services::{
-    download_service::MatchCandidate, track_service::ValidationPatch, ServiceLayer,
+    download_service::MatchCandidate, match_service::Certain, track_service::ValidationPatch,
+    ServiceLayer,
 };
 use shared::{
     errors::Error,
     models::{TaskTrackError, Track},
     types::SoundomeResult,
 };
+
+/// Two approvals at once would each create the artist or album they share, or fail
+/// on a locked database.
+pub static APPROVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The details of a match, as an approval would set them.
 fn patch_from(found: &MatchCandidate) -> ValidationPatch {
@@ -34,6 +39,7 @@ pub async fn approve(
     conn: &mut SqliteConnection,
     task_id: i32,
     track_ids: &[i32],
+    certain: Certain,
     cancelled: &AtomicBool,
 ) -> SoundomeResult<()> {
     let total = track_ids.len() as i32;
@@ -46,7 +52,7 @@ pub async fn approve(
         if stats.has(id) {
             continue;
         }
-        match services.match_service.sure_match_of(conn, id)? {
+        match services.match_service.certain_match_of(conn, id, certain)? {
             None => stats.skipped += 1,
             Some(found) => {
                 stats.current = Some(found.track.display());
@@ -79,6 +85,7 @@ async fn add(
     id: i32,
     found: &MatchCandidate,
 ) -> SoundomeResult<Track> {
+    let _turn = APPROVING.lock().await;
     let track = services
         .download_service
         .finalize_validated_track(conn, id, patch_from(found))

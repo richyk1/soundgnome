@@ -40,7 +40,10 @@ changed after that point.
   upload on SoundCloud. **Embed artwork** in Tools also replaces smaller ones. A cover
   its site has taken down is shown from the file.
 - A faint glow in the background of every theme, and in **Data quality** the colors of the
-  current cover behind the cards.
+  current cover behind the cards. Album pages and the full-screen player glow as well.
+- **Auto approve matches** in Tools adds tracks whose match is certain enough, 90% by
+  default, without asking. **Data quality** offers it after three such matches in a row.
+  Other versions, other lengths and songs you already have are still asked about.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

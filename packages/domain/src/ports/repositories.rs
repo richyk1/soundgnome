@@ -596,6 +596,13 @@ pub trait MatchCacheRepository: Send + Sync {
     fn count_unchecked_no_match(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
     /// Delete the entries of tracks that no longer await validation.
     fn delete_resolved(&self, conn: &mut SqliteConnection) -> SoundomeResult<usize>;
+    /// How certain a match must be to be approved without asking. `None` when off.
+    fn auto_approve_from(&self, conn: &mut SqliteConnection) -> SoundomeResult<Option<f64>>;
+    fn set_auto_approve_from(
+        &self,
+        conn: &mut SqliteConnection,
+        from: Option<f64>,
+    ) -> SoundomeResult<()>;
 }
 
 pub trait DataQualityRepository: Send + Sync {

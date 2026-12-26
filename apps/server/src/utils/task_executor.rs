@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use config::Config;
-use domain::services::ServiceLayer;
+use domain::services::{match_service::Certain, ServiceLayer};
 use futures::FutureExt;
 use shared::errors::Error;
 use shared::models::{Task, TaskStats, TaskTrackValidation, TaskType, Track};
@@ -58,8 +58,12 @@ pub enum Work {
     EmbedArtwork,
     /// Compute and store a fingerprint for every library file.
     Fingerprints,
-    /// Add these matched tracks to the library.
-    ApproveMatches(Vec<i32>),
+    /// Add these matched tracks to the library. `from` is how certain the user wants
+    /// them to be when they are approved unasked.
+    ApproveMatches {
+        track_ids: Vec<i32>,
+        from: Option<f64>,
+    },
     FindImages(ImageKind),
 }
 
@@ -81,9 +85,10 @@ impl Work {
             TaskType::ReferenceAudit => Self::ReferenceAudit,
             TaskType::EmbedArtworkBackfill => Self::EmbedArtwork,
             TaskType::FingerprintBackfill => Self::Fingerprints,
-            TaskType::ApproveMatches => Self::ApproveMatches(
-                serde_json::from_value(payload.get("track_ids")?.clone()).ok()?,
-            ),
+            TaskType::ApproveMatches => Self::ApproveMatches {
+                track_ids: serde_json::from_value(payload.get("track_ids")?.clone()).ok()?,
+                from: payload.get("from").and_then(|v| v.as_f64()),
+            },
             TaskType::FindImages => {
                 Self::FindImages(serde_json::from_value(payload.get("images")?.clone()).ok()?)
             }
@@ -314,8 +319,9 @@ async fn run(
             .backfill_fingerprints(conn, Some(task_id), cancelled)
             .await
             .map(|_| ()),
-        Work::ApproveMatches(track_ids) => {
-            match_approval::approve(services, conn, task_id, &track_ids, cancelled).await
+        Work::ApproveMatches { track_ids, from } => {
+            let certain = from.map_or(Certain::Sure, Certain::From);
+            match_approval::approve(services, conn, task_id, &track_ids, certain, cancelled).await
         }
         Work::FindImages(kind) => image_search::run(services, conn, task_id, kind, cancelled).await,
     }

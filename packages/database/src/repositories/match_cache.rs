@@ -82,6 +82,25 @@ impl MatchCacheRepository for DieselMatchCacheRepository {
         .execute(conn)
         .map_err(map_error)
     }
+
+    fn auto_approve_from(&self, conn: &mut SqliteConnection) -> SoundomeResult<Option<f64>> {
+        schema::match_settings::table
+            .select(schema::match_settings::auto_approve_from)
+            .first(conn)
+            .map_err(map_error)
+    }
+
+    fn set_auto_approve_from(
+        &self,
+        conn: &mut SqliteConnection,
+        from: Option<f64>,
+    ) -> SoundomeResult<()> {
+        diesel::update(schema::match_settings::table)
+            .set(schema::match_settings::auto_approve_from.eq(from))
+            .execute(conn)
+            .map_err(map_error)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

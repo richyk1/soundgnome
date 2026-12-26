@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import {
   applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
-  getAlbum, getAlbumTracks, getArtist, getArtistTracks, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
+  getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
   getPendingPage, getRemoteReferenceAudit, getStructuralFindings, getSureMatches, getTrack, getYoutubeCandidates,
   ignoreDuplicatePair, lookUpMatches, mergeAlbums, mergeArtists, mergeTracks, rejectValidation,
 } from '../api';
@@ -30,6 +30,10 @@ const VERSIONS = 3;
 /** Coming back after this long deals a fresh stack. */
 const STALE_MS = 30 * 60_000;
 const LATER_KEY = 'soundome.sort.later';
+const OFFERED_KEY = 'soundome.sort.auto-offered';
+/** This many matches in a row, each this certain, and it offers to do them itself. */
+const STREAK = 3;
+const CERTAIN = 0.9;
 const EMPTY_KEY = 'soundome.sort.empty-kept';
 
 export type Answer = 'yes' | 'no' | 'later';
@@ -49,7 +53,9 @@ export type Card =
   | { kind: 'pair'; key: string; type: Kind; sides: [Side, Side]; keep: number }
   | { kind: 'rename'; key: string; audit: ReferenceAuditViewDto }
   | { kind: 'sure'; key: string; items: SureMatchDto[] }
-  | { kind: 'empty'; key: string; items: OrphanedEntityDto[] };
+  | { kind: 'empty'; key: string; items: OrphanedEntityDto[] }
+  /** An offer, not something to sort: it takes no place in the round. */
+  | { kind: 'auto'; key: string; from: number };
 
 export type Tally = 'added' | 'removed' | 'merged' | 'renamed' | 'kept apart' | 'left as is' | 'for later';
 
@@ -191,12 +197,22 @@ export class Deck {
   finished = $derived(this.done.length >= ROUND || (this.cards.length === 0 && this.drained && this.done.length > 0));
   canUndo = $derived(this.done.at(-1)?.held ?? false);
   aside = $state(0);
+  /** Matches from this certainty up are approved unasked. */
+  auto: number | null = $state(null);
+  /** What the last offer that was taken up set in motion. */
+  started: { count: number; taskId: number } | null = $state(null);
+  private streak = 0;
 
   skips = (id: number) => this.later.has(id) || this.answered.has(id);
 
   // ── Loading ────────────────────────────────────────────────────────────────
   start() {
-    if (this.done.length > 0 || Date.now() - this.openedAt < STALE_MS) this.fill();
+    this.started = null;
+    if (this.done.length > 0 || Date.now() - this.openedAt < STALE_MS) {
+      this.fill();
+      // It may have been changed in Tools.
+      void getAutoApprove().then(({ from }) => { this.auto = from; }, () => {});
+    }
     else void this.open();
   }
 
@@ -222,10 +238,11 @@ export class Deck {
     this.pools = Deck.pools();
     this.aside = this.later.size;
     try {
-      const [sure, orphans, audits] = await Promise.all([
-        getSureMatches(), getOrphans(), getRemoteReferenceAudit(),
+      const [sure, orphans, audits, auto] = await Promise.all([
+        getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(),
         ...Object.values(this.pools).map((pool) => pool.load(this)),
       ]);
+      this.auto = auto.from;
       if (sure.running === null && sure.items.length >= SURE_MIN) {
         this.batches.push({ kind: 'sure', key: 'sure', items: sure.items });
       }
@@ -404,6 +421,14 @@ export class Deck {
     this.exit = answer;
     this.returning = null;
     this.failed = null;
+    if (card.kind === 'auto') {
+      this.cards = rest;
+      write(OFFERED_KEY, true);
+      if (answer === 'yes') void this.approveFrom(card.from);
+      this.fill();
+      return;
+    }
+    this.started = null;
     // Without a version to download, keeping it means asking again another time.
     if (card.kind === 'blocked' && answer === 'yes' && !this.versionOf(card)) answer = 'later';
 
@@ -421,7 +446,43 @@ export class Deck {
     this.done = [...this.done, entry];
     const held = this.done.filter((d) => d.held);
     if (held.length > HELD) this.release(held[0]);
+    this.offer(card, answer);
     this.fill();
+  }
+
+  /** Several certain matches in a row: the rest could go without asking. */
+  private offer(card: Card, answer: Answer) {
+    const certain = card.kind === 'match' && answer === 'yes' && card.candidate.score >= CERTAIN;
+    this.streak = certain ? this.streak + 1 : 0;
+    if (this.streak < STREAK || this.auto !== null || this.finished || read(OFFERED_KEY, false)) return;
+    this.streak = 0;
+    this.cards = [{ kind: 'auto', key: 'auto', from: CERTAIN }, ...this.cards];
+  }
+
+  /** Changes the limit on the offer. */
+  setLimit(from: number) {
+    const [top, ...rest] = this.cards;
+    if (top?.kind === 'auto') this.cards = [{ ...top, from }, ...rest];
+  }
+
+  private async approveFrom(from: number) {
+    // Your own answers first, so none of them is overruled.
+    this.flush();
+    await this.working;
+    try {
+      const { task_id, track_ids } = await setAutoApprove(from);
+      this.auto = from;
+      if (task_id === null) return;
+      this.started = { count: track_ids.length, taskId: task_id };
+      this.counts.possible -= track_ids.length;
+      for (const id of track_ids) this.answered.add(id);
+      // The card being looked at stays; the ones under it make way.
+      const [top, ...rest] = this.cards;
+      this.cards = top ? [top, ...rest.filter((c) => !('track' in c) || !this.answered.has(c.track.id))] : [];
+      this.fill();
+    } catch {
+      this.failed = "Couldn't turn on auto approve. Nothing was changed.";
+    }
   }
 
   /** Counts something as dealt with; the result takes it back. */
@@ -439,7 +500,7 @@ export class Deck {
     };
   }
 
-  private effect(card: Card, answer: Answer): Pick<Done, 'tally' | 'send' | 'undo'> & { size?: number } {
+  private effect(card: Exclude<Card, { kind: 'auto' }>, answer: Answer): Pick<Done, 'tally' | 'send' | 'undo'> & { size?: number } {
     if (answer === 'later') {
       if (!('track' in card)) return { tally: 'for later' };
       const { id } = card.track;
@@ -522,7 +583,8 @@ export class Deck {
     last.undo?.();
     this.returning = last.answer;
     this.done = this.done.slice(0, -1);
-    this.cards = [last.card, ...this.cards];
+    this.streak = 0;
+    this.cards = [last.card, ...this.cards.filter((c) => c.kind !== 'auto')];
   }
 
   /** The top card was dealt with somewhere else: the edit window. */
@@ -618,6 +680,7 @@ export function nameOf(card: Card): string {
     case 'rename': return `“${card.audit.local_name}”`;
     case 'sure': return 'the sure matches';
     case 'empty': return 'the empty artists and albums';
+    case 'auto': return 'auto approve';
   }
 }
 

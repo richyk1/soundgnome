@@ -187,12 +187,13 @@ impl TaskService {
         &self,
         conn: &mut SqliteConnection,
         track_ids: &[i32],
+        from: Option<f64>,
     ) -> shared::types::SoundomeResult<Task> {
         let task = Task {
             id: None,
             task_type: TaskType::ApproveMatches,
             status: TaskStatus::Pending,
-            payload: serde_json::json!({ "track_ids": track_ids }).to_string(),
+            payload: serde_json::json!({ "track_ids": track_ids, "from": from }).to_string(),
             label: Some("Add matched tracks".to_string()),
             progress: 0,
             total: Some(track_ids.len() as i32),

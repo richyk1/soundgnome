@@ -85,7 +85,7 @@
 
 <div class="library-page" style:--library-header-height={`${libraryHeaderHeight}px`}>
   <!-- Title row and section tabs stay pinned while the collection scrolls. -->
-  <div class="lib-top on-ground" bind:clientHeight={libraryHeaderHeight}>
+  <div class="lib-top" class:lit={lib.tab === 'albums' && lib.drillAlbum} bind:clientHeight={libraryHeaderHeight}>
   <header class="page-header">
     <div class="header-titles">
       {#if back}
@@ -145,9 +145,33 @@
     z-index: 20;
     margin: calc(-1 * var(--space-page)) calc(-1 * var(--space-page)) 0;
     padding: var(--space-page) var(--space-page) 12px;
+
+  }
+  /* Its ground, on a layer of its own so it can fade. */
+  .lib-top::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
     --ground-x: calc(var(--sidebar-width) + var(--safe-left));
     --ground-y: var(--safe-top);
+    background-color: var(--bg);
+    background-image: var(--ground);
+    background-repeat: no-repeat;
+    background-size: 100vw var(--app-height, 100dvh);
+    background-position: calc(-1 * var(--ground-x)) calc(-1 * var(--ground-y));
   }
+  /* A cover lights the bar too, until rows start to pass under it. */
+  @supports (animation-timeline: scroll()) {
+    .lib-top.lit::before {
+      /* A page too short to scroll runs no animation and stays clear. */
+      opacity: 0;
+      animation: ground-in linear both;
+      animation-timeline: scroll(nearest);
+      animation-range: 0 48px;
+    }
+  }
+  @keyframes ground-in { to { opacity: 1; } }
   .page-header {
     display: flex;
     flex-direction: row;

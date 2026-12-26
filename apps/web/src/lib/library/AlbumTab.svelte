@@ -5,6 +5,7 @@
   import SortDropdown from './SortDropdown.svelte';
   import AlbumGrid from './AlbumGrid.svelte';
   import LibraryOptions from './LibraryOptions.svelte';
+  import CoverGlow from '../CoverGlow.svelte';
   import PixelCover from '../PixelCover.svelte';
   import { runNavigation } from '../navigation-motion';
   import { scale } from 'svelte/transition';
@@ -25,6 +26,11 @@
   function remoteCover(src: string | null | undefined): string | null {
     return src && /^https?:\/\//.test(src) ? src : null;
   }
+
+  /** The album's own cover, or else one from its tracks. */
+  const albumArt = $derived(
+    remoteCover(lib.drillAlbum?.cover) ?? lib.albumTracks.find((t) => t.cover)?.cover ?? null,
+  );
 
   /** Total running time, e.g. 48:31 or 1:12:05. */
   function totalDuration(tracks: LibraryTrackDto[]): string | null {
@@ -52,9 +58,10 @@
 <!-- ── ALBUM DETAIL ──────────────────────────────────────────────────────── -->
 {#if lib.drillAlbum}
   {@const album = lib.drillAlbum}
-  <header class="detail-hero">
+  <header class="detail-hero glowing">
+    <CoverGlow src={albumArt} />
     <div class="cover-wrap detail-cover">
-      <PixelCover size="large" src={remoteCover(album.cover)} seed="album:{album.id}" alt={album.title} loading="eager" />
+      <PixelCover size="large" src={albumArt} seed="album:{album.id}" alt={album.title} loading="eager" />
     </div>
     <div class="detail-info">
       <h1>{album.title}</h1>
@@ -187,6 +194,8 @@
 {/if}
 
 <style>
+  /* The light falls from the cover across the header and onto the first tracks. */
+  .glowing { --glow-inset: -170px auto -150px -90px; --glow-width: min(600px, 100% + 180px); position: relative; margin-top: 12px; isolation: isolate; }
   .section-title { display: flex; align-items: baseline; gap: 8px; font-size: 16px; }
   i.section-count { font-size: 16px; align-self: center; color: var(--muted-2); }
 

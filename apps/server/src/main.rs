@@ -212,7 +212,7 @@ fn rocket() -> _ {
         services.clone(),
         cancellation_registry.clone(),
     ));
-    let match_lookup = MatchLookup::start(services.clone());
+    let match_lookup = MatchLookup::start(services.clone(), task_executor.clone());
 
     task_executor.resume(&services, &mut database::init_connection(&db_url));
 
@@ -461,6 +461,8 @@ fn rocket() -> _ {
                 routes::validations::get_match_candidates,
                 routes::validations::look_up_matches,
                 routes::validations::get_lookup_progress,
+                routes::validations::get_auto_approve,
+                routes::validations::set_auto_approve,
                 routes::validations::get_sure_matches,
                 routes::validations::approve_sure_matches,
                 routes::validations::get_youtube_provider_candidates,

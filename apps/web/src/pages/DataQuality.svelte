@@ -1,13 +1,12 @@
 <script lang="ts">
   import { getContext, onMount } from 'svelte';
+  import CoverGlow from '../lib/CoverGlow.svelte';
   import Dialog from '../lib/Dialog.svelte';
   import PixelCover from '../lib/PixelCover.svelte';
   import TrackCard from '../lib/TrackCard.svelte';
   import { approveValidation, rejectValidation } from '../lib/api';
   import { haptic } from '../lib/haptics';
-  import { fade } from 'svelte/transition';
-  import { artwork } from '../lib/artwork';
-  import { duration, roll } from '../lib/motion';
+  import { roll } from '../lib/motion';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import CardFace from '../lib/sort/CardFace.svelte';
   import SwipeCard from '../lib/sort/SwipeCard.svelte';
@@ -46,6 +45,7 @@
       case 'pair': return { question: `Same ${card.type}?`, no: 'No, different', yes: 'Yes, merge' };
       case 'rename': return { question: 'Use the online name?', no: 'Keep mine', yes: 'Rename' };
       case 'sure': return { question: `Add ${n(card.items.length)} sure matches?`, no: 'One by one', yes: 'Add all' };
+      case 'auto': return { question: 'Approve ones like these for you?', no: 'Not now', yes: 'Turn on' };
       case 'empty': return { question: `Delete ${n(card.items.length)} empty artists and albums?`, no: 'Leave them', yes: 'Delete' };
     }
   }
@@ -72,11 +72,15 @@
     };
   });
 
+  let lastHeard: ReturnType<typeof heard> = null;
   /** While you listen, the next card plays by itself. */
-  function carryOn(before: ReturnType<typeof heard>, step: () => void) {
+  function carryOn(card: ReturnType<typeof heard>, step: () => void) {
+    const before = card ?? lastHeard;
+    lastHeard = before;
     const listening = !!before && (player?.isPlaying(before.id, 'library') ?? false);
     step();
     if (!listening || !before) return;
+    if (deck.cards[0]?.kind === 'auto') return;
     const next = deck.finished ? null : heard(deck.cards[0]);
     if (next?.id === before.id) return;
     player.play(toPlayer(next ?? before));
@@ -130,6 +134,12 @@
     {#if !deck.loading && deck.left > 0}<p class="left"><span class="num" use:roll={deck.left}>{n(deck.left)}</span> left</p>{/if}
   </header>
 
+  {#if deck.started}
+    <p class="auto" role="status">Adding {n(deck.started.count)} matches. <a href="#tasks/{deck.started.taskId}">See them in Activity</a></p>
+  {:else if deck.auto !== null}
+    <p class="auto">Matches from {Math.round(deck.auto * 100)}% up are added for you. <a href="#tools/checks">Change</a></p>
+  {/if}
+
   {#if deck.failed}
     <p class="failed" role="alert">{deck.failed}</p>
   {/if}
@@ -179,9 +189,7 @@
       </div>
 
       <div class="stack">
-        {#key light}
-          {#if light}<img class="light" src={artwork(light, 'small')} alt="" aria-hidden="true" transition:fade={{ duration: duration(500) }} onerror={(e) => ((e.currentTarget as HTMLElement).hidden = true)} />{/if}
-        {/key}
+        <CoverGlow src={light} />
         {#if !top}
           <div class="blank" role="status" aria-label="Loading"><span class="sk blank-art"></span><span class="sk blank-a"></span><span class="sk blank-b"></span></div>
         {/if}
@@ -236,12 +244,15 @@
     /* Centred on the window, like the player under it, as far as the space allows. */
     padding-right: clamp(var(--space-page), 100% - 420px - var(--space-page), var(--sidebar-width) + var(--space-page)); }
   .page.playing { flex: 1 0 auto; height: 0; min-height: 500px; }
-  header, .game, .end, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
+  header, .game, .end, .auto, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
   .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
   h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.05; letter-spacing: -0.035em; }
   .left { margin: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .num { display: inline-block; }
+  .auto { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+  .auto a { color: var(--accent); }
+  .auto + .failed { margin-top: 0; }
   .failed { margin-bottom: 12px; font-size: 13px; line-height: 1.45; color: var(--error); }
 
   .round { display: flex; gap: 3px; margin-bottom: 16px; }
@@ -250,8 +261,7 @@
   .round .later { background: var(--border-heavy); }
 
   /* Room below for the edges of the cards underneath. */
-  .stack { position: relative; flex: 1; min-height: 0; max-height: 600px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin-bottom: 36px; }
-  .light { position: absolute; z-index: -1; inset: -4% -14%; width: 128%; height: 108%; object-fit: cover; border-radius: 50%; filter: blur(64px) saturate(1.4); opacity: var(--ambient); pointer-events: none; }
+  .stack { --glow-inset: -4% -14%; position: relative; flex: 1; min-height: 0; max-height: 600px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin-bottom: 36px; }
   .blank { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-panel); }
   .blank-art { flex: 1; width: 100%; border-radius: 0; }
   .blank-a { width: 50%; height: 18px; margin: 4px 20px 0; }

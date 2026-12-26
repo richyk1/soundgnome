@@ -5,6 +5,7 @@
   import { platformLabel } from '../library/platform';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../player';
   import type { MatchCandidateDto, PendingValidationDto } from '../types';
+  import AutoLimit from './AutoLimit.svelte';
   import { clock, deck, names, type Card } from './deck.svelte';
   import { playable, toPlayer } from './listen';
 
@@ -112,6 +113,12 @@
       <li><span class="t">{candidate.title}</span><span class="sub">{names(candidate.artists)}</span></li>
     {/each}
   </ul>
+{:else if card.kind === 'auto'}
+  <div class="text alone">
+    <h2>{question}</h2>
+    <p class="sub">Several matches in a row were right. Matches this certain can be added without asking, now and when new tracks come in. You can change it in Tools.</p>
+  </div>
+  <div class="offer"><AutoLimit value={card.from} onchange={(from) => deck.setLimit(from)} /></div>
 {:else if card.kind === 'empty'}
   <div class="text alone">
     <h2>{question}</h2>
@@ -173,6 +180,7 @@
   .stays { margin-top: auto; padding-top: 12px; font-size: 13px; color: var(--muted-2); }
   .side.keep .stays { font-weight: 600; color: var(--accent); }
 
+  .offer { padding: 0 20px 20px; }
   .list { flex: 1; min-height: 0; margin: 0; padding: 0 20px 12px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
   .list li { padding: 8px 0; border-top: 1px solid var(--border-soft); content-visibility: auto; contain-intrinsic-size: auto 56px; }
 </style>

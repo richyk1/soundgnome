@@ -151,19 +151,63 @@ fn says_more(track: &Track, found: &Track) -> bool {
         })
 }
 
-/// The match of a track, if it is certain enough to approve without a closer look.
-fn sure_match(track: &Track, candidates: Vec<MatchCandidate>) -> Option<MatchCandidate> {
-    let best = candidates.into_iter().next()?;
-    let same_length = match (track.duration, best.track.duration) {
+/// Words that make it another recording. "Version" is not one: "single version" and
+/// the like name the release.
+fn is_other_version(track: &Track, found: &Track) -> bool {
+    const MORE: &[&str] = &["acapella", "demo", "instrumental"];
+    let explained = words(&found.title);
+    version_qualifiers_conflict(&track.title, &found.title)
+        || words(&track.title).iter().any(|w| {
+            w != "version"
+                && (VERSIONS.contains(&w.as_str()) || MORE.contains(&w.as_str()))
+                && !explained.contains(w)
+        })
+}
+
+fn same_length(ours: Option<i32>, theirs: Option<i32>) -> bool {
+    match (ours, theirs) {
         (Some(ours), Some(theirs)) => (ours - theirs).abs() <= SURE_DURATION_DIFF_SECS,
         _ => true,
+    }
+}
+
+/// Which matches to approve together.
+#[derive(Clone, Copy)]
+pub enum Certain {
+    /// Those hardly anyone would turn down, offered as one question.
+    Sure,
+    /// Those at least this certain (0 to 1), as the user chose to approve unasked.
+    From(f64),
+}
+
+/// The match of a track, if it is certain enough to approve without a closer look.
+fn certain_match(
+    track: &Track,
+    candidates: Vec<MatchCandidate>,
+    certain: Certain,
+) -> Option<MatchCandidate> {
+    let best = candidates.into_iter().next()?;
+    let found = &best.track;
+    let ok = match certain {
+        Certain::Sure => {
+            best.provider == "acoustid"
+                && best.score >= SURE_SCORE
+                && same_length(track.duration, found.duration)
+                && !version_qualifiers_conflict(&track.title, &found.title)
+                && !says_more(track, found)
+        }
+        Certain::From(from) => {
+            best.score >= from
+                && !is_other_version(track, found)
+                && same_length(
+                    track
+                        .duration
+                        .or_else(|| Track::probe_audio_duration(track.file_path.as_deref()?)),
+                    found.duration,
+                )
+        }
     };
-    let sure = best.provider == "acoustid"
-        && best.score >= SURE_SCORE
-        && same_length
-        && !version_qualifiers_conflict(&track.title, &best.track.title)
-        && !says_more(track, &best.track);
-    sure.then_some(best)
+    ok.then_some(best)
 }
 
 fn recording_url(track: &Track) -> Option<String> {
@@ -268,11 +312,24 @@ impl MatchService {
         self.match_repo.count_unchecked_no_match(conn)
     }
 
-    /// Tracks with a match certain enough to approve many at once. Leaves out those
-    /// whose recording is in the library already or matched another track before.
-    pub fn sure_matches(
+    pub fn auto_approve_from(&self, conn: &mut SqliteConnection) -> SoundomeResult<Option<f64>> {
+        self.match_repo.auto_approve_from(conn)
+    }
+
+    pub fn set_auto_approve_from(
         &self,
         conn: &mut SqliteConnection,
+        from: Option<f64>,
+    ) -> SoundomeResult<()> {
+        self.match_repo.set_auto_approve_from(conn, from)
+    }
+
+    /// Tracks with a match certain enough to approve many at once. Leaves out those
+    /// whose recording is in the library already or matched another track before.
+    pub fn certain_matches(
+        &self,
+        conn: &mut SqliteConnection,
+        certain: Certain,
     ) -> SoundomeResult<Vec<(Track, MatchCandidate)>> {
         let mut tracks = self
             .track_repo
@@ -286,7 +343,7 @@ impl MatchService {
             let Some(found) = track
                 .id
                 .and_then(|id| saved.remove(&id))
-                .and_then(|candidates| sure_match(&track, candidates))
+                .and_then(|candidates| certain_match(&track, candidates, certain))
             else {
                 continue;
             };
@@ -300,12 +357,13 @@ impl MatchService {
         Ok(sure)
     }
 
-    /// The match `sure_matches` offered for this track, unless the track was dealt
+    /// The match `certain_matches` offered for this track, unless the track was dealt
     /// with or the recording added since.
-    pub fn sure_match_of(
+    pub fn certain_match_of(
         &self,
         conn: &mut SqliteConnection,
         track_id: i32,
+        certain: Certain,
     ) -> SoundomeResult<Option<MatchCandidate>> {
         let Ok(track) = self.track_repo.get_by_id(conn, track_id) else {
             return Ok(None);
@@ -317,7 +375,7 @@ impl MatchService {
             .saved(conn, std::slice::from_ref(&track))?
             .remove(&track_id)
             .unwrap_or_default();
-        let found = sure_match(&track, candidates);
+        let found = certain_match(&track, candidates, certain);
         Ok(
             found
                 .filter(|m| recording_url(&m.track).is_none_or(|url| !self.in_library(conn, &url))),

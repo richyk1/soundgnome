@@ -30,6 +30,12 @@ Suggestions are looked up in the background and saved, one track at a time becau
 
 With an [AcoustID key](../getting-started/configuration.md#tagger), tracks are also recognized by how they sound, whatever their title says. The percentage combines how sure AcoustID is with how well the artist and title agree, so a mashup of a known song scores lower than the song itself.
 
+### Auto approve
+
+**Auto approve matches** under **Checks** in Tools adds tracks with their match when it is at least as certain as you choose: 85%, 90% or 95%. It starts with what is waiting and continues as new matches are found, at most once a minute and never during another task. After three matches of 90% or more in a row, a card offers to turn it on.
+
+You are still asked when the length differs by more than 8 seconds, when either title names another version (a remix, an instrumental, a live recording), or when the recording is already in the library.
+
 ### Adding many at once
 
 When at least five matches are 90% sure by sound, one card offers to add them all. A track is left out when its length differs by more than 8 seconds, when its title has words the match doesn't explain (an edit, a flip, a second song), or when the recording is already in the library.
@@ -73,6 +79,8 @@ Enabling AI metadata cleanup ([guides/ai-metadata.md](ai-metadata.md)) before sy
 | `GET` | `/api/validations/page` | One page of a group: `group` (`possible`, `no_match`, `blocked`), `search`, `after` (last id of the previous page), `limit` |
 | `PATCH` | `/api/validations/:id` | Approve: apply metadata patch and finalise |
 | `DELETE` | `/api/validations/:id` | Reject: delete row and staged file |
+| `GET` | `/api/validations/auto-approve` | The limit for approving matches unasked, and how many tracks it covers. `at` counts for another limit |
+| `PUT` | `/api/validations/auto-approve` | Set the limit (`from`, 0.5 to 1) or turn it off (`null`); returns the task adding what is covered now |
 | `GET` | `/api/validations/sure` | Matches certain enough to add together, and the task adding them if one runs |
 | `POST` | `/api/validations/sure/approve` | Add these tracks (`ids`) with their match, in a background task |
 | `POST` | `/api/validations/matches` | Saved candidates for several tracks (`ids`); moves missing ones to the front of the queue. `refresh: true` looks them up again |

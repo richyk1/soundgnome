@@ -98,6 +98,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    match_settings (id) {
+        id -> Integer,
+        auto_approve_from -> Nullable<Double>,
+    }
+}
+
+diesel::table! {
     playlist (id) {
         id -> Integer,
         name -> Text,
@@ -235,6 +242,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     dedup_ignore,
     genre,
     match_cache,
+    match_settings,
     playlist,
     playlist_tracks,
     reference_audit_cache,

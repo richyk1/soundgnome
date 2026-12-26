@@ -120,6 +120,33 @@ export async function approveSureMatches(ids: number[]): Promise<ApprovalDto> {
   return res.json();
 }
 
+/** Matches from this certainty up are approved unasked, or `null` when off. */
+export interface AutoApprove {
+  from: number | null;
+  /** How many tracks in Review that covers now. */
+  matches: number;
+}
+
+/** `at` counts what another limit would cover. */
+export async function getAutoApprove(at?: number): Promise<AutoApprove> {
+  const res = await fetch(`${BASE}/validations/auto-approve${at === undefined ? '' : `?at=${at}`}`);
+  if (!res.ok) throw new Error(`Failed to fetch auto approve: ${res.statusText}`);
+  return res.json();
+}
+
+/** Starts with what is in Review now, in a background task. */
+export async function setAutoApprove(
+  from: number | null,
+): Promise<{ from: number | null; task_id: number | null; track_ids: number[] }> {
+  const res = await fetch(`${BASE}/validations/auto-approve`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from }),
+  });
+  if (!res.ok) throw new Error(`Failed to set auto approve: ${res.statusText}`);
+  return res.json();
+}
+
 /** Matches for tracks on screen, most urgent first. See `matchLookup.svelte.ts`. */
 export async function lookUpMatches(ids: number[], refresh = false): Promise<MatchLookupDto[]> {
   const res = await fetch(`${BASE}/validations/matches`, {
