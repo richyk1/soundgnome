@@ -272,26 +272,16 @@ fn rocket() -> _ {
     }
     */
 
-    // Maintenance backfills (fingerprint / artwork) cannot resume across a restart
-    // and would otherwise wedge their Tools page showing "Running" forever. Mark any
-    // left over from a previous run as failed so the page frees up; both are
-    // idempotent and cheap to re-run from the button.
+    // Nothing resumes on its own, so whatever a previous run left unfinished would
+    // show as running forever.
     {
         let conn = &mut database::init_connection(&db_url);
         if let Ok(stale) = services.task_service.get_stale_running(conn) {
-            for task in stale {
-                let is_backfill = matches!(
-                    task.task_type,
-                    shared::models::TaskType::EmbedArtworkBackfill
-                        | shared::models::TaskType::FingerprintBackfill
-                );
-                if let (true, Some(id)) = (is_backfill, task.id) {
-                    let _ = services.task_service.set_failed(
-                        conn,
-                        id,
-                        "Interrupted by a server restart",
-                    );
-                }
+            for id in stale.into_iter().filter_map(|task| task.id) {
+                let _ =
+                    services
+                        .task_service
+                        .set_failed(conn, id, "Interrupted by a server restart");
             }
         }
     }

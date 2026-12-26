@@ -204,13 +204,20 @@ impl TaskService {
         self.task_repo.set_cancelled(conn, id)
     }
 
-    /// Return all tasks currently stuck in `Running` status (e.g. after a crash).
+    /// Return the tasks a previous run left unfinished, running or still queued.
+    /// The queue lives in memory, so at startup none of them will continue.
     pub fn get_stale_running(
         &self,
         conn: &mut SqliteConnection,
     ) -> shared::types::SoundomeResult<Vec<Task>> {
-        self.task_repo
-            .get_by_status(conn, TaskStatus::Running.as_ref())
+        let mut tasks = self
+            .task_repo
+            .get_by_status(conn, TaskStatus::Running.as_ref())?;
+        tasks.extend(
+            self.task_repo
+                .get_by_status(conn, TaskStatus::Pending.as_ref())?,
+        );
+        Ok(tasks)
     }
 
     /// Reset a task (Running or Failed) back to Pending so it can be re-executed.
