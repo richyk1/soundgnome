@@ -62,15 +62,11 @@
     {/each}
   </dl>
   {#if last && last.failures.length > 0}
-    <details class="failed">
-      <summary>Which ones failed</summary>
-      <ul>
-      {#each last.failures as f, i (i)}
+    <ul class="failed">
+      {#each last.failures.slice(0, 3) as f, i (i)}
         <li><span class="track">{trackName(f.track)}</span> {plain(f.reason)}</li>
       {/each}
-      {#if last.failed > last.failures.length}<li>And {last.failed - last.failures.length} more, in Activity.</li>{/if}
-      </ul>
-    </details>
+    </ul>
   {/if}
   <div class="actions">
     {#if active && last}
@@ -78,6 +74,7 @@
     {:else}
       <button class="btn-secondary btn-sm" disabled={busy} onclick={() => act('start', () => downloadUrl(url))}>Sync now</button>
     {/if}
+    {#if last}<a class="btn-secondary btn-sm" href="#tasks/{last.task_id}">See every track</a>{/if}
     <a class="btn-secondary btn-sm" href={url} target="_blank" rel="noopener noreferrer">Open on {platform}<i class="pxi pxi-external-link" aria-hidden="true"></i></a>
   </div>
   {#if failed}<p class="problem" role="alert">{failed}</p>{/if}
@@ -90,15 +87,12 @@
   dt { font-size: 12px; color: var(--muted); }
   dd { margin: 2px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text-bright); }
   .failed { font-size: 13px; color: var(--muted); }
-  summary { width: fit-content; font-weight: 500; cursor: pointer; }
-  summary:hover { color: var(--text-bright); }
-  ul { margin: 6px 0 0; padding: 0; list-style: none; line-height: 1.45; }
+  ul { margin: 0; padding: 0; list-style: none; line-height: 1.45; }
   li { padding: 4px 0; }
   .track { color: var(--text); font-weight: 500; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .actions a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .actions :is(a, button) { min-height: 44px; }
-    summary { padding: 12px 0; }
-  }
+    }
 </style>

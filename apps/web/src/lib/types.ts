@@ -87,6 +87,15 @@ export interface ApprovalDto {
   task_id: number;
   progress: number;
   total: number;
+  /** Another task has to finish first. */
+  waiting: boolean;
+}
+
+export interface LookupProgressDto {
+  state: 'working' | 'waiting' | 'paused' | 'done';
+  checked: number;
+  total: number;
+  current: string | null;
 }
 
 export interface SureMatchesDto {
@@ -115,7 +124,11 @@ export type TaskType =
   | 'ReferenceAudit'
   | 'EmbedArtworkBackfill'
   | 'FingerprintBackfill'
-  | 'ApproveMatches';
+  | 'ApproveMatches'
+  | 'RestoreFile'
+  | 'FindImages'
+  | 'ReviewTracks'
+  | 'LibraryChange';
 
 export interface TaskTrackErrorDto {
   track: string;
@@ -134,8 +147,14 @@ export interface TaskStatsDto {
   to_validate: number;
   skipped: number;
   errors: TaskTrackErrorDto[];
+  /** What is being worked on right now. */
+  current: string | null;
+  removed: number;
+  /** The latest few in a list of tasks, all of them in a single task. */
+  added_tracks: TaskTrackValidationDto[];
   to_validate_tracks: TaskTrackValidationDto[];
   skipped_tracks: TaskTrackValidationDto[];
+  removed_tracks: TaskTrackValidationDto[];
   ai_curation: AiCurationProgressDto | null;
   backfill: BackfillProgressDto | null;
 }
@@ -164,6 +183,7 @@ export interface TaskDto {
   stats: TaskStatsDto | null;
   /** Platform/source inferred from task payload (e.g. "soundcloud", "spotify", "youtube") */
   source_platform: string | null;
+  can_retry: boolean;
   created_at: string | null;
   updated_at: string | null;
 }

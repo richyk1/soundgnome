@@ -6,7 +6,7 @@ use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shared::models::Artist;
+use shared::models::{Artist, TaskTrackValidation};
 
 use crate::routes::albums::AlbumDto;
 use crate::routes::tracks::{reference_to_dto, AddReferenceBody, ReferenceDto, TrackDto};
@@ -336,9 +336,28 @@ pub async fn merge(
     }
 
     db.run(move |conn| {
-        services
+        let mut merged = Vec::with_capacity(body.source_ids.len());
+        for &id in &body.source_ids {
+            let source = services.artist_service.get_by_id(conn, id)?;
+            merged.push(TaskTrackValidation {
+                track: source.name,
+                track_id: None,
+                reason: None,
+            });
+        }
+        let kept = services
             .artist_service
-            .merge_into(conn, &body.source_ids, body.target_id)
+            .merge_into(conn, &body.source_ids, body.target_id)?;
+        let copies = match merged.len() {
+            1 => "a duplicate".to_string(),
+            n => format!("{n} duplicates"),
+        };
+        services.task_service.record_change(
+            conn,
+            format!("Merged {copies} into {}", kept.name),
+            merged,
+        );
+        Ok::<_, shared::errors::Error>(kept)
     })
     .await
     .and_then(|artist| {

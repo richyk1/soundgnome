@@ -35,7 +35,7 @@ const waitText = (seconds: number) => {
 
 /**
  * What a raw downloader or server message means for the person. The raw text
- * stays available under "Technical details". Unknown messages say so.
+ * can be copied from a task's page in Activity. Unknown messages say so.
  */
 export function plain(raw: string): string {
   const m = stripPrefix(raw);

@@ -8,7 +8,7 @@ use domain::services::{
 };
 use shared::{
     errors::Error,
-    models::{TaskStats, TaskTrackError},
+    models::{TaskTrackError, Track},
     types::SoundomeResult,
 };
 
@@ -37,30 +37,38 @@ pub async fn approve(
     cancelled: &AtomicBool,
 ) -> SoundomeResult<()> {
     let total = track_ids.len() as i32;
-    let mut stats = TaskStats::default();
-    for (done, &id) in track_ids.iter().enumerate() {
+    let mut stats = services.task_service.carried_over(conn, task_id);
+    for &id in track_ids {
         if cancelled.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
+        // Added before a restart.
+        if stats.has(id) {
+            continue;
+        }
         match services.match_service.sure_match_of(conn, id)? {
             None => stats.skipped += 1,
-            Some(found) => match add(services, conn, id, &found).await {
-                Ok(()) => stats.downloaded += 1,
-                Err(e) => {
-                    tracing::warn!("Could not add matched track {id}: {e}");
-                    stats.errors.push(TaskTrackError {
-                        track: found.track.display(),
-                        reason: e.to_string(),
-                        track_id: Some(id),
-                        provider_url: None,
-                    });
+            Some(found) => {
+                stats.current = Some(found.track.display());
+                services.task_service.update_stats(conn, task_id, &stats)?;
+                match add(services, conn, id, &found).await {
+                    Ok(track) => stats.record(&track),
+                    Err(e) => {
+                        tracing::warn!("Could not add matched track {id}: {e}");
+                        stats.fail(TaskTrackError {
+                            track: found.track.display(),
+                            reason: e.to_string(),
+                            track_id: Some(id),
+                            provider_url: None,
+                        });
+                    }
                 }
-            },
+            }
         }
         services.task_service.update_stats(conn, task_id, &stats)?;
         services
             .task_service
-            .update_progress(conn, task_id, done as i32 + 1, total)?;
+            .update_progress(conn, task_id, stats.handled(), total)?;
     }
     Ok(())
 }
@@ -70,8 +78,8 @@ async fn add(
     conn: &mut SqliteConnection,
     id: i32,
     found: &MatchCandidate,
-) -> SoundomeResult<()> {
-    services
+) -> SoundomeResult<Track> {
+    let track = services
         .download_service
         .finalize_validated_track(conn, id, patch_from(found))
         .await?;
@@ -79,5 +87,5 @@ async fn add(
     if let Some(recording) = found.track.get_metadata() {
         services.track_service.add_reference(conn, id, recording)?;
     }
-    Ok(())
+    Ok(track)
 }

@@ -7,7 +7,7 @@ import type {
   ReviewGroup,
   PatchValidationBody,
   MatchCandidateDto,
-  TaskDto,
+  LookupProgressDto, TaskDto,
   LibraryTrackDto,
   UpdateTrackBody,
   LibraryAlbumDto,
@@ -194,6 +194,20 @@ export async function getRecentTracks(limit = 20): Promise<RecentTrack[]> {
 export async function getTasks(): Promise<TaskDto[]> {
   const res = await fetch(`${BASE}/tasks`);
   if (!res.ok) throw new Error(`Failed to fetch tasks: ${res.statusText}`);
+  return res.json();
+}
+
+/** One task with every track it dealt with. */
+export async function getTask(id: number): Promise<TaskDto> {
+  const res = await fetch(`${BASE}/tasks/${id}`);
+  if (!res.ok) throw new Error(`Failed to fetch task: ${res.statusText}`);
+  return res.json();
+}
+
+/** How far the background lookup of matches for Review is. */
+export async function getLookupProgress(): Promise<LookupProgressDto> {
+  const res = await fetch(`${BASE}/validations/lookup`);
+  if (!res.ok) throw new Error(`Failed to fetch lookup progress: ${res.statusText}`);
   return res.json();
 }
 
@@ -566,36 +580,10 @@ export async function fetchAlbumCoverFromReferences(id: number): Promise<ImageRe
   return res.json();
 }
 
-export type BatchThumbnailResult = {
-  count: number;
-  skipped: number;
-};
-
-/**
- * Batch fetch: for each artist without an icon, try to resolve one from its
- * existing references (Spotify, SoundCloud, YouTube Music).
- * Returns the number of artists now with an icon and the number that remain without.
- */
-export async function batchFetchArtistIcons(): Promise<BatchThumbnailResult> {
-  const res = await fetch(`${BASE}/batch/fetch-artist-icons`, { method: 'POST' });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
-  return res.json();
-}
-
-/**
- * Batch fetch: for each album without a cover, try to resolve one from its
- * existing references (Spotify, SoundCloud, YouTube Music).
- * Returns the number of albums now with a cover and the number that remain without.
- */
-export async function batchFetchAlbumCovers(): Promise<BatchThumbnailResult> {
-  const res = await fetch(`${BASE}/batch/fetch-album-covers`, { method: 'POST' });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
+/** Look up the missing artist icons or album covers, in a background task. */
+export async function findImages(kind: 'artists' | 'albums'): Promise<{ task_id: number }> {
+  const res = await fetch(`${BASE}/batch/${kind === 'artists' ? 'fetch-artist-icons' : 'fetch-album-covers'}`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Failed to start: ${res.statusText}`);
   return res.json();
 }
 

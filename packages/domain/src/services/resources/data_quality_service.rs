@@ -16,7 +16,7 @@ use shared::{
         AiCleanupLogEntry, Album, Artist, DataQualityEntityType, DedupIgnoreEntry,
         DuplicateCandidate, DuplicateGroup, OrphanCleanupResult, OrphanedEntity, Platform,
         PlaylistConsistencyIssue, Reference, ReferenceAuditResult, ReferenceAuditStatus,
-        ReferenceAuditView, ReferenceType, StructuralFinding, Track,
+        ReferenceAuditView, ReferenceType, StructuralFinding, TaskStats, Track,
     },
     types::SoundomeResult,
     utils::string::{string_similarity, SimilarityAlgorithm},
@@ -381,6 +381,11 @@ impl DataQualityService {
             if cancel_flag.load(Ordering::Relaxed) {
                 return Err(Error::Cancelled);
             }
+            let stats = TaskStats {
+                current: Some(job.local_name.clone()),
+                ..Default::default()
+            };
+            self.task_service.update_stats(conn, task_id, &stats)?;
 
             let (remote_name, similarity_score, status) = if job.reference.id == Some(0) {
                 (None, None, ReferenceAuditStatus::Missing)

@@ -7,8 +7,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::utils::{
-    cancellation::CancellationRegistry, database::Db, error::CustomError,
-    task_executor::TaskExecutor,
+    database::Db,
+    error::CustomError,
+    task_executor::{TaskExecutor, Work},
 };
 
 // ================================================================================================
@@ -120,11 +121,9 @@ pub async fn update_settings(
 pub async fn trigger_all(
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-    registry: &rocket::State<Arc<CancellationRegistry>>,
     executor: &rocket::State<Arc<TaskExecutor>>,
 ) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
     let services = Arc::clone(services);
-    let registry = Arc::clone(registry);
     let executor = Arc::clone(executor);
 
     let subscriptions = db
@@ -193,15 +192,12 @@ pub async fn trigger_all(
             }
         };
         let Some(task_id) = task.id else { continue };
-        let cancel_flag = registry.register(task_id);
         let url = subscription.url.clone();
         match subscription.entity_type {
             shared::models::SyncEntityType::Playlist => {
-                executor.enqueue_playlist_sync(task_id, url, cancel_flag)
+                executor.enqueue(task_id, Work::Playlist(url))
             }
-            shared::models::SyncEntityType::Artist => {
-                executor.enqueue_artist_sync(task_id, url, cancel_flag)
-            }
+            shared::models::SyncEntityType::Artist => executor.enqueue(task_id, Work::Artist(url)),
         }
         task_ids.push(task_id);
     }

@@ -3,7 +3,34 @@ use std::{collections::HashMap, sync::Arc};
 use diesel::SqliteConnection;
 
 use crate::ports::repositories::TaskRepository;
-use shared::models::{Task, TaskStatus, TaskType};
+use shared::models::{Task, TaskStats, TaskStatus, TaskTrackValidation, TaskType, Track};
+
+/// Tracks reviewed no further apart than this count as one sitting.
+const REVIEW_SITTING: chrono::Duration = chrono::Duration::minutes(30);
+
+/// Restarts a running task may see in a row without any progress.
+const MAX_RESTARTS: i32 = 5;
+
+fn new_task(
+    task_type: TaskType,
+    status: TaskStatus,
+    payload: serde_json::Value,
+    label: Option<String>,
+) -> Task {
+    Task {
+        id: None,
+        task_type,
+        status,
+        payload: payload.to_string(),
+        label,
+        progress: 0,
+        total: None,
+        error: None,
+        stats: None,
+        created_at: None,
+        updated_at: None,
+    }
+}
 
 pub struct TaskService {
     task_repo: Arc<dyn TaskRepository + Send + Sync>,
@@ -63,27 +90,96 @@ impl TaskService {
             .collect())
     }
 
-    /// Create a new pending task for a one-shot library maintenance backfill.
-    pub fn create_backfill(
+    /// Create a new pending task.
+    pub fn create(
         &self,
         conn: &mut SqliteConnection,
         task_type: TaskType,
-        label: &str,
+        payload: serde_json::Value,
+        label: Option<String>,
     ) -> shared::types::SoundomeResult<Task> {
-        let task = Task {
-            id: None,
-            task_type,
-            status: TaskStatus::Pending,
-            payload: "{}".to_string(),
-            label: Some(label.to_string()),
-            progress: 0,
-            total: None,
-            error: None,
-            stats: None,
-            created_at: None,
-            updated_at: None,
+        self.task_repo.create(
+            conn,
+            &new_task(task_type, TaskStatus::Pending, payload, label),
+        )
+    }
+
+    /// Put a change that is already done in the history. Failing to do so does not
+    /// undo the change, so it is only logged.
+    pub fn record_change(
+        &self,
+        conn: &mut SqliteConnection,
+        label: String,
+        removed: Vec<TaskTrackValidation>,
+    ) {
+        let task = new_task(
+            TaskType::LibraryChange,
+            TaskStatus::Completed,
+            serde_json::json!({}),
+            Some(label),
+        );
+        let saved = self.task_repo.create(conn, &task).and_then(|task| {
+            let stats = TaskStats {
+                removed_tracks: removed,
+                ..Default::default()
+            };
+            match task.id {
+                Some(id) if !stats.removed_tracks.is_empty() => {
+                    self.task_repo.update_stats(conn, id, &stats)
+                }
+                _ => Ok(()),
+            }
+        });
+        if let Err(e) = saved {
+            tracing::warn!("Could not add a change to the history: {e}");
+        }
+    }
+
+    /// Put a track the user added or removed in Review in the history. Reviewing is
+    /// done one track after another, so those close together share an entry.
+    pub fn record_review(&self, conn: &mut SqliteConnection, track: &Track, added: bool) {
+        if let Err(e) = self.try_record_review(conn, track, added) {
+            tracing::warn!("Could not add a reviewed track to the history: {e}");
+        }
+    }
+
+    fn try_record_review(
+        &self,
+        conn: &mut SqliteConnection,
+        track: &Track,
+        added: bool,
+    ) -> shared::types::SoundomeResult<()> {
+        let since = chrono::Utc::now().naive_utc() - REVIEW_SITTING;
+        let open = self
+            .task_repo
+            .get_all(conn)?
+            .into_iter()
+            .find(|t| t.task_type == TaskType::ReviewTracks)
+            .filter(|t| t.updated_at.is_some_and(|at| at > since));
+        let task = match open {
+            Some(task) => task,
+            None => self.task_repo.create(
+                conn,
+                &new_task(
+                    TaskType::ReviewTracks,
+                    TaskStatus::Completed,
+                    serde_json::json!({}),
+                    None,
+                ),
+            )?,
         };
-        self.task_repo.create(conn, &task)
+        let mut stats = task.stats.unwrap_or_default();
+        if added {
+            stats.record(track);
+        } else {
+            stats.removed_tracks.push(TaskTrackValidation {
+                track: track.display(),
+                track_id: None,
+                reason: None,
+            });
+        }
+        let id = task.id.expect("persisted task must have an id");
+        self.task_repo.update_stats(conn, id, &stats)
     }
 
     /// Create a new pending task that adds matched tracks to the library.
@@ -115,20 +211,12 @@ impl TaskService {
         url: &str,
         label: Option<String>,
     ) -> shared::types::SoundomeResult<Task> {
-        let task = Task {
-            id: None,
-            task_type: TaskType::SyncPlaylist,
-            status: TaskStatus::Pending,
-            payload: serde_json::json!({ "url": url }).to_string(),
+        self.create(
+            conn,
+            TaskType::SyncPlaylist,
+            serde_json::json!({ "url": url }),
             label,
-            progress: 0,
-            total: None,
-            error: None,
-            stats: None,
-            created_at: None,
-            updated_at: None,
-        };
-        self.task_repo.create(conn, &task)
+        )
     }
 
     /// Create a new pending task for an artist sync.
@@ -138,20 +226,12 @@ impl TaskService {
         url: &str,
         label: Option<String>,
     ) -> shared::types::SoundomeResult<Task> {
-        let task = Task {
-            id: None,
-            task_type: TaskType::SyncArtist,
-            status: TaskStatus::Pending,
-            payload: serde_json::json!({ "url": url }).to_string(),
+        self.create(
+            conn,
+            TaskType::SyncArtist,
+            serde_json::json!({ "url": url }),
             label,
-            progress: 0,
-            total: None,
-            error: None,
-            stats: None,
-            created_at: None,
-            updated_at: None,
-        };
-        self.task_repo.create(conn, &task)
+        )
     }
 
     /// Create a new pending task for an album sync.
@@ -161,20 +241,12 @@ impl TaskService {
         url: &str,
         label: Option<String>,
     ) -> shared::types::SoundomeResult<Task> {
-        let task = Task {
-            id: None,
-            task_type: TaskType::SyncAlbum,
-            status: TaskStatus::Pending,
-            payload: serde_json::json!({ "url": url }).to_string(),
+        self.create(
+            conn,
+            TaskType::SyncAlbum,
+            serde_json::json!({ "url": url }),
             label,
-            progress: 0,
-            total: None,
-            error: None,
-            stats: None,
-            created_at: None,
-            updated_at: None,
-        };
-        self.task_repo.create(conn, &task)
+        )
     }
 
     /// Create a new pending task for a batch ingest of all files in `ingest_dir`.
@@ -183,20 +255,12 @@ impl TaskService {
         conn: &mut SqliteConnection,
         ingest_dir: &str,
     ) -> shared::types::SoundomeResult<Task> {
-        let task = Task {
-            id: None,
-            task_type: TaskType::IngestDir,
-            status: TaskStatus::Pending,
-            payload: serde_json::json!({ "ingest_dir": ingest_dir }).to_string(),
-            label: Some(format!("Ingest: {ingest_dir}")),
-            progress: 0,
-            total: None,
-            error: None,
-            stats: None,
-            created_at: None,
-            updated_at: None,
-        };
-        self.task_repo.create(conn, &task)
+        self.create(
+            conn,
+            TaskType::IngestDir,
+            serde_json::json!({ "ingest_dir": ingest_dir }),
+            Some(format!("Ingest: {ingest_dir}")),
+        )
     }
 
     /// Create a pending task for a manually-triggered remote reference audit.
@@ -204,20 +268,12 @@ impl TaskService {
         &self,
         conn: &mut SqliteConnection,
     ) -> shared::types::SoundomeResult<Task> {
-        let task = Task {
-            id: None,
-            task_type: TaskType::ReferenceAudit,
-            status: TaskStatus::Pending,
-            payload: serde_json::json!({ "kind": "remote_reference_audit" }).to_string(),
-            label: Some("Remote reference audit".to_string()),
-            progress: 0,
-            total: None,
-            error: None,
-            stats: None,
-            created_at: None,
-            updated_at: None,
-        };
-        self.task_repo.create(conn, &task)
+        self.create(
+            conn,
+            TaskType::ReferenceAudit,
+            serde_json::json!({ "kind": "remote_reference_audit" }),
+            Some("Remote reference audit".to_string()),
+        )
     }
 
     pub fn set_running(
@@ -263,20 +319,49 @@ impl TaskService {
         self.task_repo.set_cancelled(conn, id)
     }
 
-    /// Return the tasks a previous run left unfinished, running or still queued.
-    /// The queue lives in memory, so at startup none of them will continue.
-    pub fn get_stale_running(
+    /// The tasks a previous run left unfinished, in the order they were queued, back
+    /// to pending so they can continue. The queue itself lives in memory.
+    ///
+    /// One that keeps being interrupted without getting anywhere may be what brings
+    /// the server down, so it is given up on.
+    pub fn take_unfinished(
         &self,
         conn: &mut SqliteConnection,
     ) -> shared::types::SoundomeResult<Vec<Task>> {
-        let mut tasks = self
+        let running = self
             .task_repo
             .get_by_status(conn, TaskStatus::Running.as_ref())?;
-        tasks.extend(
-            self.task_repo
-                .get_by_status(conn, TaskStatus::Pending.as_ref())?,
-        );
-        Ok(tasks)
+        let mut waiting = self
+            .task_repo
+            .get_by_status(conn, TaskStatus::Pending.as_ref())?;
+        waiting.sort_by_key(|t| (t.updated_at, t.id));
+
+        let mut unfinished = Vec::with_capacity(running.len() + waiting.len());
+        for task in running {
+            let Some(id) = task.id else { continue };
+            let mut stats = task.stats.clone().unwrap_or_default();
+            stats.restarts += 1;
+            if stats.restarts > MAX_RESTARTS {
+                self.task_repo
+                    .set_failed(conn, id, "Interrupted by a server restart")?;
+                continue;
+            }
+            self.task_repo.update_stats(conn, id, &stats)?;
+            self.task_repo.set_pending(conn, id)?;
+            unfinished.push(task);
+        }
+        unfinished.extend(waiting);
+        Ok(unfinished)
+    }
+
+    /// Where a task continues: empty, unless a restart interrupted it.
+    pub fn carried_over(&self, conn: &mut SqliteConnection, id: i32) -> TaskStats {
+        self.task_repo
+            .get_by_id(conn, id)
+            .ok()
+            .and_then(|task| task.stats)
+            .map(TaskStats::carried_over)
+            .unwrap_or_default()
     }
 
     /// Reset a task (Running or Failed) back to Pending so it can be re-executed.

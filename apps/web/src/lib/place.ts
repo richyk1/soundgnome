@@ -22,6 +22,11 @@ export function pushPage(page: Exclude<Page, 'library'>, section?: string) {
   if (location.hash !== hash) history.pushState(null, '', hash);
 }
 
+/** The item open inside the current page, like `42` in `#tasks/42`. */
+export function currentItem(): number | null {
+  return parseInt(placeParts()[1]) || null;
+}
+
 /** The tab open inside the current page, or the first one. */
 export function currentSection<T extends string>(sections: readonly T[]): T {
   const name = placeParts()[1];

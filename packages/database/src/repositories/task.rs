@@ -62,6 +62,14 @@ impl TaskRepository for DieselTaskRepository {
         Ok(())
     }
 
+    fn set_pending(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
+        diesel::update(schema::task::table.filter(schema::task::id.eq(id)))
+            .set(schema::task::status.eq("Pending"))
+            .execute(conn)
+            .map_err(map_error)?;
+        Ok(())
+    }
+
     fn update_progress(
         &self,
         conn: &mut SqliteConnection,

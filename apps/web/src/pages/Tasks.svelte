@@ -1,43 +1,36 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  // Everything the app is doing, has queued and has done. Nothing folds: what
+  // matters is on the line, and a line opens the task's own page.
+  import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { slide } from 'svelte/transition';
-  import { getTasks, retryTask, cancelTask } from '../lib/api';
-  import type { TaskDto } from '../lib/types';
-  import StatefulButton from '../lib/StatefulButton.svelte';
-  import { collapse, duration, roll } from '../lib/motion';
-  import { parseServerTime, formatWhen, formatFull } from '../lib/server-time';
+  import { cancelTask, getLookupProgress, getTasks, retryTask } from '../lib/api';
+  import { collapse, duration } from '../lib/motion';
   import { plain, trackName } from '../lib/reasons';
-  import { platformLabel } from '../lib/library/platform';
+  import { formatWhen, parseServerTime } from '../lib/server-time';
+  import StatefulButton from '../lib/StatefulButton.svelte';
+  import TaskPage from '../lib/TaskPage.svelte';
+  import TaskProgress from '../lib/TaskProgress.svelte';
+  import { count, fraction, isActive, isStopped, latest, platformNote, summary, taskTitle } from '../lib/tasks';
+  import type { LookupProgressDto, TaskDto } from '../lib/types';
 
-  interface Props {
-    onNavigateValidations?: () => void;
-  }
-  let { onNavigateValidations }: Props = $props();
-
-  type Group = 'running' | 'attention' | 'finished';
-  type Entry = { key: string; heading: string } | { key: string; task: TaskDto; group: Group };
+  /** The task whose page is open. */
+  let { openId }: { openId: number | null } = $props();
 
   let tasks: TaskDto[] = $state([]);
+  let lookup: LookupProgressDto | null = $state(null);
   let loading = $state(true);
   let loadFailed = $state(false);
-  let cancelling: Set<number> = $state(new Set());
-  let expanded: Set<number> = $state(new Set());
-  let actionErrors: Record<number, string> = $state({});
-  let interval: ReturnType<typeof setInterval>;
+  let stopping: Set<number> = $state(new Set());
+  let problems: Record<number, string> = $state({});
+  let shownDays = $state(7);
 
   async function refresh() {
     try {
       tasks = await getTasks();
       loadFailed = false;
-      // Clear cancelling state for tasks that have transitioned to Cancelled/Cancelling
-      if (cancelling.size > 0) {
-        const resolved = tasks
-          .filter((t) => cancelling.has(t.id) && (t.status === 'Cancelled' || t.status === 'Cancelling'))
-          .map((t) => t.id);
-        if (resolved.length > 0) {
-          cancelling = new Set([...cancelling].filter((id) => !resolved.includes(id)));
-        }
+      if (stopping.size > 0) {
+        const active = new Set(tasks.filter(isActive).map((t) => t.id));
+        stopping = new Set([...stopping].filter((id) => active.has(id)));
       }
     } catch {
       // A failed poll keeps what is on screen; only an empty first load says so.
@@ -47,11 +40,40 @@
     }
   }
 
-  function setActionError(id: number, message: string | null) {
-    const next = { ...actionErrors };
-    if (message) next[id] = message;
-    else delete next[id];
-    actionErrors = next;
+  async function refreshLookup() {
+    try {
+      lookup = await getLookupProgress();
+    } catch {
+      // The next round will do.
+    }
+  }
+
+  onMount(() => {
+    void refresh();
+    void refreshLookup();
+    const every = (ms: number, run: () => void) => setInterval(() => { if (!document.hidden && openId == null) run(); }, ms);
+    const timers = [every(2500, refresh), every(10_000, refreshLookup)];
+    return () => timers.forEach(clearInterval);
+  });
+
+  // Coming back from a task's page.
+  $effect(() => { if (openId == null) void refresh(); });
+
+  function setProblem(id: number, message: string | null) {
+    const { [id]: _, ...rest } = problems;
+    problems = message ? { ...rest, [id]: message } : rest;
+  }
+
+  async function stop(task: TaskDto) {
+    stopping = new Set([...stopping, task.id]);
+    setProblem(task.id, null);
+    try {
+      await cancelTask(task.id);
+    } catch {
+      setProblem(task.id, "Couldn't stop it. Try again.");
+      stopping = new Set([...stopping].filter((id) => id !== task.id));
+    }
+    await refresh();
   }
 
   async function retry(task: TaskDto) {
@@ -59,769 +81,255 @@
     await refresh();
   }
 
-  async function handleCancel(task: TaskDto) {
-    cancelling = new Set([...cancelling, task.id]);
-    setActionError(task.id, null);
-    try {
-      await cancelTask(task.id);
-      await refresh();
-    } catch (e) {
-      setActionError(task.id, "Couldn't cancel this task. Try again.");
-      cancelling = new Set([...cancelling].filter((id) => id !== task.id));
-    }
-    // Keep in cancelling state until task status reflects cancellation (handled in refresh)
-  }
-
-  function toggle(taskId: number) {
-    expanded = expanded.has(taskId)
-      ? new Set([...expanded].filter((id) => id !== taskId))
-      : new Set([...expanded, taskId]);
-  }
-
-  onMount(() => {
-    refresh();
-    interval = setInterval(refresh, 3_000);
+  const running = $derived(tasks.filter((t) => t.status === 'Running' || t.status === 'Cancelling'));
+  // The queue runs in the order things were added; one tried again joins the end.
+  const waiting = $derived(
+    tasks
+      .filter((t) => t.status === 'Pending')
+      .sort((a, b) => (a.updated_at ?? '').localeCompare(b.updated_at ?? '') || a.id - b.id),
+  );
+  // One that was started again since is history, whatever became of it.
+  const attention = $derived.by(() => {
+    const seen = new Set<string>();
+    return tasks.filter((t) => {
+      const key = `${taskTitle(t)}:${platformNote(t)}`;
+      const newest = !seen.has(key);
+      seen.add(key);
+      return newest && t.status === 'Failed';
+    });
   });
-
-  onDestroy(() => clearInterval(interval));
-
-  // ── Reading a task the way a person would ─────────────────────────────────
-  /** The raw text, for a bug report. */
-  function technical(task: TaskDto): string {
-    const lines: string[] = [`Task #${task.id}`];
-    if (task.error) lines.push(task.error);
-    for (const e of task.stats?.errors ?? []) lines.push(`${e.track}: ${e.reason}`);
-    return lines.join('\n');
-  }
-
-  function parseLabel(task: TaskDto) {
-    const raw = task.label?.trim() ?? '';
-    const tagged = /^\[([^\]]+)\]\s*(.*)$/.exec(raw);
-    const platform = tagged ? tagged[1] : task.source_platform;
-    return {
-      name: tagged ? tagged[2] : raw,
-      platform: platform ? platformLabel(platform.replace(/[_\s]/g, '')) : null,
-    };
-  }
-
-  function taskTitle(task: TaskDto) {
-    const { name } = parseLabel(task);
-    switch (task.task_type) {
-      case 'IngestDir': {
-        const path = name.replace(/^Ingest:\s*/i, '');
-        if (path.includes('_uploads')) return 'Add uploaded files';
-        const folder = path.split('/').filter((part) => part && part !== '.').pop();
-        return folder && folder !== 'ingest' ? `Add files from ${folder}` : 'Add files from a folder';
-      }
-      case 'EmbedArtworkBackfill': return 'Embed artwork';
-      case 'FingerprintBackfill': return 'Fingerprint library';
-      case 'ApproveMatches': return 'Add matched tracks';
-      case 'ReferenceAudit': return 'Check source links';
-      case 'SyncPlaylist': return name ? `Sync ${name}` : 'Sync playlist';
-      case 'SyncArtist': return name ? `Sync ${name}` : 'Sync artist';
-      case 'SyncAlbum': return name ? `Sync ${name}` : 'Sync album';
-      default: return name ? `Download ${name}` : 'Download track';
-    }
-  }
-
-  /** The platform, unless the title already says it. */
-  function platformNote(task: TaskDto) {
-    const { platform } = parseLabel(task);
-    return platform && !taskTitle(task).toLowerCase().includes(platform.toLowerCase()) ? platform : null;
-  }
-
-  const unit = (task: TaskDto) => (task.task_type === 'IngestDir' ? 'files' : 'tracks');
-  const count = (n: number) => n.toLocaleString();
-  const fraction = (task: TaskDto) =>
-    task.total ? `${count(task.progress)} of ${count(task.total)} ${unit(task)}` : null;
-  /** How far along, 0 to 1: the AI pass counts on its own until downloading begins. */
-  function share(task: TaskDto) {
-    const ai = task.stats?.ai_curation;
-    if (ai && ai.total && task.progress === 0) return Math.min(1, ai.processed / ai.total);
-    return task.total ? Math.min(1, task.progress / task.total) : 0;
-  }
-  const hasBar = (task: TaskDto) => task.total != null || task.stats?.ai_curation != null;
-  const when = (iso: string | null, precise = true) => {
-    const date = parseServerTime(iso);
-    return date ? formatWhen(date, { precise }) : '';
-  };
-  const full = (iso: string | null) => {
-    const date = parseServerTime(iso);
-    return date ? formatFull(date) : '';
+  const before = (i: number) => {
+    const first = i === 0 ? running[0] : waiting[i - 1];
+    return first ? taskTitle(first) : null;
   };
 
-  type Part = { text: string; tone?: 'error' };
+  const when = (iso: string | null) => {
+    const date = parseServerTime(iso);
+    return date ? formatWhen(date) : '';
+  };
+  const clock = (iso: string | null) =>
+    parseServerTime(iso)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? '';
 
-  /** What a finished task got done, in a few words. */
-  function result(task: TaskDto): Part[] {
-    const s = task.stats;
-    const parts: Part[] = [];
-    if (s?.backfill) {
-      const b = s.backfill;
-      parts.push({ text: `${count(b.ok)} ${b.kind === 'artwork' ? 'embedded' : 'fingerprinted'}` });
-      if (b.skipped > 0) parts.push({ text: `${count(b.skipped)} skipped` });
-      if (b.errors > 0) parts.push({ text: `${count(b.errors)} failed`, tone: 'error' });
-    } else if (s) {
-      if (s.downloaded > 0) parts.push({ text: `${count(s.downloaded)} added` });
-      if (s.to_validate > 0) parts.push({ text: `${count(s.to_validate)} to review` });
-      if (s.skipped > 0) parts.push({ text: `${count(s.skipped)} skipped` });
-      if (s.errors.length > 0) parts.push({ text: `${count(s.errors.length)} failed`, tone: 'error' });
+  function dayName(date: Date): string {
+    const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const ago = Math.round((start(new Date()) - start(date)) / 86_400_000);
+    if (ago === 0) return 'Today';
+    if (ago === 1) return 'Yesterday';
+    return date.toLocaleDateString([], { weekday: ago < 7 ? 'long' : undefined, month: 'long', day: 'numeric', year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  }
+
+  const days = $derived.by(() => {
+    const finished = tasks
+      .filter((t) => !isActive(t) && !attention.includes(t))
+      .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
+    const list: { name: string; tasks: TaskDto[] }[] = [];
+    for (const task of finished) {
+      const date = parseServerTime(task.updated_at);
+      const name = date ? dayName(date) : 'Earlier';
+      if (list.at(-1)?.name !== name) list.push({ name, tasks: [] });
+      list.at(-1)!.tasks.push(task);
     }
-    return parts;
-  }
-
-  function summary(task: TaskDto): Part[] {
-    if (task.status === 'Cancelled') {
-      const at = fraction(task);
-      return [{ text: at ? `Cancelled at ${at}` : 'Cancelled' }];
-    }
-    const parts = result(task);
-    return parts.length ? parts : [{ text: 'Nothing new' }];
-  }
-
-  /** Where a task that did not finish got to, and when it was last heard from. */
-  function problemMeta(task: TaskDto, stopped: boolean) {
-    const at = fraction(task);
-    const last = when(task.updated_at);
-    if (stopped) return [at && `Stopped at ${at}.`, last && `Last update ${last}.`].filter(Boolean).join(' ');
-    return [
-      task.progress > 0 && at && `Got through ${at}.`,
-      last && `${last.charAt(0).toUpperCase()}${last.slice(1)}.`,
-    ].filter(Boolean).join(' ');
-  }
-
-  /** The server fails whatever a previous run left behind with exactly this error. */
-  const isStopped = (task: TaskDto) => task.status === 'Failed' && (task.error?.startsWith('Interrupted by a server restart') ?? false);
-
-  /** Only these can be started again from here. */
-  const canRetry = (task: TaskDto) =>
-    task.task_type === 'SyncPlaylist' || task.task_type === 'SyncArtist' || task.task_type === 'SyncAlbum' || task.task_type === 'ReferenceAudit';
-
-  /** Where to start a task again when this page can't. */
-  function rerunHint(task: TaskDto): string | null {
-    if (canRetry(task)) return null;
-    switch (task.task_type) {
-      case 'IngestDir': return 'Add the files again from Add music.';
-      case 'EmbedArtworkBackfill': return 'Run it again under Artwork in Tools.';
-      case 'FingerprintBackfill': return 'Run it again under Fingerprints in Tools.';
-      case 'ApproveMatches': return 'Add the rest from Review in Data quality.';
-      default: return 'Start it again from Download.';
-    }
-  }
-
-  function groupOf(task: TaskDto): Group {
-    if (task.status === 'Failed') return 'attention';
-    if (task.status === 'Running' || task.status === 'Pending' || task.status === 'Cancelling') return 'running';
-    return 'finished';
-  }
-
-  // Running first, then what went wrong, then the quiet log. One flat list so a
-  // task that finishes slides to its new place instead of jumping.
-  const entries = $derived.by<Entry[]>(() => {
-    const buckets: Record<Group, TaskDto[]> = { running: [], attention: [], finished: [] };
-    for (const task of tasks) buckets[groupOf(task)].push(task);
-    const titles: Record<Group, string> = { running: 'Running', attention: 'Needs attention', finished: 'Finished' };
-    return (['running', 'attention', 'finished'] as Group[]).flatMap((group) =>
-      buckets[group].length === 0
-        ? []
-        : [
-            { key: `heading-${group}`, heading: titles[group] },
-            ...buckets[group].map((task) => ({ key: `task-${task.id}`, task, group })),
-          ],
-    );
+    return list;
   });
 
-  const hasDetails = (task: TaskDto) =>
-    (task.stats?.errors.length ?? 0) > 0 || (task.stats?.to_validate ?? 0) > 0;
-  const hasMore = (task: TaskDto) => hasDetails(task) || (!!task.error && !isStopped(task));
-
-  function reasonLabel(reason: string | null): string {
-    if (reason === 'soundcloud_drm_protected') return 'DRM protected';
-    if (reason === 'metadata_partial_match') return 'partial metadata match';
-    if (reason === 'metadata_no_match') return 'no metadata match';
-    return reason ?? 'needs review';
+  /** One line about what went into a task, most useful first. */
+  function detail(task: TaskDto): { text: string; error?: boolean } | null {
+    const errors = task.stats?.errors ?? [];
+    if (errors.length > 0) {
+      const more = errors.length > 1 ? ` And ${count(errors.length - 1)} more.` : '';
+      return { text: `Failed: ${trackName(errors[0].track)}. ${plain(errors[0].reason)}${more}`, error: true };
+    }
+    const names = latest(task);
+    return names ? { text: names } : null;
   }
 </script>
 
-{#snippet detailsToggle(id: number, open: boolean)}
-  <button
-    class="link"
-    aria-expanded={open}
-    aria-controls="details-{id}"
-    onclick={() => toggle(id)}
-  >Details<i class="pxi {open ? 'pxi-chevron-up' : 'pxi-chevron-down'}" aria-hidden="true"></i></button>
+{#snippet heading(task: TaskDto)}
+  {@const platform = platformNote(task)}
+  <a class="title" href="#tasks/{task.id}">{taskTitle(task)}{#if platform}<span class="platform">{platform}</span>{/if}</a>
+{/snippet}
+
+{#snippet stopButton(task: TaskDto)}
+  <button class="btn-secondary btn-sm" disabled={stopping.has(task.id)} onclick={() => stop(task)} aria-label="Stop: {taskTitle(task)}">
+    {stopping.has(task.id) ? 'Stopping' : 'Stop'}
+  </button>
+{/snippet}
+
+{#snippet problem(task: TaskDto)}
+  {#if problems[task.id]}<p class="error" role="alert">{problems[task.id]}</p>{/if}
 {/snippet}
 
 <div class="tasks-page">
-  <header class="page-header">
-    <h1>Activity</h1>
-  </header>
-
-  {#if loading}
-    <ul class="log" aria-hidden="true">
-      {#each [0, 1, 2, 3] as _}
-        <li class="entry skeleton"><div class="sk sk-line"></div></li>
-      {/each}
-    </ul>
-  {:else if loadFailed}
-    <div class="callout callout-error" role="alert">
-      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-      <div class="callout-body">
-        <strong>Couldn't load activity.</strong>
-        <span>Check that the server is running, then try again.</span>
-      </div>
-      <button class="btn-secondary btn-sm" onclick={refresh}>Try again</button>
-    </div>
-  {:else if tasks.length === 0}
-    <div class="empty">
-      <i class="pxi pxi-bulletlist" aria-hidden="true"></i>
-      <p class="empty-title">No activity yet</p>
-      <p class="empty-hint">Downloads and syncs you start will show up here.</p>
-    </div>
+  {#if openId != null}
+    {#key openId}<TaskPage id={openId} />{/key}
   {:else}
-    <ul class="log">
-      {#each entries as entry (entry.key)}
-        <li
-          class="entry"
-          class:heading={'heading' in entry}
-          class:running={'group' in entry && entry.group === 'running'}
-          class:attention={'group' in entry && entry.group === 'attention'}
-          class:finished={'group' in entry && entry.group === 'finished'}
-          animate:flip={{ duration: duration(220) }}
-          out:collapse
-        >
-          {#if 'heading' in entry}
-            <h2>{entry.heading}</h2>
+    <h1>Activity</h1>
+
+    {#if loading}
+      <ul aria-hidden="true">
+        {#each [0, 1, 2, 3] as i (i)}<li><div class="sk sk-line"></div></li>{/each}
+      </ul>
+    {:else if loadFailed}
+      <div class="callout callout-error" role="alert">
+        <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+        <div class="callout-body">
+          <strong>Couldn't load activity.</strong>
+          <span>Check that the server is running, then try again.</span>
+        </div>
+        <button class="btn-secondary btn-sm" onclick={refresh}>Try again</button>
+      </div>
+    {:else}
+      <section>
+        <h2>Now</h2>
+        <ul>
+          {#each running as task (task.id)}
+            <li class="roomy" out:collapse>
+              <div class="head">{@render heading(task)}{@render stopButton(task)}</div>
+              <TaskProgress {task} stopping={stopping.has(task.id)} waitsFor={null} />
+              {@render problem(task)}
+            </li>
           {:else}
-            {@const task = entry.task}
-            {@const group = entry.group}
-            {@const open = expanded.has(task.id)}
-            {@const stopped = isStopped(task)}
-            {@const platform = platformNote(task)}
-
-            {#if group === 'finished'}
-              <button
-                class="row-toggle"
-                aria-expanded={open}
-                aria-controls="details-{task.id}"
-                onclick={() => toggle(task.id)}
-              >
-                <span class="title">{taskTitle(task)}{#if platform}<span class="platform">{platform}</span>{/if}</span>
-                <span class="result">
-                  {#each summary(task) as part}<span class="part" class:error-text={part.tone === 'error'}>{part.text}</span>{/each}
-                </span>
-                <span class="when" title={full(task.updated_at)}>{when(task.updated_at, false)}</span>
-                <i class="pxi {open ? 'pxi-chevron-up' : 'pxi-chevron-down'} chevron" aria-hidden="true"></i>
-              </button>
-            {:else}
-              <div class="head">
-                <div class="head-text">
-                  <h3 class="title">{taskTitle(task)}{#if platform}<span class="platform">{platform}</span>{/if}</h3>
-                </div>
-                <div class="actions">
-                  {#if group === 'running'}
-                    <button
-                      class="btn-ghost btn-sm"
-                      disabled={cancelling.has(task.id) || task.status === 'Cancelling'}
-                      onclick={() => handleCancel(task)}
-                    >
-                      {#if cancelling.has(task.id) || task.status === 'Cancelling'}
-                        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Cancelling
-                      {:else}
-                        Cancel
-                      {/if}
-                    </button>
-                  {:else if canRetry(task)}
-                    <StatefulButton
-                      label="Retry"
-                      variant="ghost"
-                      size="sm"
-                      action={() => retry(task)}
-                      onError={(message) => setActionError(task.id, message && "Couldn't start this again. Try again.")}
-                    />
-                  {/if}
-                </div>
+            {#if !lookup || lookup.state === 'done'}<li class="quiet">Nothing is running.</li>{/if}
+          {/each}
+          {#if lookup && lookup.state !== 'done'}
+            <li class="roomy">
+              <div class="head"><span class="title">Find matches for Review</span></div>
+              <div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax={lookup.total} aria-valuenow={lookup.checked}>
+                <div class="fill" class:idle={lookup.state !== 'working'} style="transform: scaleX({lookup.checked / lookup.total})"></div>
               </div>
-
-              {#if group === 'running'}
-                <div class="live" out:collapse>
-                  <div
-                    class="bar"
-                    role="progressbar"
-                    aria-label="Progress"
-                    aria-valuemin="0"
-                    aria-valuemax="100"
-                    aria-valuenow={Math.round(share(task) * 100)}
-                    hidden={!hasBar(task)}
-                  >
-                    <div class="fill" style="transform: scaleX({share(task)})"></div>
-                  </div>
-                  <div class="status-line">
-                    <p class="activity">
-                      {#if task.status === 'Cancelling'}
-                        Cancelling…
-                      {:else if task.stats?.ai_curation}
-                        Matching metadata with AI: <span class="num" use:roll={task.stats.ai_curation.processed}>{count(task.stats.ai_curation.processed)}</span> of {count(task.stats.ai_curation.total)} tracks
-                      {:else if task.status === 'Pending'}
-                        Waiting to start
-                      {:else if task.total}
-                        <span class="num" use:roll={task.progress}>{count(task.progress)}</span> of {count(task.total)} {unit(task)}
-                      {:else}
-                        Getting the track list…
-                      {/if}
-                    </p>
-                    {@render detailsToggle(task.id, open)}
-                  </div>
-                </div>
-              {:else}
-                <div class="problem" transition:slide={{ duration: duration(200) }}>
-                  {#if stopped}
-                    <p class="problem-text warning-text">Stopped before finishing</p>
-                  {:else}
-                    <p class="problem-text error-text">{plain(task.error ?? '')}</p>
-                  {/if}
-                  <p class="problem-meta">{problemMeta(task, stopped)}</p>
-                  {#if rerunHint(task)}<p class="problem-meta">{rerunHint(task)}</p>{/if}
-                </div>
-              {/if}
-
-              {#if result(task).length > 0 || (group === 'attention' && hasMore(task))}
-                <div class="figures">
-                  {#each result(task) as part}<span class="part" class:error-text={part.tone === 'error'}>{part.text}</span>{/each}
-                  {#if group === 'attention'}{@render detailsToggle(task.id, open)}{/if}
-                </div>
-              {/if}
-            {/if}
-
-            {#if actionErrors[task.id]}
-              <p class="action-error" role="alert">{actionErrors[task.id]}</p>
-            {/if}
-
-            {#if open}
-              <div class="details" id="details-{task.id}" transition:slide={{ duration: duration(200) }}>
-                {#if task.stats && task.stats.errors.length > 0}
-                  <h3 class="detail-title">Failed ({count(task.stats.errors.length)})</h3>
-                  <ul class="detail-list">
-                    {#each task.stats.errors as err}
-                      <li class="detail-row">
-                        {#if err.provider_url}
-                          <a href={err.provider_url} target="_blank" rel="noopener noreferrer" class="detail-track detail-link">
-                            <span class="detail-text">{trackName(err.track)}</span>
-                            <i class="pxi pxi-external-link ext-icon" aria-hidden="true"></i>
-                          </a>
-                        {:else}
-                          <span class="detail-track">{trackName(err.track)}</span>
-                        {/if}
-                        <span class="detail-reason error-text">{plain(err.reason)}</span>
-                      </li>
-                    {/each}
-                  </ul>
+              <p class="line"><span class="strong">{count(lookup.checked)} of {count(lookup.total)} tracks</span></p>
+              <p class="line">
+                {#if lookup.state === 'waiting'}
+                  Paused while other work runs
+                {:else if lookup.state === 'paused'}
+                  The music databases aren't answering. It tries again in a few minutes.
+                {:else}
+                  <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{lookup.current ? `Now: ${trackName(lookup.current)}` : 'Working through your tracks'}
                 {/if}
-
-                {#if task.stats && task.stats.to_validate > 0}
-                  <h3 class="detail-title">To review ({count(task.stats.to_validate)})</h3>
-                  {#if task.stats.to_validate_tracks && task.stats.to_validate_tracks.length > 0}
-                    <ul class="detail-list">
-                      {#each task.stats.to_validate_tracks as item}
-                        <li class="detail-row">
-                          <span class="detail-track">{trackName(item.track)}</span>
-                          <span class="detail-reason">{reasonLabel(item.reason)}</span>
-                        </li>
-                      {/each}
-                    </ul>
-                  {/if}
-                  <div class="detail-action">
-                    <button class="btn-secondary btn-sm" onclick={() => onNavigateValidations?.()}>
-                      Review these tracks<i class="pxi pxi-arrow-right" aria-hidden="true"></i>
-                    </button>
-                  </div>
-                {/if}
-
-                <p class="facts">
-                  {#if task.created_at}Started {full(task.created_at)}.{/if}
-                  {#if group === 'finished' && task.updated_at}
-                    {task.status === 'Cancelled' ? 'Cancelled' : 'Finished'} {full(task.updated_at)}.
-                  {/if}
-                </p>
-
-                {#if group === 'finished' && canRetry(task)}
-                  <div class="detail-action">
-                    <StatefulButton
-                      label={task.status === 'Completed' ? 'Run again' : 'Retry'}
-                      variant="ghost"
-                      size="sm"
-                      action={() => retry(task)}
-                      onError={(message) => setActionError(task.id, message && "Couldn't start this again. Try again.")}
-                    />
-                  </div>
-                {/if}
-
-                <details class="technical">
-                  <summary>Technical details</summary>
-                  <pre>{technical(task)}</pre>
-                </details>
-              </div>
-            {/if}
+              </p>
+            </li>
           {/if}
-        </li>
+        </ul>
+      </section>
+
+      {#if waiting.length > 0}
+        <section>
+          <h2>Up next <span class="n">{waiting.length}</span></h2>
+          <ul>
+            {#each waiting as task, i (task.id)}
+              <li class="next" animate:flip={{ duration: duration(220) }} out:collapse>
+                <div class="text">
+                  {@render heading(task)}
+                  <p class="line">{task.total ? `${count(task.total)} tracks. ` : ''}{before(i) ? `Starts after ${before(i)}` : 'Starting soon'}</p>
+                  {@render problem(task)}
+                </div>
+                {@render stopButton(task)}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      {#if attention.length > 0}
+        <section>
+          <h2>Didn't finish <span class="n">{attention.length}</span></h2>
+          <ul>
+            {#each attention as task (task.id)}
+              {@const at = task.progress > 0 ? fraction(task) : null}
+              <li class="next" animate:flip={{ duration: duration(220) }} out:collapse>
+                <div class="text">
+                  {@render heading(task)}
+                  <p class="line">
+                    <span class:error={!isStopped(task)}>{isStopped(task) ? 'Stopped when the server restarted.' : plain(task.error ?? '')}</span>
+                    {at ? `Got through ${at}, ` : ''}{when(task.updated_at)}
+                  </p>
+                  {@render problem(task)}
+                </div>
+                {#if task.can_retry}
+                  <StatefulButton label="Try again" variant="ghost" size="sm" action={() => retry(task)} onError={(m) => setProblem(task.id, m && "Couldn't start it. Try again.")} />
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      {#each days.slice(0, shownDays) as day (day.name)}
+        <section>
+          <h2>{day.name}</h2>
+          <ul>
+            {#each day.tasks as task (task.id)}
+              {@const info = detail(task)}
+              <li class="done">
+                <div class="text">
+                  {@render heading(task)}
+                  {#if info}<p class="line names" class:error={info.error}>{info.text}</p>{/if}
+                </div>
+                <p class="line outcome">{#each summary(task) as part}<span class="part" class:error={part.tone === 'error'}>{part.text}</span>{/each}</p>
+                <time class="line" datetime={parseServerTime(task.updated_at)?.toISOString()}>{clock(task.updated_at)}</time>
+              </li>
+            {/each}
+          </ul>
+        </section>
       {/each}
-    </ul>
+      {#if days.length > shownDays}
+        <button class="btn-secondary more" onclick={() => (shownDays += 14)}>Show older</button>
+      {/if}
+    {/if}
   {/if}
 </div>
 
 <style>
-  .tasks-page {
-    display: flex;
-    flex-direction: column;
-    gap: 24px;
-    width: 100%;
-    max-width: 960px;
-    box-sizing: border-box;
-    padding: var(--space-page);
-  }
+  .tasks-page { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 960px; box-sizing: border-box; padding: var(--space-page); }
+  h1 { margin: 0; font-size: 32px; line-height: 1.05; }
+  section { margin-top: 12px; }
+  h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--text-bright); }
+  .n { margin-left: 4px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
+  ul { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+  li { border-bottom: 1px solid var(--border-soft); }
+  p { margin: 0; }
 
-  .page-header {
-    margin: 0;
-  }
-  h1 {
-    margin: 0;
-    font-size: 32px;
-    line-height: 1.05;
-  }
+  .title { min-width: 0; font-size: 14px; font-weight: 500; line-height: 1.4; color: var(--text-bright); text-decoration: none; overflow-wrap: anywhere; }
+  a.title:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .platform { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--muted); }
+  .line { font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; color: var(--muted); overflow-wrap: anywhere; }
+  .error { font-size: 13px; color: var(--error); }
 
-  /* ── The log: one list, hairlines between entries ────────────────────── */
-  .log {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .entry {
-    border-bottom: 1px solid var(--border-soft);
-  }
-  .entry.heading {
-    border-bottom: 0;
-    padding: 28px 0 8px;
-  }
-  .entry.heading:first-child {
-    padding-top: 0;
-  }
-  h2 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 600;
-    line-height: 1.35;
-    color: var(--text-bright);
-  }
-  .heading + .entry {
-    border-top: 1px solid var(--border);
-  }
+  .roomy { display: flex; flex-direction: column; gap: 10px; padding: 16px 0 18px; }
+  .roomy .title { font-size: 16px; font-weight: 600; }
+  .roomy .line { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .roomy .pxi { flex: none; font-size: 16px; }
+  .strong { color: var(--text-bright); }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .bar { height: 6px; overflow: hidden; background: var(--surface-2); }
+  .fill { width: 100%; height: 100%; background: var(--live); transform-origin: left; transition: transform var(--motion-normal) var(--ease-out); }
+  .fill.idle { background: var(--muted-2); }
+  .quiet { padding: 14px 0; font-size: 14px; color: var(--muted); }
 
-  .title {
-    min-width: 0;
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 14px;
-    font-weight: 500;
-    line-height: 1.4;
-    color: var(--text-bright);
-  }
-  .platform {
-    margin-left: 10px;
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--muted-2);
-  }
-  .error-text { color: var(--error); }
-  .warning-text { color: var(--warning); }
+  .next { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
+  .text { min-width: 0; }
 
-  /* ── Running and needs attention: a roomy row ────────────────────────── */
-  .entry.running,
-  .entry.attention {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 16px 0;
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  .head-text {
-    min-width: 0;
-  }
-  .running .title,
-  .attention .title {
-    font-size: 16px;
-    font-weight: 600;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  .live {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .bar {
-    height: 6px;
-    overflow: hidden;
-    background: var(--surface-2);
-  }
-  .fill {
-    width: 100%;
-    height: 100%;
-    background: var(--live);
-    transform-origin: left;
-    transition: transform var(--motion-normal) var(--ease-out);
-  }
-  .status-line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  .activity {
-    margin: 0;
-    font-size: 14px;
-    font-variant-numeric: tabular-nums;
-    color: var(--text);
-  }
-
-  .problem {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .problem-text {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-  }
-  .problem-meta {
-    margin: 0;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
-  }
-
-  .part + .part::before {
-    content: '·';
-    margin: 0 6px;
-  }
-  .figures {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 0;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-  .link {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 30px;
-    margin: -4px -6px -4px auto;
-    padding: 0 6px;
-    border: 0;
-    border-radius: var(--radius-chip);
-    background: none;
-    color: var(--muted);
-    font-family: inherit;
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .link:hover {
-    background: var(--surface-2);
-    color: var(--text-bright);
-  }
-  .link .pxi { font-size: 16px; }
-
-  /* ── Finished: one quiet line, the whole line opens its details ──────── */
-  .row-toggle {
-    display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) 8.5rem 16px;
-    align-items: center;
-    gap: 16px;
-    width: 100%;
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    font-family: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  .row-toggle:hover .title { color: var(--accent); }
-  .finished .title { font-weight: 400; color: var(--text); }
-  .result {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-  .when {
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-    color: var(--muted-2);
-    white-space: nowrap;
-  }
-  .chevron {
-    font-size: 16px;
-    color: var(--muted-2);
-  }
-
-  /* ── Details on demand ───────────────────────────────────────────────── */
-  .details {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 4px 0 16px;
-  }
-  .detail-title {
-    margin: 8px 0 0;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-bright);
-  }
-  .detail-list {
-    display: flex;
-    flex-direction: column;
-    max-height: 320px;
-    margin: 0;
-    padding: 0;
-    overflow-y: auto;
-    list-style: none;
-    border-top: 1px solid var(--border-soft);
-  }
-  .detail-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    min-height: 36px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--border-soft);
-    font-size: 13px;
-  }
-  .detail-track {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--text);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .detail-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    text-decoration: none;
-  }
-  .detail-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .detail-link:hover { color: var(--accent); }
-  .detail-link:hover .detail-text { text-decoration: underline; }
-  .ext-icon {
-    flex-shrink: 0;
-    font-size: 16px;
-    color: var(--muted-2);
-  }
-  .detail-reason {
-    flex-shrink: 0;
-    max-width: 55%;
-    font-size: 12px;
-    text-align: right;
-    color: var(--muted);
-    overflow-wrap: anywhere;
-  }
-  .detail-action {
-    display: flex;
-    justify-content: flex-start;
-  }
-  .technical {
-    margin-top: 4px;
-    font-size: 13px;
-    color: var(--muted-2);
-  }
-  .technical summary {
-    display: list-item;
-    list-style-position: inside;
-    padding: 6px 0;
-    cursor: pointer;
-  }
-  .technical pre {
-    max-height: 240px;
-    margin: 4px 0 0;
-    padding: 8px 12px;
-    overflow: auto;
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius-control);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    color: var(--muted);
-  }
-  .num { display: inline-block; font-variant-numeric: tabular-nums; }
-  .facts {
-    margin: 4px 0 0;
-    font-size: 13px;
-    color: var(--muted-2);
-  }
-  .action-error {
-    margin: 0 0 12px;
-    font-size: 13px;
-    color: var(--error);
-    overflow-wrap: anywhere;
-  }
-  .entry.running > .action-error,
-  .entry.attention > .action-error { margin: 0; }
-
-  /* ── Loading and load failure ────────────────────────────────────────── */
-  .skeleton { padding: 15px 0; }
-  .sk-line { width: 45%; height: 14px; }
+  /* The whole line opens the task's page. */
+  .done { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto 5rem; align-items: baseline; gap: 2px 20px; padding: 11px 0; }
+  .done .title::after { content: ''; position: absolute; inset: 0; }
+  .done:hover { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
+  .names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .outcome { text-align: right; }
+  .part + .part::before { content: '·'; margin: 0 6px; color: var(--muted); }
+  time { text-align: right; white-space: nowrap; }
+  .more { align-self: flex-start; }
+  .sk-line { width: 45%; height: 14px; margin: 15px 0; }
   .callout .btn-sm { flex-shrink: 0; margin-left: auto; }
+  @media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     h1 { font-size: 28px; }
-    .row-toggle {
-      grid-template-columns: minmax(0, 1fr) auto 16px;
-      grid-template-areas:
-        "title title chevron"
-        "result when chevron";
-      gap: 0 12px;
-      padding: 8px 0;
-    }
-    .row-toggle .title { grid-area: title; }
-    .row-toggle .result { grid-area: result; white-space: normal; }
-    .row-toggle .when { grid-area: when; }
-    .row-toggle .chevron { grid-area: chevron; }
-    .head { flex-wrap: wrap; }
-    .head-text { flex: 1 1 12rem; }
-    .title { white-space: normal; overflow-wrap: anywhere; }
-    .platform { display: block; margin-left: 0; }
-    .detail-row { flex-wrap: wrap; gap: 2px 16px; }
-    .detail-track { white-space: normal; overflow-wrap: anywhere; }
-    .detail-reason { max-width: none; text-align: left; }
-    .link { min-height: 44px; }
+    .done { grid-template-columns: minmax(0, 1fr) auto; }
+    .done .text { grid-column: 1; }
+    .done time { grid-column: 2; grid-row: 1; }
+    .outcome { grid-column: 1 / -1; text-align: left; }
+    .names { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+    li :global(button) { min-height: 44px; }
+    .more { min-height: 44px; }
   }
 </style>

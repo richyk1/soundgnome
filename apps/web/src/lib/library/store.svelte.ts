@@ -6,7 +6,6 @@ import {
   getArtistsPage, getArtist, getArtistNames, getArtistAlbums, getArtistTracks, updateArtist, deleteArtist, mergeArtists,
   uploadArtistImage, uploadAlbumImage, uploadTrackImage,
   fetchArtistIconFromReferences, fetchAlbumCoverFromReferences,
-  batchFetchArtistIcons, batchFetchAlbumCovers,
   getPlaylistsPage, getPlaylistTracks, deletePlaylist,
   addEntityReference, deleteEntityReference,
   type LibraryCountsDto,
@@ -256,9 +255,6 @@ function createLibraryStore() {
   let albumDraft: UpdateAlbumBody = $state({});
   let artistDraft: UpdateArtistBody = $state({});
 
-  let batchFetchingArtists = $state(false);
-  let batchFetchingAlbums = $state(false);
-  let batchFetchResult: { count: number; skipped: number } | null = $state(null);
 
   let hoveredItem: HoveredItem = $state(null);
 
@@ -1071,34 +1067,6 @@ function createLibraryStore() {
     }
   }
 
-  async function batchFetchArtistIconsAction() {
-    batchFetchingArtists = true;
-    batchFetchResult = null;
-    try {
-      const result = await batchFetchArtistIcons();
-      batchFetchResult = result;
-      await loadArtists({ reset: true, background: true });
-    } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
-    } finally {
-      batchFetchingArtists = false;
-    }
-  }
-
-  async function batchFetchAlbumCoversAction() {
-    batchFetchingAlbums = true;
-    batchFetchResult = null;
-    try {
-      const result = await batchFetchAlbumCovers();
-      batchFetchResult = result;
-      await loadAlbums({ reset: true, background: true });
-    } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
-    } finally {
-      batchFetchingAlbums = false;
-    }
-  }
-
   // ── Rating & Delete handlers ───────────────────────────────────────────────
   async function setRating(track: LibraryTrackDto, rating: TrackRating | null) {
     const prev = track.rating;
@@ -1414,9 +1382,6 @@ function createLibraryStore() {
     get albumDraft() { return albumDraft; },
     get artistDraft() { return artistDraft; },
 
-    get batchFetchingArtists() { return batchFetchingArtists; },
-    get batchFetchingAlbums() { return batchFetchingAlbums; },
-    get batchFetchResult() { return batchFetchResult; },
 
     get hoveredItem() { return hoveredItem; }, set hoveredItem(v: HoveredItem) { hoveredItem = v; },
 
@@ -1454,7 +1419,6 @@ function createLibraryStore() {
     startEditTrack, startEditAlbum, startEditArtist,
     openEditForHovered, saveEdit, uploadImage, fetchThumbnailFromReferences,
     aiCleanTrack,
-    batchFetchArtistIconsAction, batchFetchAlbumCoversAction,
     handleDeleteTrack, handleDeleteAlbum, handleDeleteArtist, handleDeletePlaylist,
     toggleArtistSelection, clearArtistSelection, startMergePicking, cancelMergePicking, pickMergeTarget,
     toggleAlbumSelection, clearAlbumSelection, startAlbumMergePicking, cancelAlbumMergePicking, pickAlbumMergeTarget,

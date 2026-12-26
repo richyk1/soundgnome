@@ -3,7 +3,7 @@
 #
 # Builds outside the live files, backs up, swaps, checks, and puts the previous
 # version back (database included) if a check fails. The server only restarts
-# when its binary changed.
+# when its binary changed; tasks continue where they were.
 #
 # Usage:
 #   pnpm ship
@@ -58,24 +58,6 @@ wait_healthy() {
 
 restart=true
 cmp -s "$NEW_BIN" "$LIVE_BIN" && restart=false
-
-if $restart; then
-  # Tasks from before the last server start can stay "Running" forever; only
-  # tasks created since then are real work that a restart would interrupt.
-  started=$(date -d "$(systemctl --user show "$SERVICE" -p ActiveEnterTimestamp --value)" +%s)
-  active=$(curl -sf -m 20 "$URL/api/tasks" | STARTED="$started" python3 -c '
-import datetime, json, os, sys
-def ts(s):
-    d = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
-    return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).timestamp()
-for t in json.load(sys.stdin):
-    if t["status"] in ("Pending", "Running") and ts(t["created_at"]) >= float(os.environ["STARTED"]):
-        print(t["label"])')
-  if [[ -n "$active" ]]; then
-    printf 'Not deploying, these tasks are still running:\n%s\n' "$active"
-    exit 1
-  fi
-fi
 
 before=$(counts)
 backup="$BACKUPS/soundgnome-deploy-$(date +%Y%m%d-%H%M%S)"
@@ -136,7 +118,12 @@ if $restart; then systemctl --user start "$SERVICE"; fi
 wait_healthy
 curl -sf -m 10 "$URL/" | cmp -s - "$NEW_WEB/index.html"
 after=$(counts)
-[[ "$before" == "$after" ]]
+# Work in progress continues after the restart, so the counts may move a little.
+python3 - "$before" "$after" <<'PY'
+import json, sys
+before, after = (json.loads(a)["tracks"] for a in sys.argv[1:])
+assert after >= before * 0.99, f"{before} tracks before, {after} after"
+PY
 trap - ERR INT TERM
 
 find "$BACKUPS" -maxdepth 1 -type d -name 'soundgnome-deploy-*' | sort -r | tail -n +$((KEEP + 1)) | xargs -r -d '\n' rm -rf --

@@ -1,25 +1,19 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
-  import type { PlaylistChoiceDto } from '../api';
-  import { duration } from '../motion';
+  import { downloadUrl, type PlaylistChoiceDto } from '../api';
   import PixelCover from '../PixelCover.svelte';
-  import { setAutomatic, syncStatus } from './playlistSync';
-  import SyncDetails from './SyncDetails.svelte';
+  import { isActive, setAutomatic, syncStatus } from './playlistSync';
 
   interface Props {
     playlist: PlaylistChoiceDto;
-    platform: string;
     /** Opens the playlist, once it is in the library. */
     onOpen: (e: MouseEvent) => void;
     onChange: () => Promise<void>;
   }
-  let { playlist, platform, onOpen, onChange }: Props = $props();
+  let { playlist, onOpen, onChange }: Props = $props();
 
-  let open = $state(false);
   let switching = $state(false);
-  let failed = $state(false);
+  let failed: string | null = $state(null);
 
-  const id = $props.id();
   const status = $derived(syncStatus(playlist.sync));
   const automatic = $derived(playlist.sync.schedule_id != null);
   const cover = $derived(playlist.cover ?? playlist.library?.cover ?? null);
@@ -30,13 +24,27 @@
     ].filter(Boolean).join(' · '),
   );
 
+  const canSync = $derived((playlist.library != null || automatic) && !isActive(playlist.sync));
+
+  async function syncNow() {
+    switching = true;
+    failed = null;
+    try {
+      await downloadUrl(playlist.url);
+    } catch {
+      failed = "Couldn't start the sync. Try again.";
+    }
+    await onChange();
+    switching = false;
+  }
+
   async function toggle(input: HTMLInputElement) {
     switching = true;
-    failed = false;
+    failed = null;
     try {
       await setAutomatic(playlist.url, playlist.name, playlist.sync);
     } catch {
-      failed = true;
+      failed = "Couldn't change automatic sync. Try again.";
     }
     await onChange();
     input.checked = playlist.sync.schedule_id != null;
@@ -55,21 +63,21 @@
       {/if}
       {#if about}<span class="about">{about}</span>{/if}
     </div>
-    <button class="state" class:problem={status.tone === 'problem'} aria-expanded={open} aria-controls="d-{id}" onclick={() => (open = !open)}>
-      {#if status.tone === 'busy'}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}
-      <span>{status.text || 'Details'}</span>
-      <i class="pxi {open ? 'pxi-chevron-up' : 'pxi-chevron-down'}" aria-hidden="true"></i>
-    </button>
+    <span class="state">
+      {#if playlist.sync.last}
+        <a class:problem={status.tone === 'problem'} href="#tasks/{playlist.sync.last.task_id}">
+          {#if status.tone === 'busy'}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}{status.text}
+        </a>
+      {:else if status.text}
+        {status.text}
+      {/if}
+      {#if canSync}<button class="btn-secondary btn-sm" disabled={switching} aria-label="Sync {playlist.name} now" onclick={syncNow}>Sync now</button>{/if}
+    </span>
     <label class="toggle">
       <input type="checkbox" role="switch" class="switch" checked={automatic} disabled={switching} aria-label="Sync {playlist.name} automatically" onchange={(e) => void toggle(e.currentTarget)} />
     </label>
   </div>
-  {#if failed}<p class="error" role="alert">Couldn't change automatic sync. Try again.</p>{/if}
-  {#if open}
-    <div class="panel" id="d-{id}" transition:slide={{ duration: duration(180) }}>
-      <SyncDetails url={playlist.url} {platform} sync={playlist.sync} {onChange} />
-    </div>
-  {/if}
+  {#if failed}<p class="error" role="alert">{failed}</p>{/if}
 </li>
 
 <style>
@@ -83,19 +91,20 @@
   .open::after { content: ''; position: absolute; inset: -12px 0; }
   .open:hover { text-decoration: underline; }
   .about { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
-  .state { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 8px; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
-  .state:hover { background: var(--surface-2); color: var(--text-bright); }
+  .state { display: inline-flex; align-items: center; justify-content: flex-end; gap: 12px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .state a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; color: inherit; text-decoration: none; }
+  .state a:hover { color: var(--text-bright); text-decoration: underline; text-underline-offset: 3px; }
   .state .pxi { font-size: 16px; }
-  .problem, .error { color: var(--error); }
+  .state a.problem, .error { color: var(--error); }
   .error { margin: 0 0 12px 56px; font-size: 13px; }
   .toggle { display: grid; place-items: center; min-width: 44px; min-height: 44px; cursor: pointer; }
-  .panel { padding: 4px 0 18px 56px; }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .row { grid-template-columns: 44px minmax(0, 1fr) auto; padding: 8px 0; }
     .toggle { grid-column: 3; grid-row: 1; }
-    .state { grid-column: 2 / -1; grid-row: 2; justify-self: start; min-height: 44px; margin-left: -8px; }
-    .panel { padding-left: 0; }
+    .state { grid-column: 2 / -1; grid-row: 2; justify-content: space-between; min-height: 44px; }
+    .state a, .state button { min-height: 44px; }
+    .state:empty { display: none; }
     .error { margin-left: 0; }
   }
 </style>

@@ -1,9 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
-    batchFetchAlbumCovers,
-    batchFetchArtistIcons,
     cleanupOrphans,
+    findImages,
     getAiCleanupLog,
     getOrphans,
     getPlaylistConsistencyIssues,
@@ -11,7 +10,6 @@
   } from '../api';
   import type { AiCleanupLogDto, OrphanedEntityDto, PlaylistConsistencyIssueDto } from '../types';
   import ConfirmBar from './ConfirmBar.svelte';
-  import Disclosure from './Disclosure.svelte';
   import { joinList, plural, when } from './format';
   import Skeleton from './Skeleton.svelte';
 
@@ -25,10 +23,8 @@
   let loading = $state(false);
   let error: string | null = $state(null);
   /** The outcome of the last action, shown next to the thing that was acted on. */
-  let message: { block: Block; text: string } | null = $state(null);
+  let message: { block: Block; text: string; taskId?: number } | null = $state(null);
   let working: string | null = $state(null);
-  let iconsFetching = $state(false);
-  let coversFetching = $state(false);
   let confirmingDelete = $state(false);
 
   async function load() {
@@ -93,19 +89,17 @@
     }
   }
 
-  async function fetchImages(kind: 'icons' | 'covers') {
-    if (kind === 'icons') iconsFetching = true;
-    else coversFetching = true;
+  async function startImages(kind: 'artists' | 'albums') {
+    working = 'images';
     error = null;
     message = null;
     try {
-      const result = kind === 'icons' ? await batchFetchArtistIcons() : await batchFetchAlbumCovers();
-      message = { block: 'images', text: `${result.count} fetched, ${result.skipped} not found.` };
+      const { task_id } = await findImages(kind);
+      message = { block: 'images', text: kind === 'artists' ? 'Looking for artist icons.' : 'Looking for album covers.', taskId: task_id };
     } catch {
-      error = 'Couldn’t fetch the images.';
+      error = 'Couldn’t start looking for images.';
     } finally {
-      if (kind === 'icons') iconsFetching = false;
-      else coversFetching = false;
+      working = null;
     }
   }
 
@@ -118,9 +112,9 @@
     return parts.join(', ');
   }
 
-  const RECENT = 8;
-  let recent = $derived(log.slice(0, RECENT));
-  let older = $derived(log.slice(RECENT));
+  let shownChanges = $state(8);
+  /** Enough to judge what would be deleted, without a page of names. */
+  const NAMES_SHOWN = 100;
 
 </script>
 
@@ -189,13 +183,9 @@
             <button class="btn-danger btn-sm" onclick={() => { confirmingDelete = true; }} disabled={working != null}>Delete all</button>
           {/if}
         </div>
-        <Disclosure label="What would be deleted">
-          <ul class="orphans">
-            {#each orphans as orphan (orphan.entity_type + orphan.id)}
-              <li>{orphan.name} <span class="kind">{orphan.entity_type}</span></li>
-            {/each}
-          </ul>
-        </Disclosure>
+        <p class="orphans">
+          {orphans.slice(0, NAMES_SHOWN).map((o) => o.name).join(', ')}{#if orphans.length > NAMES_SHOWN}{' '}and {orphans.length - NAMES_SHOWN} more{/if}
+        </p>
       {/if}
       {#if message?.block === 'orphans'}<p class="result" role="status">{message.text}</p>{/if}
     </section>
@@ -230,22 +220,10 @@
       <h2>Missing images</h2>
       <p class="text">Looks up artist icons and album covers from the links you already have.</p>
       <div class="buttons">
-        <button class="btn-secondary btn-sm" onclick={() => fetchImages('icons')} disabled={iconsFetching}>
-          {#if iconsFetching}
-            <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Fetching icons…
-          {:else}
-            Fetch artist icons
-          {/if}
-        </button>
-        <button class="btn-secondary btn-sm" onclick={() => fetchImages('covers')} disabled={coversFetching}>
-          {#if coversFetching}
-            <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Fetching covers…
-          {:else}
-            Fetch album covers
-          {/if}
-        </button>
+        <button class="btn-secondary btn-sm" onclick={() => startImages('artists')} disabled={working != null}>Find artist icons</button>
+        <button class="btn-secondary btn-sm" onclick={() => startImages('albums')} disabled={working != null}>Find album covers</button>
       </div>
-      {#if message?.block === 'images'}<p class="result" role="status">{message.text}</p>{/if}
+      {#if message?.block === 'images'}<p class="result" role="status">{message.text} <a href="#tasks/{message.taskId}">See it in Activity</a></p>{/if}
     </section>
 
     <section>
@@ -254,15 +232,9 @@
         <p class="quiet">No changes yet.</p>
       {:else}
         <ul class="rows log">
-          {#each recent as item (item.id)}{@render entry(item)}{/each}
+          {#each log.slice(0, shownChanges) as item (item.id)}{@render entry(item)}{/each}
         </ul>
-        {#if older.length > 0}
-          <Disclosure label="Older changes" count={older.length}>
-            <ul class="rows log">
-              {#each older as item (item.id)}{@render entry(item)}{/each}
-            </ul>
-          </Disclosure>
-        {/if}
+        {#if log.length > shownChanges}<button class="btn-secondary btn-sm" onclick={() => (shownChanges += 30)}>Show older</button>{/if}
       {/if}
     </section>
   </div>
@@ -343,21 +315,7 @@
     color: var(--muted-2);
   }
 
-  .orphans {
-    list-style: none;
-    margin: 4px 0 8px;
-    padding: 0;
-    columns: 3 220px;
-    column-gap: 24px;
-    font-size: 14px;
-    color: var(--text);
-  }
-  .orphans li {
-    break-inside: avoid;
-    padding: 4px 0;
-    overflow-wrap: anywhere;
-  }
-  .kind { color: var(--muted-2); font-size: 13px; }
+  .orphans { margin: 8px 0 0; max-width: 80ch; font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 
   .log > li { padding: 12px 0; }
   .change {

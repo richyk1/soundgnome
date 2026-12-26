@@ -53,6 +53,10 @@ struct State {
     wanted_at: Option<Instant>,
     running: HashSet<i32>,
     failed: HashMap<i32, Failed>,
+    /// What the queue is looking up, for the user to see.
+    current: Option<String>,
+    /// The queue is taking a break because the providers are failing.
+    resting: bool,
 }
 
 impl State {
@@ -115,6 +119,12 @@ impl MatchLookup {
             state.wanted_at = Some(Instant::now());
         }
         self.wake.notify_waiters();
+    }
+
+    /// The track the queue is on, and whether it is taking a break.
+    pub fn activity(&self) -> (Option<String>, bool) {
+        let state = self.state();
+        (state.current.clone(), state.resting)
     }
 
     /// Partial result of a lookup that recently failed, if any.
@@ -182,6 +192,7 @@ impl MatchLookup {
         loop {
             match self.take_queued(conn, services, &mut recheck) {
                 Ok(Some(track)) => {
+                    self.state().current = Some(track.display());
                     let by_sound =
                         track.validation_reason.as_deref() == Some(ReviewGroup::NO_MATCH);
                     let search = if by_sound {
@@ -189,6 +200,7 @@ impl MatchLookup {
                     } else {
                         match_service::search(&track).await
                     };
+                    self.state().current = None;
                     if self.finish(conn, services, &track, search) {
                         failures = 0;
                     } else {
@@ -197,7 +209,9 @@ impl MatchLookup {
                     if failures >= MAX_FAILURES {
                         failures = 0;
                         tracing::info!("Match lookup: providers are failing, pausing the queue");
+                        self.state().resting = true;
                         tokio::time::sleep(RETRY_QUEUE).await;
+                        self.state().resting = false;
                     }
                 }
                 Ok(None) => tokio::time::sleep(IDLE).await,
@@ -326,7 +340,7 @@ fn store(
     services.match_service.save(conn, track, candidates)
 }
 
-fn tasks_active(conn: &mut SqliteConnection, services: &ServiceLayer) -> SoundomeResult<bool> {
+pub fn tasks_active(conn: &mut SqliteConnection, services: &ServiceLayer) -> SoundomeResult<bool> {
     Ok(services.task_service.count_by_status(conn, "Pending")?
         + services.task_service.count_by_status(conn, "Running")?
         > 0)

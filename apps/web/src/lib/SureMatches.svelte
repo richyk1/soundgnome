@@ -2,10 +2,9 @@
   // Approves many certain matches at once: a button, the list to look through and
   // untick, and the progress while the server adds them.
   import { onMount } from 'svelte';
-  import { approveSureMatches, cancelTask, getSureMatches } from './api';
+  import { approveSureMatches, getSureMatches } from './api';
   import Dialog from './Dialog.svelte';
   import PixelCover from './PixelCover.svelte';
-  import { roll } from './motion';
   import type { ApprovalDto, SureMatchDto } from './types';
 
   interface Props {
@@ -23,7 +22,6 @@
   let shown: SureMatchDto[] = $state([]);
   let left: Set<number> = $state(new Set());
   let sending = $state(false);
-  let cancelling = $state(false);
   let error: string | null = $state(null);
   let root: HTMLElement | undefined = $state();
 
@@ -40,7 +38,6 @@
       return;
     }
     if (before && !running) {
-      cancelling = false;
       onAdded();
     }
   }
@@ -87,16 +84,6 @@
     }
   }
 
-  async function cancel() {
-    if (!running) return;
-    cancelling = true;
-    try {
-      await cancelTask(running.task_id);
-    } catch {
-      cancelling = false;
-    }
-  }
-
   const names = (artists: { name: string }[]) => artists.map((a) => a.name).join(', ');
 </script>
 
@@ -104,9 +91,11 @@
   {#if running}
     <p class="progress" role="status">
       <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>
-      <span>Adding to your library, <span class="num" use:roll={running.progress}>{running.progress.toLocaleString()}</span> of {tracks(running.total)} done. You can leave this page.</span>
+      <span>{running.waiting
+        ? `${tracks(running.total)} will be added to your library once other work is done.`
+        : `Adding to your library, ${running.progress.toLocaleString()} of ${tracks(running.total)} done.`}</span>
     </p>
-    <button class="btn-secondary btn-sm" onclick={cancel} disabled={cancelling}>{cancelling ? 'Stopping' : 'Stop'}</button>
+    <a class="btn-secondary btn-sm" href="#tasks/{running.task_id}">See it in Activity</a>
   {:else if items.length > 0}
     <p class="offer">{tracks(items.length)} here {items.length === 1 ? 'is' : 'are'} at least 90% sure by sound, with the same name and length.</p>
     <button class="btn-secondary btn-sm" onclick={show}>Look through and add</button>
@@ -155,7 +144,7 @@
   .offer, .progress { margin: 0; font-size: 14px; line-height: 1.45; color: var(--text); }
   .progress { display: flex; align-items: flex-start; gap: 8px; }
   .progress .pxi { flex: none; font-size: 16px; line-height: 20px; }
-  .num { display: inline-block; font-variant-numeric: tabular-nums; }
+  .sure a { display: inline-flex; align-items: center; text-decoration: none; }
 
   .intro { margin: 8px 0 4px; font-size: 14px; color: var(--muted); }
   ul { list-style: none; margin: 0; padding: 0; }
@@ -188,7 +177,7 @@
   .error { flex: 1 1 100%; margin: 0; font-size: 13px; color: var(--error); }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
-    .sure button { min-height: 44px; }
+    .sure :is(a, button) { min-height: 44px; }
     .row.all { min-height: 44px; padding: 0; }
     footer { margin: 0 -16px -20px; padding: 12px 16px; }
     footer button { flex: 1; min-height: 44px; }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use config::Config;
 use database::repositories;
 use domain::{ports::repositories::RepositoryLayer, services::ServiceLayer};
-use rocket::{catchers, fs::FileServer, launch, routes};
+use rocket::{catchers, fairing::AdHoc, fs::FileServer, launch, routes};
 use rocket_okapi::{
     openapi_get_routes,
     swagger_ui::{make_swagger_ui, SwaggerUIConfig},
@@ -11,8 +11,10 @@ use rocket_okapi::{
 
 use shared::{init_globals, utils::logs::init_logger};
 use soundome_server::utils::{
-    cancellation::CancellationRegistry, database::Db, match_lookup::MatchLookup,
-    task_executor::TaskExecutor,
+    cancellation::CancellationRegistry,
+    database::Db,
+    match_lookup::MatchLookup,
+    task_executor::{TaskExecutor, Work},
 };
 use soundome_server::{
     middlewares::{cache_control::CacheControl, cors::Cors},
@@ -212,82 +214,7 @@ fn rocket() -> _ {
     ));
     let match_lookup = MatchLookup::start(services.clone());
 
-    // Automatic recovery of stale tasks (Pending/Running from previous run) is disabled.
-    // Stale tasks can be retried manually via the /api/tasks/{id}/retry endpoint or the UI.
-    // This ensures operators have full control over task resumption and prevents unexpected
-    // behavior after server restarts.
-    //
-    // To re-enable automatic recovery, uncomment the block below and recompile:
-    /*
-    {
-        let db_url = Config::get().database.url.clone();
-        let conn = &mut database::init_connection(&db_url);
-        match services.task_service.get_stale_running(conn) {
-            Ok(stale_tasks) if !stale_tasks.is_empty() => {
-                tracing::warn!(
-                    "Found {} stale Running task(s) from previous run, re-enqueueing",
-                    stale_tasks.len()
-                );
-                for task in stale_tasks {
-                    let task_id = match task.id {
-                        Some(id) => id,
-                        None => continue,
-                    };
-                    let url = task.payload.clone();
-                    let url = serde_json::from_str::<serde_json::Value>(&url)
-                        .ok()
-                        .and_then(|v| v.get("url")?.as_str().map(String::from));
-                    let Some(url) = url else {
-                        tracing::warn!("Task {} has no url in payload, marking as failed", task_id);
-                        let _ =
-                            services
-                                .task_service
-                                .set_failed(conn, task_id, "no url in payload");
-                        continue;
-                    };
-
-                    if let Err(e) = services.task_service.reset_for_retry(conn, task_id) {
-                        tracing::error!("Failed to reset task {} for retry: {}", task_id, e);
-                        continue;
-                    }
-
-                    let cancel_flag = cancellation_registry.register(task_id);
-                    tracing::info!("Re-enqueueing stale task {} for URL {}", task_id, url);
-                    match task.task_type {
-                        shared::models::TaskType::SyncArtist => {
-                            task_executor.enqueue_artist_sync(task_id, url, cancel_flag);
-                        }
-                        shared::models::TaskType::SyncAlbum => {
-                            task_executor.enqueue_album_sync(task_id, url, cancel_flag);
-                        }
-                        shared::models::TaskType::ReferenceAudit => {
-                            task_executor.enqueue_reference_audit(task_id, cancel_flag);
-                        }
-                        _ => {
-                            task_executor.enqueue_playlist_sync(task_id, url, cancel_flag);
-                        }
-                    }
-                }
-            }
-            Ok(_) => {} // no stale tasks
-            Err(e) => tracing::error!("Failed to check for stale tasks at boot: {}", e),
-        }
-    }
-    */
-
-    // Nothing resumes on its own, so whatever a previous run left unfinished would
-    // show as running forever.
-    {
-        let conn = &mut database::init_connection(&db_url);
-        if let Ok(stale) = services.task_service.get_stale_running(conn) {
-            for id in stale.into_iter().filter_map(|task| task.id) {
-                let _ =
-                    services
-                        .task_service
-                        .set_failed(conn, id, "Interrupted by a server restart");
-            }
-        }
-    }
+    task_executor.resume(&services, &mut database::init_connection(&db_url));
 
     // Spawn the background sync scheduler (checks every 60 seconds).
     // A single global cron (`sync_settings`) decides *when* to run; when due,
@@ -295,7 +222,6 @@ fn rocket() -> _ {
     {
         let db_url = Config::get().database.url.clone();
         let services_for_scheduler = services.clone();
-        let registry_for_scheduler = cancellation_registry.clone();
         let executor_for_scheduler = task_executor.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(60));
@@ -382,7 +308,6 @@ fn rocket() -> _ {
                     Some(id) => id,
                     None => continue,
                 };
-                let cancel_flag = registry_for_scheduler.register(task_id);
                 tracing::info!(
                     "Scheduler: enqueueing sync for subscription {} (type={:?}, url={})",
                     subscription_id,
@@ -391,10 +316,10 @@ fn rocket() -> _ {
                 );
                 match subscription.entity_type {
                     shared::models::SyncEntityType::Playlist => {
-                        executor_for_scheduler.enqueue_playlist_sync(task_id, url, cancel_flag);
+                        executor_for_scheduler.enqueue(task_id, Work::Playlist(url));
                     }
                     shared::models::SyncEntityType::Artist => {
-                        executor_for_scheduler.enqueue_artist_sync(task_id, url, cancel_flag);
+                        executor_for_scheduler.enqueue(task_id, Work::Artist(url));
                     }
                 }
             }
@@ -456,6 +381,13 @@ fn rocket() -> _ {
         .attach(Db::fairing())
         .manage(services)
         .manage(cancellation_registry)
+        .attach(AdHoc::on_shutdown("Finish the current track", |rocket| {
+            Box::pin(async move {
+                if let Some(executor) = rocket.state::<Arc<TaskExecutor>>() {
+                    executor.wind_down().await;
+                }
+            })
+        }))
         .manage(task_executor)
         .manage(match_lookup)
         .manage(soundome_server::utils::account_playlists::AccountPlaylists::default())
@@ -528,6 +460,7 @@ fn rocket() -> _ {
                 routes::validations::reject_validation,
                 routes::validations::get_match_candidates,
                 routes::validations::look_up_matches,
+                routes::validations::get_lookup_progress,
                 routes::validations::get_sure_matches,
                 routes::validations::approve_sure_matches,
                 routes::validations::get_youtube_provider_candidates,

@@ -2,6 +2,7 @@ pub mod account_playlists;
 pub mod cancellation;
 pub mod database;
 pub mod error;
+pub mod image_search;
 pub mod lastfm;
 pub mod macros;
 pub mod match_approval;

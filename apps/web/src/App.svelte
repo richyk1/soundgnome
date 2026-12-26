@@ -26,7 +26,7 @@
   import { returningFromOpenRouter } from './lib/ai';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
-  import { currentPage, pushPage, type Page } from './lib/place';
+  import { currentItem, currentPage, pushPage, type Page } from './lib/place';
   import { duration, roll } from './lib/motion';
   import { flip } from 'svelte/animate';
   import { fly } from 'svelte/transition';
@@ -39,6 +39,8 @@
   type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
 
   let page: Page = $state(returningFromOpenRouter() ? 'ai' : currentPage());
+  /** The task open in Activity. */
+  let taskId: number | null = $state(currentItem());
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
   let themeOpen = $state(false);
@@ -126,7 +128,9 @@
     function onPopState() {
       void runNavigation(() => {
         page = currentPage();
+        taskId = currentItem();
         if (page === 'library') lib.applyHash();
+        else contentPanel?.scrollTo({ top: 0 });
       });
     }
     window.addEventListener('popstate', onPopState);
@@ -144,11 +148,12 @@
 
   function navigate(to: Page, section?: string) {
     void runNavigation(() => {
-      if (to !== page) {
+      if (to !== page || (to === 'tasks' && taskId != null)) {
         if (to === 'library') lib.reopen();
         else pushPage(to, section);
       }
       page = to;
+      taskId = null;
       contentPanel?.scrollTo({ top: 0 });
     });
   }
@@ -334,7 +339,7 @@
     {:else if page === 'ai'}
       <Ai onNavigateLog={() => navigate('data-quality', 'cleanup')} />
     {:else}
-      <Tasks onNavigateValidations={() => navigate('data-quality')} />
+      <Tasks openId={taskId} />
     {/if}
   </main>
 

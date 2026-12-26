@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use shared::models::ReferenceType;
 use shared::{
     errors::Error,
-    models::{Album, Artist, Platform, Playlist, Reference, TaskTrackValidation, Track},
+    models::{Album, Artist, Platform, Playlist, Reference, Track},
     types::SoundomeResult,
     utils::enums::Match,
     utils::fs::sanitize_filename,
@@ -276,6 +276,22 @@ pub struct DownloadService {
 
 // TODO: manage "to validate" tracks
 impl DownloadService {
+    /// Show which track a sync is working on.
+    fn report_current(
+        &self,
+        conn: &mut SqliteConnection,
+        task_id: Option<i32>,
+        stats: &mut shared::models::TaskStats,
+        track: &Track,
+    ) {
+        stats.current = Some(track.display());
+        if let Some(tid) = task_id {
+            if let Err(e) = self.task_service.update_stats(conn, tid, stats) {
+                tracing::warn!("Failed to update task stats: {}", e);
+            }
+        }
+    }
+
     /// Persist live progress for a maintenance backfill task. No-op when there is
     /// no backing task row (e.g. an internal call).
     #[allow(clippy::too_many_arguments)]
@@ -289,6 +305,7 @@ impl DownloadService {
         ok: i32,
         skipped: i32,
         errors: i32,
+        current: Option<&Track>,
     ) {
         let Some(tid) = task_id else {
             return;
@@ -303,6 +320,7 @@ impl DownloadService {
                 skipped,
                 errors,
             }),
+            current: current.map(Track::display),
             ..Default::default()
         };
         let _ = self.task_service.update_stats(conn, tid, &stats);
@@ -316,6 +334,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         task_id: Option<i32>,
+        cancelled: &AtomicBool,
     ) -> SoundomeResult<ArtworkBackfillSummary> {
         let tracks = self.track_service.get_all_finalized(conn)?;
         let total = tracks.len();
@@ -324,9 +343,12 @@ impl DownloadService {
             ..Default::default()
         };
         tracing::info!("Artwork backfill: starting over {} tracks", total);
-        self.report_backfill(conn, task_id, "artwork", 0, total, 0, 0, 0);
+        self.report_backfill(conn, task_id, "artwork", 0, total, 0, 0, 0, None);
 
         for (i, mut track) in tracks.into_iter().enumerate() {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
             self.report_backfill(
                 conn,
                 task_id,
@@ -336,6 +358,7 @@ impl DownloadService {
                 s.embedded as i32,
                 (s.no_art + s.no_file + s.missing_file) as i32,
                 s.errors as i32,
+                Some(&track),
             );
             let Some(path) = track.file_path.clone() else {
                 s.no_file += 1;
@@ -439,6 +462,7 @@ impl DownloadService {
             s.embedded as i32,
             (s.no_art + s.no_file + s.missing_file) as i32,
             s.errors as i32,
+            None,
         );
 
         tracing::info!(
@@ -456,6 +480,7 @@ impl DownloadService {
         &self,
         conn: &mut SqliteConnection,
         task_id: Option<i32>,
+        cancelled: &AtomicBool,
     ) -> SoundomeResult<FingerprintBackfillSummary> {
         let tracks = self.track_service.get_all_finalized(conn)?;
         let total = tracks.len();
@@ -464,9 +489,12 @@ impl DownloadService {
             ..Default::default()
         };
         tracing::info!("Fingerprint backfill: starting over {} tracks", total);
-        self.report_backfill(conn, task_id, "fingerprint", 0, total, 0, 0, 0);
+        self.report_backfill(conn, task_id, "fingerprint", 0, total, 0, 0, 0, None);
 
         for (i, track) in tracks.into_iter().enumerate() {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
             self.report_backfill(
                 conn,
                 task_id,
@@ -476,6 +504,7 @@ impl DownloadService {
                 s.fingerprinted as i32,
                 (s.already_had + s.no_file) as i32,
                 s.errors as i32,
+                Some(&track),
             );
             let Some(id) = track.id else {
                 continue;
@@ -542,6 +571,7 @@ impl DownloadService {
             s.fingerprinted as i32,
             (s.already_had + s.no_file) as i32,
             s.errors as i32,
+            None,
         );
 
         tracing::info!(
@@ -1024,7 +1054,9 @@ impl DownloadService {
 
         // Filter out existing tracks (link them to the playlist anyway) and collect new ones
         let mut new_tracks: Vec<(Option<i32>, Track)> = Vec::new();
-        let mut stats = shared::models::TaskStats::default();
+        let mut stats = task_id
+            .map(|id| self.task_service.carried_over(conn, id))
+            .unwrap_or_default();
         for pt in &playlist_tracks {
             // Checking for better audio takes seconds per track, so this can be long.
             if cancel_flag
@@ -1073,9 +1105,11 @@ impl DownloadService {
                         e
                     );
                 }
-                stats.skipped += 1;
+                if !stats.has(track_id) {
+                    stats.skipped += 1;
+                }
                 if let Some(tid) = task_id {
-                    let current = stats.skipped;
+                    let current = stats.handled();
                     if let Err(e) =
                         self.task_service
                             .update_progress(conn, tid, current, total_tracks as i32)
@@ -1125,19 +1159,11 @@ impl DownloadService {
 
             let track = &new_track_values[i];
             tracing::info!("Processing track: {}", track.display());
+            self.report_current(conn, task_id, &mut stats, track);
             match self.orchestrator_workflow(conn, track.clone()).await {
                 Ok(t) => {
                     tracing::info!("Successfully processed track: {}", t.display());
-                    if t.needs_validation {
-                        stats.to_validate += 1;
-                        stats.to_validate_tracks.push(TaskTrackValidation {
-                            track: t.display(),
-                            track_id: t.id,
-                            reason: t.validation_reason.clone(),
-                        });
-                    } else {
-                        stats.downloaded += 1;
-                    }
+                    stats.record(&t);
                     if let Some(track_id) = t.id {
                         if let Err(e) =
                             self.playlist_service
@@ -1153,7 +1179,7 @@ impl DownloadService {
                     new_processed_tracks.push(t);
                 }
                 Err(e) => {
-                    stats.errors.push(shared::models::TaskTrackError {
+                    stats.fail(shared::models::TaskTrackError {
                         track: track.display(),
                         reason: e.to_string(),
                         track_id: None,
@@ -1163,7 +1189,7 @@ impl DownloadService {
                 }
             }
             if let Some(tid) = task_id {
-                let current = stats.skipped + (i as i32) + 1;
+                let current = stats.handled();
                 if let Err(e) =
                     self.task_service
                         .update_progress(conn, tid, current, total_tracks as i32)
@@ -1242,7 +1268,9 @@ impl DownloadService {
 
         // Filter out existing tracks and collect new ones
         let mut new_tracks: Vec<Track> = Vec::new();
-        let mut stats = shared::models::TaskStats::default();
+        let mut stats = task_id
+            .map(|id| self.task_service.carried_over(conn, id))
+            .unwrap_or_default();
         for track in &artist_tracks {
             // Checking for better audio takes seconds per track, so this can be long.
             if cancel_flag
@@ -1255,11 +1283,13 @@ impl DownloadService {
                 .get_source()
                 .and_then(|s| s.external_url.clone())
                 .unwrap_or_else(|| "unknown".to_string());
-            if self.track_service.get_by_url(conn, &track_url).is_some() {
+            if let Some(existing) = self.track_service.get_by_url(conn, &track_url) {
                 tracing::warn!("   -> Track already exists in DB: {}", track.display());
-                stats.skipped += 1;
+                if !existing.id.is_some_and(|id| stats.has(id)) {
+                    stats.skipped += 1;
+                }
                 if let Some(tid) = task_id {
-                    let current = stats.skipped;
+                    let current = stats.handled();
                     if let Err(e) =
                         self.task_service
                             .update_progress(conn, tid, current, total_tracks as i32)
@@ -1307,23 +1337,15 @@ impl DownloadService {
             }
 
             tracing::info!("Processing track: {}", track.display());
+            self.report_current(conn, task_id, &mut stats, track);
             match self.orchestrator_workflow(conn, track.clone()).await {
                 Ok(t) => {
                     tracing::info!("Successfully processed track: {}", t.display());
-                    if t.needs_validation {
-                        stats.to_validate += 1;
-                        stats.to_validate_tracks.push(TaskTrackValidation {
-                            track: t.display(),
-                            track_id: t.id,
-                            reason: t.validation_reason.clone(),
-                        });
-                    } else {
-                        stats.downloaded += 1;
-                    }
+                    stats.record(&t);
                     new_processed_tracks.push(t);
                 }
                 Err(e) => {
-                    stats.errors.push(shared::models::TaskTrackError {
+                    stats.fail(shared::models::TaskTrackError {
                         track: track.display(),
                         reason: e.to_string(),
                         track_id: None,
@@ -1333,7 +1355,7 @@ impl DownloadService {
                 }
             }
             if let Some(tid) = task_id {
-                let current = stats.skipped + (i as i32) + 1;
+                let current = stats.handled();
                 if let Err(e) =
                     self.task_service
                         .update_progress(conn, tid, current, total_tracks as i32)
@@ -1412,7 +1434,9 @@ impl DownloadService {
 
         // Filter out existing tracks and collect new ones
         let mut new_tracks: Vec<Track> = Vec::new();
-        let mut stats = shared::models::TaskStats::default();
+        let mut stats = task_id
+            .map(|id| self.task_service.carried_over(conn, id))
+            .unwrap_or_default();
         for track in &album_tracks {
             // Checking for better audio takes seconds per track, so this can be long.
             if cancel_flag
@@ -1425,11 +1449,13 @@ impl DownloadService {
                 .get_source()
                 .and_then(|s| s.external_url.clone())
                 .unwrap_or_else(|| "unknown".to_string());
-            if self.track_service.get_by_url(conn, &track_url).is_some() {
+            if let Some(existing) = self.track_service.get_by_url(conn, &track_url) {
                 tracing::warn!("   -> Track already exists in DB: {}", track.display());
-                stats.skipped += 1;
+                if !existing.id.is_some_and(|id| stats.has(id)) {
+                    stats.skipped += 1;
+                }
                 if let Some(tid) = task_id {
-                    let current = stats.skipped;
+                    let current = stats.handled();
                     if let Err(e) =
                         self.task_service
                             .update_progress(conn, tid, current, total_tracks as i32)
@@ -1477,23 +1503,15 @@ impl DownloadService {
             }
 
             tracing::info!("Processing track: {}", track.display());
+            self.report_current(conn, task_id, &mut stats, track);
             match self.orchestrator_workflow(conn, track.clone()).await {
                 Ok(t) => {
                     tracing::info!("Successfully processed track: {}", t.display());
-                    if t.needs_validation {
-                        stats.to_validate += 1;
-                        stats.to_validate_tracks.push(TaskTrackValidation {
-                            track: t.display(),
-                            track_id: t.id,
-                            reason: t.validation_reason.clone(),
-                        });
-                    } else {
-                        stats.downloaded += 1;
-                    }
+                    stats.record(&t);
                     new_processed_tracks.push(t);
                 }
                 Err(e) => {
-                    stats.errors.push(shared::models::TaskTrackError {
+                    stats.fail(shared::models::TaskTrackError {
                         track: track.display(),
                         reason: e.to_string(),
                         track_id: None,
@@ -1503,7 +1521,7 @@ impl DownloadService {
                 }
             }
             if let Some(tid) = task_id {
-                let current = stats.skipped + (i as i32) + 1;
+                let current = stats.handled();
                 if let Err(e) =
                     self.task_service
                         .update_progress(conn, tid, current, total_tracks as i32)
@@ -1538,6 +1556,7 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         ingest_dir: &Path,
         task_id: i32,
+        cancelled: &AtomicBool,
     ) -> SoundomeResult<usize> {
         let audio_extensions = ["mp3", "flac", "m4a", "mp4", "aac", "ogg", "opus", "wav"];
 
@@ -1606,6 +1625,9 @@ impl DownloadService {
         }
 
         while let Some((i, file_path, handle)) = inflight.pop_front() {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
             // Keep the window full while we commit this file (DB work is serial).
             if next_idx < files.len() {
                 let p = files[next_idx].clone();
@@ -1629,19 +1651,7 @@ impl DownloadService {
 
             match commit_result {
                 Ok((t, outcome)) => match outcome {
-                    IngestOutcome::NeedsValidation => {
-                        stats.to_validate += 1;
-                        stats
-                            .to_validate_tracks
-                            .push(shared::models::TaskTrackValidation {
-                                track: t.display(),
-                                track_id: t.id,
-                                reason: t.validation_reason.clone(),
-                            });
-                    }
-                    IngestOutcome::New => {
-                        stats.downloaded += 1;
-                    }
+                    IngestOutcome::NeedsValidation | IngestOutcome::New => stats.record(&t),
                     IngestOutcome::Replaced | IngestOutcome::Duplicate => {
                         stats.skipped += 1;
                         stats

@@ -330,8 +330,32 @@ impl MatchService {
             .is_ok_and(|t| !t.needs_validation)
     }
 
+    /// How many tracks waiting in Review were looked up, and how many there are.
+    pub fn progress(&self, conn: &mut SqliteConnection) -> SoundomeResult<(usize, usize)> {
+        let (mut left, mut total) = (0, 0);
+        let mut groups = vec![ReviewGroup::Possible];
+        if enricher::recognizes_sound() {
+            groups.push(ReviewGroup::NoMatch);
+        }
+        for group in groups {
+            let tracks = self.worth_a_lookup(conn, group)?;
+            total += tracks.len();
+            left += self.without_saved(conn, tracks)?.len();
+        }
+        Ok((total - left, total))
+    }
+
     /// Tracks of a group with no saved result, among those a lookup is useful for.
     pub fn unsaved(
+        &self,
+        conn: &mut SqliteConnection,
+        group: ReviewGroup,
+    ) -> SoundomeResult<Vec<Track>> {
+        let tracks = self.worth_a_lookup(conn, group)?;
+        self.without_saved(conn, tracks)
+    }
+
+    fn worth_a_lookup(
         &self,
         conn: &mut SqliteConnection,
         group: ReviewGroup,
@@ -346,6 +370,14 @@ impl MatchService {
                 Some(ReviewGroup::PARTIAL_MATCH | ReviewGroup::NO_MATCH)
             )
         });
+        Ok(tracks)
+    }
+
+    fn without_saved(
+        &self,
+        conn: &mut SqliteConnection,
+        mut tracks: Vec<Track>,
+    ) -> SoundomeResult<Vec<Track>> {
         let saved = self.saved(conn, &tracks)?;
         tracks.retain(|t| t.id.is_some_and(|id| !saved.contains_key(&id)));
         Ok(tracks)

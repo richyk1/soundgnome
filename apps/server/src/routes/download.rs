@@ -1,14 +1,17 @@
 use std::sync::Arc;
 
+use diesel::SqliteConnection;
 use domain::services::ServiceLayer;
 use rocket::{http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use shared::models::TaskType;
 
 use crate::utils::{
-    cancellation::CancellationRegistry, database::Db, error::CustomError,
-    task_executor::TaskExecutor,
+    database::Db,
+    error::CustomError,
+    task_executor::{TaskExecutor, Work},
 };
 
 // ================================================================================================
@@ -48,6 +51,29 @@ fn is_playlist_url(url: &str) -> bool {
         || (url.contains("list=") && !url.contains("list=OLAK5uy_"))
 }
 
+/// The name to show while a sync waits: the queue can be long, and the platform is
+/// only asked once it starts.
+fn playlist_name(
+    services: &ServiceLayer,
+    conn: &mut SqliteConnection,
+    url: &str,
+) -> Option<String> {
+    let url = fetcher::curate_source_url(url);
+    services
+        .playlist_service
+        .get_by_source_url(conn, &url)
+        .map(|playlist| playlist.name)
+        .or_else(|| {
+            services
+                .sync_schedule_service
+                .get_all(conn)
+                .ok()?
+                .into_iter()
+                .find(|s| fetcher::curate_source_url(&s.url) == url)?
+                .label
+        })
+}
+
 fn is_album_url(url: &str) -> bool {
     url.contains("open.spotify.com/album/")
         || (url.contains("music.youtube.com") && url.contains("list=OLAK5uy_"))
@@ -80,12 +106,10 @@ pub async fn download(
     body: Json<DownloadRequest>,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-    registry: &rocket::State<Arc<CancellationRegistry>>,
     executor: &rocket::State<Arc<TaskExecutor>>,
 ) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
     let url = body.into_inner().url;
     let services = Arc::clone(services);
-    let registry = Arc::clone(registry);
     let executor = Arc::clone(executor);
 
     if is_playlist_url(&url) {
@@ -95,9 +119,10 @@ pub async fn download(
         let services_for_db = services.clone();
         let task = db
             .run(move |conn| {
+                let label = playlist_name(&services_for_db, conn, &url_clone);
                 services_for_db
                     .task_service
-                    .create_playlist_sync(conn, &url_clone, None)
+                    .create_playlist_sync(conn, &url_clone, label)
             })
             .await
             .map_err(|err| {
@@ -109,8 +134,7 @@ pub async fn download(
             })?;
 
         let task_id = task.id.expect("created task must have an id");
-        let cancel_flag = registry.register(task_id);
-        executor.enqueue_playlist_sync(task_id, url, cancel_flag);
+        executor.enqueue(task_id, Work::Playlist(url));
 
         Ok(Json(serde_json::json!({
             "type": "playlist",
@@ -137,8 +161,7 @@ pub async fn download(
             })?;
 
         let task_id = task.id.expect("created task must have an id");
-        let cancel_flag = registry.register(task_id);
-        executor.enqueue_artist_sync(task_id, url, cancel_flag);
+        executor.enqueue(task_id, Work::Artist(url));
 
         Ok(Json(serde_json::json!({
             "type": "artist",
@@ -165,8 +188,7 @@ pub async fn download(
             })?;
 
         let task_id = task.id.expect("created task must have an id");
-        let cancel_flag = registry.register(task_id);
-        executor.enqueue_album_sync(task_id, url, cancel_flag);
+        executor.enqueue(task_id, Work::Album(url));
 
         Ok(Json(serde_json::json!({
             "type": "album",
@@ -176,14 +198,29 @@ pub async fn download(
         // --- Sync path: single track download, enqueue and block until done ---
         // Routing through the executor guarantees the queue invariant even for
         // synchronous downloads (never bypasses the serial worker).
-        let rx = executor.enqueue_single_track(url);
+        let payload = serde_json::json!({ "url": url });
+        let task = db
+            .run(move |conn| {
+                services
+                    .task_service
+                    .create(conn, TaskType::DownloadTrack, payload, None)
+            })
+            .await
+            .map_err(|err| {
+                crate::utils::error::Error::Custom(CustomError {
+                    status: Status::InternalServerError,
+                    code: "TaskCreateFailed".to_string(),
+                    message: err.to_string(),
+                })
+            })?;
+        let rx = executor.enqueue_track(task.id.expect("created task must have an id"), url);
         let track = rx
             .await
             .map_err(|_| {
                 crate::utils::error::Error::Custom(CustomError {
                     status: Status::InternalServerError,
                     code: "TaskExecutorClosed".to_string(),
-                    message: "Task executor dropped the request before completion".to_string(),
+                    message: "The download was cancelled".to_string(),
                 })
             })?
             .map_err(|err| {

@@ -11,14 +11,13 @@ use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shared::models::{Reference, TaskType, Track};
+use shared::models::{Reference, TaskStatus, TaskType, Track};
 
 use crate::utils::{
-    cancellation::CancellationRegistry,
     database::Db,
     error::{CustomError, Error},
-    match_lookup::MatchLookup,
-    task_executor::TaskExecutor,
+    match_lookup::{tasks_active, MatchLookup},
+    task_executor::{TaskExecutor, Work},
 };
 
 // ================================================================================================
@@ -293,13 +292,15 @@ pub async fn approve_validation(
             label: body.label,
             provider_url: body.provider_url,
         };
-        tokio::task::block_in_place(|| {
+        let track = tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(
                 services
                     .download_service
                     .finalize_validated_track(conn, id, patch),
             )
-        })
+        })?;
+        services.task_service.record_review(conn, &track, true);
+        Ok(track)
     })
     .await
     .and_then(|track| {
@@ -326,16 +327,21 @@ pub async fn reject_validation(
 ) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
     let services = Arc::clone(services);
 
-    db.run(move |conn| services.track_service.delete_pending_validation(conn, id))
-        .await
-        .map(|_| Json(serde_json::json!({ "deleted": true })))
-        .map_err(|err| {
-            crate::utils::error::Error::Custom(CustomError {
-                status: Status::InternalServerError,
-                code: "Internal".to_string(),
-                message: err.to_string(),
-            })
+    db.run(move |conn| {
+        let track = services.track_service.get_by_id(conn, id)?;
+        services.track_service.delete_pending_validation(conn, id)?;
+        services.task_service.record_review(conn, &track, false);
+        Ok::<_, shared::errors::Error>(())
+    })
+    .await
+    .map(|_| Json(serde_json::json!({ "deleted": true })))
+    .map_err(|err| {
+        crate::utils::error::Error::Custom(CustomError {
+            status: Status::InternalServerError,
+            code: "Internal".to_string(),
+            message: err.to_string(),
         })
+    })
 }
 
 // ================================================================================================
@@ -545,6 +551,57 @@ pub async fn look_up_matches(
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LookupActivity {
+    Working,
+    /// Gives way to running tasks, which share its rate limits.
+    Waiting,
+    /// The databases are not answering. It tries again in a few minutes.
+    Paused,
+    Done,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LookupProgressDto {
+    pub state: LookupActivity,
+    pub checked: usize,
+    pub total: usize,
+    pub current: Option<String>,
+}
+
+/// How far the background lookup of matches for the tracks in Review is.
+#[openapi]
+#[get("/validations/lookup")]
+pub async fn get_lookup_progress(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+    lookup: &rocket::State<Arc<MatchLookup>>,
+) -> Result<Json<LookupProgressDto>, Error> {
+    let services = Arc::clone(services);
+    let (current, resting) = lookup.activity();
+    db.run(move |conn| {
+        let (checked, total) = services.match_service.progress(conn)?;
+        let state = if checked == total {
+            LookupActivity::Done
+        } else if tasks_active(conn, &services)? {
+            LookupActivity::Waiting
+        } else if resting {
+            LookupActivity::Paused
+        } else {
+            LookupActivity::Working
+        };
+        Ok(Json(LookupProgressDto {
+            state,
+            checked,
+            total,
+            current,
+        }))
+    })
+    .await
+    .map_err(internal)
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct SureMatchDto {
     pub track: PendingValidationDto,
     pub candidate: MatchCandidateDto,
@@ -555,6 +612,8 @@ pub struct ApprovalDto {
     pub task_id: i32,
     pub progress: i32,
     pub total: i32,
+    /// Another task has to finish first.
+    pub waiting: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -582,6 +641,7 @@ pub async fn get_sure_matches(
                 task_id: task.id?,
                 progress: task.progress,
                 total: task.total.unwrap_or(0),
+                waiting: task.status == TaskStatus::Pending,
             })
         });
         let items = match running {
@@ -617,7 +677,6 @@ pub async fn approve_sure_matches(
     body: Json<ApproveMatchesBody>,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-    registry: &rocket::State<Arc<CancellationRegistry>>,
     executor: &rocket::State<Arc<TaskExecutor>>,
 ) -> Result<Json<ApprovalDto>, Error> {
     let ids = body.into_inner().ids;
@@ -629,11 +688,12 @@ pub async fn approve_sure_matches(
         .await
         .map_err(internal)?;
     let task_id = task.id.expect("created task must have an id");
-    executor.enqueue_match_approval(task_id, ids, registry.register(task_id));
+    executor.enqueue(task_id, Work::ApproveMatches(ids));
     Ok(Json(ApprovalDto {
         task_id,
         progress: 0,
         total,
+        waiting: true,
     }))
 }
 

@@ -492,6 +492,8 @@ pub trait TaskRepository: Send + Sync {
     fn get_by_id(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<Task>;
     fn get_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Task>>;
     fn set_running(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()>;
+    /// Back in the queue, keeping what it got done.
+    fn set_pending(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()>;
     fn update_progress(
         &self,
         conn: &mut SqliteConnection,

@@ -15,8 +15,10 @@ use tokio::runtime::Handle;
 use walkdir::WalkDir;
 
 use crate::utils::{
-    cancellation::CancellationRegistry, database::Db, error::CustomError, error::Error,
-    task_executor::TaskExecutor,
+    database::Db,
+    error::CustomError,
+    error::Error,
+    task_executor::{TaskExecutor, Work},
 };
 
 // ================================================================================================
@@ -262,14 +264,29 @@ pub async fn resync_track(
             })
         })?;
 
+    let svc_task = Arc::clone(services);
+    let payload = serde_json::json!({ "url": url });
+    let title = track.title.clone();
+    let task = db
+        .run(move |conn| {
+            svc_task.task_service.create(
+                conn,
+                shared::models::TaskType::RestoreFile,
+                payload,
+                Some(title),
+            )
+        })
+        .await
+        .map_err(Error::from)?;
+
     let repaired = executor
-        .enqueue_single_track(url)
+        .enqueue_track(task.id.expect("created task must have an id"), url)
         .await
         .map_err(|_| {
             Error::Custom(CustomError {
                 status: Status::InternalServerError,
                 code: "TaskExecutorClosed".to_string(),
-                message: "Task executor dropped the request before completion".to_string(),
+                message: "The download was cancelled".to_string(),
             })
         })?
         .map_err(|err| {
@@ -449,11 +466,9 @@ pub async fn list_ingest_files() -> Result<Json<IngestFilesResponse>, Error> {
 pub async fn ingest_all(
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-    registry: &rocket::State<Arc<CancellationRegistry>>,
     executor: &rocket::State<Arc<TaskExecutor>>,
 ) -> Result<Json<serde_json::Value>, Error> {
     let services = Arc::clone(services);
-    let registry = Arc::clone(registry);
     let executor = Arc::clone(executor);
     let ingest_dir = Config::get().general.ingest_dir.clone();
 
@@ -469,11 +484,8 @@ pub async fn ingest_all(
         .map_err(Error::from)?;
 
     let task_id = task.id.expect("created task must have an id");
-    // Ingest currently has no cancellation checkpoint, but we register a flag
-    // anyway to keep the registry consistent (and future-proof for cancellation).
-    let _cancel_flag = registry.register(task_id);
 
-    executor.enqueue_ingest_dir(task_id, PathBuf::from(ingest_dir));
+    executor.enqueue(task_id, Work::IngestDir(PathBuf::from(ingest_dir)));
 
     Ok(Json(serde_json::json!({ "task_id": task_id })))
 }
@@ -494,16 +506,17 @@ pub async fn embed_artwork(
     let executor = Arc::clone(executor);
     let task = db
         .run(move |conn| {
-            services.task_service.create_backfill(
+            services.task_service.create(
                 conn,
                 shared::models::TaskType::EmbedArtworkBackfill,
-                "Embed artwork",
+                serde_json::json!({}),
+                None,
             )
         })
         .await
         .map_err(Error::from)?;
     let task_id = task.id.expect("created task must have an id");
-    executor.enqueue_embed_artwork(task_id);
+    executor.enqueue(task_id, Work::EmbedArtwork);
     Ok(Json(serde_json::json!({ "task_id": task_id })))
 }
 
@@ -522,16 +535,17 @@ pub async fn backfill_fingerprints(
     let executor = Arc::clone(executor);
     let task = db
         .run(move |conn| {
-            services.task_service.create_backfill(
+            services.task_service.create(
                 conn,
                 shared::models::TaskType::FingerprintBackfill,
-                "Fingerprint library",
+                serde_json::json!({}),
+                None,
             )
         })
         .await
         .map_err(Error::from)?;
     let task_id = task.id.expect("created task must have an id");
-    executor.enqueue_backfill_fingerprints(task_id);
+    executor.enqueue(task_id, Work::Fingerprints);
     Ok(Json(serde_json::json!({ "task_id": task_id })))
 }
 
@@ -655,7 +669,6 @@ pub struct IngestSessionRequest {
 pub async fn ingest_session(
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-    registry: &rocket::State<Arc<CancellationRegistry>>,
     executor: &rocket::State<Arc<TaskExecutor>>,
     body: Json<IngestSessionRequest>,
 ) -> Result<Json<serde_json::Value>, Error> {
@@ -666,7 +679,6 @@ pub async fn ingest_session(
     }
 
     let services = Arc::clone(services);
-    let registry = Arc::clone(registry);
     let executor = Arc::clone(executor);
 
     let services_for_db = services.clone();
@@ -681,8 +693,7 @@ pub async fn ingest_session(
         .map_err(Error::from)?;
 
     let task_id = task.id.expect("created task must have an id");
-    let _cancel_flag = registry.register(task_id);
-    executor.enqueue_ingest_dir(task_id, session_dir);
+    executor.enqueue(task_id, Work::IngestDir(session_dir));
 
     Ok(Json(serde_json::json!({ "task_id": task_id })))
 }

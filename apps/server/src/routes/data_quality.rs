@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use diesel::Connection as _;
+use diesel::{Connection as _, SqliteConnection};
 use domain::services::ServiceLayer;
 use rocket::{delete, get, http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
@@ -9,12 +9,16 @@ use serde::{Deserialize, Serialize};
 use shared::models::{
     AiCleanupLogEntry, DataQualityEntityType, DedupIgnoreEntry, DuplicateGroup,
     OrphanCleanupResult, OrphanedEntity, Platform, PlaylistConsistencyIssue, ReferenceAuditView,
-    StructuralFinding, StructuralFindingEntity, StructuralFindingKind, TaskStatus, TaskType,
+    StructuralFinding, StructuralFindingEntity, StructuralFindingKind, TaskStatus,
+    TaskTrackValidation, TaskType,
 };
+use shared::types::SoundomeResult;
 
 use crate::utils::{
-    cancellation::CancellationRegistry, database::Db, error::CustomError, response::Success,
-    task_executor::TaskExecutor,
+    database::Db,
+    error::CustomError,
+    response::Success,
+    task_executor::{TaskExecutor, Work},
 };
 
 // ================================================================================================
@@ -291,7 +295,6 @@ pub async fn restore_ignored_duplicate(
 pub async fn start_remote_reference_audit(
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-    registry: &rocket::State<Arc<CancellationRegistry>>,
     executor: &rocket::State<Arc<TaskExecutor>>,
 ) -> Result<Json<RemoteAuditTaskDto>, crate::utils::error::Error> {
     let services = Arc::clone(services);
@@ -326,8 +329,7 @@ pub async fn start_remote_reference_audit(
             message: "Created remote audit task has no id".to_string(),
         })
     })?;
-    let cancel_flag = registry.register(task_id);
-    executor.enqueue_reference_audit(task_id, cancel_flag);
+    executor.enqueue(task_id, Work::ReferenceAudit);
     Ok(Json(RemoteAuditTaskDto { task_id }))
 }
 
@@ -350,6 +352,18 @@ pub async fn get_remote_reference_audit(
     .map_err(internal_error)
 }
 
+fn audited(
+    services: &ServiceLayer,
+    conn: &mut SqliteConnection,
+    audit_id: i32,
+) -> SoundomeResult<Option<ReferenceAuditView>> {
+    Ok(services
+        .data_quality_service
+        .list_reference_audit_views(conn)?
+        .into_iter()
+        .find(|audit| audit.id == audit_id))
+}
+
 /// Apply the provider's current remote name/title to the local entity.
 #[openapi]
 #[post("/data-quality/audit/remote/<audit_id>/apply")]
@@ -360,9 +374,19 @@ pub async fn apply_remote_reference_name(
 ) -> Result<Json<Success>, crate::utils::error::Error> {
     let services = Arc::clone(services);
     db.run(move |conn| {
+        let names = audited(&services, conn, audit_id)?
+            .and_then(|audit| Some((audit.local_name, audit.remote_name?)));
         services
             .data_quality_service
-            .apply_remote_reference_name(conn, audit_id)
+            .apply_remote_reference_name(conn, audit_id)?;
+        if let Some((from, to)) = names {
+            services.task_service.record_change(
+                conn,
+                format!("Renamed {from} to {to}"),
+                Vec::new(),
+            );
+        }
+        Ok::<_, shared::errors::Error>(())
     })
     .await
     .map(|_| Json(Success { success: true }))
@@ -398,9 +422,18 @@ pub async fn delete_audited_reference(
 ) -> Result<Json<Success>, crate::utils::error::Error> {
     let services = Arc::clone(services);
     db.run(move |conn| {
+        let audit = audited(&services, conn, audit_id)?;
         services
             .data_quality_service
-            .delete_audited_reference(conn, audit_id)
+            .delete_audited_reference(conn, audit_id)?;
+        if let Some(audit) = audit {
+            services.task_service.record_change(
+                conn,
+                format!("Removed a link from {}", audit.local_name),
+                Vec::new(),
+            );
+        }
+        Ok::<_, shared::errors::Error>(())
     })
     .await
     .map(|_| Json(Success { success: true }))
@@ -429,10 +462,30 @@ pub async fn cleanup_orphans(
     services: &rocket::State<Arc<ServiceLayer>>,
 ) -> Result<Json<OrphanCleanupResult>, crate::utils::error::Error> {
     let services = Arc::clone(services);
-    db.run(move |conn| services.data_quality_service.cleanup_orphans(conn))
-        .await
-        .map(Json)
-        .map_err(internal_error)
+    db.run(move |conn| {
+        let removed: Vec<TaskTrackValidation> = services
+            .data_quality_service
+            .list_orphans(conn)?
+            .into_iter()
+            .map(|orphan| TaskTrackValidation {
+                track: orphan.name,
+                track_id: None,
+                reason: None,
+            })
+            .collect();
+        let result = services.data_quality_service.cleanup_orphans(conn)?;
+        if result.artists_deleted + result.albums_deleted > 0 {
+            services.task_service.record_change(
+                conn,
+                "Deleted artists and albums with no tracks".to_string(),
+                removed,
+            );
+        }
+        Ok::<_, shared::errors::Error>(result)
+    })
+    .await
+    .map(Json)
+    .map_err(internal_error)
 }
 
 /// Lists playlists with missing or duplicate track positions.
@@ -465,7 +518,12 @@ pub async fn renumber_playlist(
     db.run(move |conn| {
         services
             .data_quality_service
-            .renumber_playlist(conn, playlist_id)
+            .renumber_playlist(conn, playlist_id)?;
+        let name = services.playlist_service.get_by_id(conn, playlist_id)?.name;
+        services
+            .task_service
+            .record_change(conn, format!("Put {name} back in order"), Vec::new());
+        Ok::<_, shared::errors::Error>(())
     })
     .await
     .map(|_| Json(Success { success: true }))

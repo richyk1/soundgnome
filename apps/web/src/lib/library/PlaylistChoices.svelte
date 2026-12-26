@@ -90,7 +90,6 @@
             {#each part.list as p (p.url || p.library?.id)}
               <PlaylistRow
                 playlist={p}
-                {platform}
                 onChange={() => load()}
                 onOpen={(e) => { const own = p.library; if (own) openFromCard(e, () => lib.drillIntoPlaylist(own)); }}
               />

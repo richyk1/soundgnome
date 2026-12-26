@@ -116,25 +116,6 @@
   </div>
 
 
-  {#if (lib.tab === 'artists' || lib.tab === 'albums') && (lib.batchFetchingArtists || lib.batchFetchingAlbums || lib.batchFetchResult)}
-    <div class="batch-tools">
-      {#if lib.tab === 'artists'}
-        <button class="btn-header" onclick={() => lib.batchFetchArtistIconsAction()} disabled={lib.batchFetchingArtists}>
-          <i class="pxi {lib.batchFetchingArtists ? 'pxi-loader pxi-spin' : 'pxi-image'}" aria-hidden="true"></i>
-          {lib.batchFetchingArtists ? 'Fetching artist photos…' : 'Fetch missing artist photos'}
-        </button>
-      {:else if lib.tab === 'albums'}
-        <button class="btn-header" onclick={() => lib.batchFetchAlbumCoversAction()} disabled={lib.batchFetchingAlbums}>
-          <i class="pxi {lib.batchFetchingAlbums ? 'pxi-loader pxi-spin' : 'pxi-image'}" aria-hidden="true"></i>
-          {lib.batchFetchingAlbums ? 'Fetching album covers…' : 'Fetch missing album covers'}
-        </button>
-      {/if}
-      {#if lib.batchFetchResult}
-        <span class="batch-result">{lib.batchFetchResult.count} fetched, {lib.batchFetchResult.skipped} not found</span>
-      {/if}
-    </div>
-  {/if}
-
   {#if lib.tab === 'artists'}
     <ArtistTab />
   {:else if lib.tab === 'albums'}
@@ -185,18 +166,6 @@
 
   /* Phones only: the sidebar carries these sections on desktop. */
   .lib-tabs { display: none; }
-  .batch-tools {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 16px;
-  }
-  .batch-result {
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
 
   .back-link {
     display: inline-flex;

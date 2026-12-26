@@ -5,11 +5,13 @@ use rocket::{get, http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::Serialize;
-use shared::models::{Task, TaskStatus, TaskType};
+use shared::models::{Task, TaskStatus, TaskTrackValidation};
 
 use crate::utils::{
-    cancellation::CancellationRegistry, database::Db, error::CustomError,
-    task_executor::TaskExecutor,
+    cancellation::CancellationRegistry,
+    database::Db,
+    error::CustomError,
+    task_executor::{TaskExecutor, Work},
 };
 
 // ================================================================================================
@@ -24,6 +26,28 @@ pub struct TaskTrackErrorDto {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct TaskTrackDto {
+    pub track: String,
+    pub track_id: Option<i32>,
+    pub reason: Option<String>,
+}
+
+fn tracks(list: Vec<TaskTrackValidation>, most: usize) -> Vec<TaskTrackDto> {
+    let older = list.len().saturating_sub(most);
+    list.into_iter()
+        .skip(older)
+        .map(|t| TaskTrackDto {
+            track: t.track,
+            track_id: t.track_id,
+            reason: t.reason,
+        })
+        .collect()
+}
+
+/// A list of tasks only carries the latest tracks of each. One task has them all.
+const LATEST: usize = 3;
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct TaskStatsDto {
     /// Tracks fully downloaded and moved to library.
     pub downloaded: i32,
@@ -33,6 +57,13 @@ pub struct TaskStatsDto {
     pub skipped: i32,
     /// Per-track failures that did not abort the whole sync.
     pub errors: Vec<TaskTrackErrorDto>,
+    /// What is being worked on right now.
+    pub current: Option<String>,
+    pub removed: usize,
+    pub added_tracks: Vec<TaskTrackDto>,
+    pub to_validate_tracks: Vec<TaskTrackDto>,
+    pub skipped_tracks: Vec<TaskTrackDto>,
+    pub removed_tracks: Vec<TaskTrackDto>,
     /// Live progress of an in-flight AI metadata curation phase, if one is running.
     pub ai_curation: Option<AiCurationProgressDto>,
     /// Live progress of an in-flight maintenance backfill (fingerprint / artwork).
@@ -73,6 +104,8 @@ pub struct TaskDto {
     pub stats: Option<TaskStatsDto>,
     /// Platform/source inferred from payload URL (e.g. "soundcloud", "spotify")
     pub source_platform: Option<String>,
+    /// Whether it can be run again.
+    pub can_retry: bool,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
 }
@@ -95,12 +128,17 @@ impl TaskDto {
     }
 
     fn from_task(task: Task) -> Option<Self> {
+        Self::with_tracks(task, LATEST)
+    }
+
+    fn with_tracks(task: Task, most: usize) -> Option<Self> {
         // Extract URL from payload to determine source platform
         let source_platform = serde_json::from_str::<serde_json::Value>(&task.payload)
             .ok()
             .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string()))
             .and_then(|url| Self::extract_platform_from_url(&url));
 
+        let can_retry = Work::of(&task).is_some();
         let stats = task.stats.map(|s| TaskStatsDto {
             downloaded: s.downloaded,
             to_validate: s.to_validate,
@@ -114,6 +152,12 @@ impl TaskDto {
                     provider_url: e.provider_url,
                 })
                 .collect(),
+            current: s.current,
+            removed: s.removed_tracks.len(),
+            added_tracks: tracks(s.added_tracks, most),
+            to_validate_tracks: tracks(s.to_validate_tracks, most),
+            skipped_tracks: tracks(s.skipped_tracks, most),
+            removed_tracks: tracks(s.removed_tracks, most),
             ai_curation: s.ai_curation.map(|a| AiCurationProgressDto {
                 processed: a.processed,
                 total: a.total,
@@ -135,6 +179,7 @@ impl TaskDto {
             error: task.error,
             stats,
             source_platform,
+            can_retry,
             created_at: task.created_at.map(|t| t.to_string()),
             updated_at: task.updated_at.map(|t| t.to_string()),
         })
@@ -202,7 +247,7 @@ pub async fn get_by_id(
     db.run(move |conn| services.task_service.get_by_id(conn, id))
         .await
         .and_then(|task| {
-            TaskDto::from_task(task)
+            TaskDto::with_tracks(task, usize::MAX)
                 .ok_or_else(|| shared::errors::Error::NotFound("Task has no id".to_string()))
         })
         .map(Json)
@@ -224,32 +269,22 @@ pub async fn retry(
     id: i32,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-    registry: &rocket::State<Arc<CancellationRegistry>>,
     executor: &rocket::State<Arc<TaskExecutor>>,
 ) -> Result<Json<TaskDto>, crate::utils::error::Error> {
     let services = Arc::clone(services);
-    let registry = Arc::clone(registry);
-    let executor = Arc::clone(executor);
-
-    let task = db
+    let (task, work) = db
         .run(move |conn| {
             let task = services.task_service.get_by_id(conn, id)?;
-
-            // Allow retry for Failed, Running (stale), Pending (stuck), Cancelled,
-            // or Completed (with per-track errors) tasks
-            if task.status != TaskStatus::Failed
-                && task.status != TaskStatus::Running
-                && task.status != TaskStatus::Pending
-                && task.status != TaskStatus::Cancelled
-                && task.status != TaskStatus::Completed
-            {
+            // Queued twice, it would run twice.
+            if matches!(task.status, TaskStatus::Pending | TaskStatus::Running) {
                 return Err(shared::errors::Error::Custom(format!(
-                    "Task {} is in status {:?} and cannot be retried",
-                    id, task.status
+                    "Task {id} is already running"
                 )));
             }
-
-            services.task_service.reset_for_retry(conn, id)
+            let work = Work::of(&task).ok_or_else(|| {
+                shared::errors::Error::Custom(format!("Task {id} cannot be run again"))
+            })?;
+            Ok((services.task_service.reset_for_retry(conn, id)?, work))
         })
         .await
         .map_err(|err| {
@@ -259,50 +294,7 @@ pub async fn retry(
                 message: err.to_string(),
             })
         })?;
-
-    let task_id = task.id.expect("persisted task must have an id");
-
-    let cancel_flag = registry.register(task_id);
-    match task.task_type {
-        TaskType::ReferenceAudit => executor.enqueue_reference_audit(task_id, cancel_flag),
-        TaskType::SyncPlaylist => {
-            let url = extract_url_from_payload(&task.payload).ok_or_else(|| {
-                crate::utils::error::Error::Custom(CustomError {
-                    status: Status::InternalServerError,
-                    code: "InvalidPayload".to_string(),
-                    message: format!("Task {} has no url in payload", task_id),
-                })
-            })?;
-            executor.enqueue_playlist_sync(task_id, url, cancel_flag);
-        }
-        TaskType::SyncArtist => {
-            let url = extract_url_from_payload(&task.payload).ok_or_else(|| {
-                crate::utils::error::Error::Custom(CustomError {
-                    status: Status::InternalServerError,
-                    code: "InvalidPayload".to_string(),
-                    message: format!("Task {} has no url in payload", task_id),
-                })
-            })?;
-            executor.enqueue_artist_sync(task_id, url, cancel_flag);
-        }
-        TaskType::SyncAlbum => {
-            let url = extract_url_from_payload(&task.payload).ok_or_else(|| {
-                crate::utils::error::Error::Custom(CustomError {
-                    status: Status::InternalServerError,
-                    code: "InvalidPayload".to_string(),
-                    message: format!("Task {} has no url in payload", task_id),
-                })
-            })?;
-            executor.enqueue_album_sync(task_id, url, cancel_flag);
-        }
-        _ => {
-            return Err(crate::utils::error::Error::Custom(CustomError {
-                status: Status::BadRequest,
-                code: "UnsupportedTaskType".to_string(),
-                message: format!("Retry is not supported for task type {:?}", task.task_type),
-            }));
-        }
-    }
+    executor.enqueue(id, work);
 
     TaskDto::from_task(task)
         .ok_or_else(|| {
@@ -313,12 +305,6 @@ pub async fn retry(
             })
         })
         .map(Json)
-}
-
-fn extract_url_from_payload(payload: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(payload)
-        .ok()
-        .and_then(|v| v.get("url")?.as_str().map(String::from))
 }
 
 /// Cancel a running task gracefully. The task will stop at the next track boundary.
@@ -357,9 +343,10 @@ pub async fn cancel(
         }));
     }
 
-    // Signal cancellation
-    if !registry.cancel(id) {
-        // Task not in registry (already finished between check and signal), update DB directly
+    // One that still waits is over at once: the queue skips it.
+    let signalled = registry.cancel(id);
+    let over = !signalled || task.status == TaskStatus::Pending;
+    if over {
         db.run(move |conn| services.task_service.set_cancelled(conn, id))
             .await
             .map_err(|err| {
@@ -379,7 +366,7 @@ pub async fn cancel(
             message: "Task has no id".to_string(),
         })
     })?;
-    dto.status = "Cancelling".to_string();
+    dto.status = if over { "Cancelled" } else { "Cancelling" }.to_string();
 
     Ok(Json(dto))
 }

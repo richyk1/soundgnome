@@ -14,7 +14,6 @@
   } from '../api';
   import { collapse, duration, roll } from '../motion';
   import type { DedupIgnoreDto, DuplicateEntityType, DuplicateGroupDto } from '../types';
-  import Disclosure from './Disclosure.svelte';
   import DuplicateGroup from './DuplicateGroup.svelte';
   import Skeleton from './Skeleton.svelte';
 
@@ -35,6 +34,7 @@
   /** Set once the person has dealt with a group, so the empty state reads "left", not "found". */
   let resolvedAny = $state(false);
   let names: Record<string, string> = $state({});
+  let shownIgnored = $state(20);
   let duplicateRequestId = 0;
 
   function groupKey(group: DuplicateGroupDto): string {
@@ -88,6 +88,7 @@
       targetByGroup = {};
       resolvedAny = false;
       rememberNames(nextGroups);
+      if (nextIgnored.length > 0) void loadIgnoredNames();
     } catch {
       if (requestId !== duplicateRequestId || requestedType !== entityType) return;
       error = `Couldn’t scan for duplicate ${requestedType}.`;
@@ -262,25 +263,6 @@
   </div>
 {/if}
 
-{#if ignored.length > 0 && !loading}
-  <div class="ignored">
-    <Disclosure label="Marked as different" count={ignored.length} onopen={loadIgnoredNames}>
-      <ul class="pairs">
-        {#each ignored as pair (pair.entity_type + ':' + pair.id_a + ':' + pair.id_b)}
-          <li animate:flip={{ duration: duration(220) }} out:collapse={{ ms: 200 }}>
-            <span class="pair-names">{pairName(pair.entity_type, pair.id_a)} and {pairName(pair.entity_type, pair.id_b)}</span>
-            <button
-              class="btn-ghost btn-sm quiet"
-              onclick={() => undoIgnore(pair)}
-              aria-label="Undo: {pairName(pair.entity_type, pair.id_a)} and {pairName(pair.entity_type, pair.id_b)} are different"
-            >Undo</button>
-          </li>
-        {/each}
-      </ul>
-    </Disclosure>
-  </div>
-{/if}
-
 {#if error}
   <div class="callout callout-error" role="alert">
     <i class="pxi pxi-square-alert" aria-hidden="true"></i>
@@ -317,6 +299,25 @@
       {#if resolvedAny}<p class="empty-hint">Refresh to look for new matches.</p>{/if}
     </div>
   {/if}
+{/if}
+
+{#if ignored.length > 0 && !loading}
+  <section class="ignored">
+    <h2>Marked as different</h2>
+    <ul class="pairs">
+      {#each ignored.slice(0, shownIgnored) as pair (pair.entity_type + ':' + pair.id_a + ':' + pair.id_b)}
+        <li animate:flip={{ duration: duration(220) }} out:collapse={{ ms: 200 }}>
+          <span class="pair-names">{pairName(pair.entity_type, pair.id_a)} and {pairName(pair.entity_type, pair.id_b)}</span>
+          <button
+            class="btn-ghost btn-sm quiet"
+            onclick={() => undoIgnore(pair)}
+            aria-label="Undo: {pairName(pair.entity_type, pair.id_a)} and {pairName(pair.entity_type, pair.id_b)} are different"
+          >Undo</button>
+        </li>
+      {/each}
+    </ul>
+    {#if ignored.length > shownIgnored}<button class="btn-secondary btn-sm" onclick={() => (shownIgnored += 50)}>Show more</button>{/if}
+  </section>
 {/if}
 
 <style>
@@ -356,11 +357,8 @@
     .empty.settle { animation: none; }
   }
 
-  .ignored {
-    margin-bottom: 8px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
+  .ignored { margin-top: 32px; }
+  .ignored h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--text-bright); }
   .quiet {
     border-color: transparent;
     color: var(--muted);

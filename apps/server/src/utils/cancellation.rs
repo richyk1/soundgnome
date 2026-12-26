@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 ///
 /// - `register(task_id)` creates a flag and returns it (for the background thread to poll).
 /// - `cancel(task_id)` sets the flag so the background thread stops at the next check point.
-/// - `remove(task_id)` cleans up after the task finishes.
+/// - `remove(task_id, flag)` cleans up after the task finishes.
 #[derive(Default)]
 pub struct CancellationRegistry {
     flags: RwLock<HashMap<i32, Arc<AtomicBool>>>,
@@ -43,12 +43,27 @@ impl CancellationRegistry {
         }
     }
 
+    /// Signal every task, for a shutdown.
+    pub fn cancel_all(&self) {
+        let guard = self
+            .flags
+            .read()
+            .expect("cancellation registry lock poisoned");
+        for flag in guard.values() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Remove the flag entry once the task is done (completed, failed, or cancelled).
-    pub fn remove(&self, task_id: i32) {
-        self.flags
+    /// A task queued again has a newer flag, which stays.
+    pub fn remove(&self, task_id: i32, flag: &Arc<AtomicBool>) {
+        let mut flags = self
+            .flags
             .write()
-            .expect("cancellation registry lock poisoned")
-            .remove(&task_id);
+            .expect("cancellation registry lock poisoned");
+        if flags.get(&task_id).is_some_and(|f| Arc::ptr_eq(f, flag)) {
+            flags.remove(&task_id);
+        }
     }
 
     /// Check whether cancellation was requested for the given task.

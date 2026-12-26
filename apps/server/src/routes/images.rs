@@ -11,9 +11,14 @@ use rocket::{
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::Serialize;
-use tracing;
+use shared::models::TaskType;
 
-use crate::utils::{database::Db, error::CustomError};
+use crate::utils::{
+    database::Db,
+    error::CustomError,
+    image_search::ImageKind,
+    task_executor::{TaskExecutor, Work},
+};
 
 // ================================================================================================
 // DTOs
@@ -23,14 +28,6 @@ use crate::utils::{database::Db, error::CustomError};
 pub struct ImageResponse {
     /// Relative URL of the stored image, e.g. `/images/artists/42.jpg`.
     pub url: String,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct BatchThumbnailResult {
-    /// Number of entities that now have an image (fetch succeeded)
-    pub count: i32,
-    /// Number of entities that have no image after attempting to fetch
-    pub skipped: i32,
 }
 
 // ================================================================================================
@@ -298,116 +295,51 @@ pub async fn fetch_album_cover(
 // Batch thumbnail fetch
 // ================================================================================================
 
+/// Look up an icon for every artist without one, in a background task.
 #[openapi]
 #[post("/batch/fetch-artist-icons")]
 pub async fn batch_fetch_artist_icons(
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-) -> Result<Json<BatchThumbnailResult>, crate::utils::error::Error> {
-    let services = Arc::clone(services);
-
-    let result = db
-        .run(move |conn| {
-            tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(async {
-                    // Fetch all artists
-                    let artists = services.artist_service.get_all(conn).map_err(|e| {
-                        crate::utils::error::Error::Custom(CustomError {
-                            status: Status::InternalServerError,
-                            code: "Internal".to_string(),
-                            message: e.to_string(),
-                        })
-                    })?;
-
-                    let mut count = 0;
-                    let mut skipped = 0;
-
-                    // Try to fetch icon for each artist without one
-                    for artist in artists {
-                        if artist.icon.is_some() {
-                            continue;
-                        }
-
-                        match services
-                            .download_service
-                            .fetch_artist_icon_from_references(conn, artist.id.unwrap_or(-1))
-                            .await
-                        {
-                            Ok(Some(_)) => count += 1,
-                            Ok(None) => skipped += 1,
-                            Err(e) => {
-                                tracing::debug!(
-                                    "batch_fetch_artist_icons: failed for artist {}: {}",
-                                    artist.id.unwrap_or(-1),
-                                    e
-                                );
-                                skipped += 1;
-                            }
-                        }
-                    }
-
-                    Ok::<_, crate::utils::error::Error>(BatchThumbnailResult { count, skipped })
-                })
-            })
-        })
-        .await?;
-
-    Ok(Json(result))
+    executor: &rocket::State<Arc<TaskExecutor>>,
+) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
+    find_images(ImageKind::Artists, db, services, executor).await
 }
 
+/// Look up a cover for every album without one, in a background task.
 #[openapi]
 #[post("/batch/fetch-album-covers")]
 pub async fn batch_fetch_album_covers(
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-) -> Result<Json<BatchThumbnailResult>, crate::utils::error::Error> {
+    executor: &rocket::State<Arc<TaskExecutor>>,
+) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
+    find_images(ImageKind::Albums, db, services, executor).await
+}
+
+async fn find_images(
+    kind: ImageKind,
+    db: Db,
+    services: &Arc<ServiceLayer>,
+    executor: &TaskExecutor,
+) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
     let services = Arc::clone(services);
-
-    let result = db
+    let label = match kind {
+        ImageKind::Artists => "Find artist images",
+        ImageKind::Albums => "Find album covers",
+    };
+    let task = db
         .run(move |conn| {
-            tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(async {
-                    // Fetch all albums
-                    let albums = services.album_service.get_all(conn).map_err(|e| {
-                        crate::utils::error::Error::Custom(CustomError {
-                            status: Status::InternalServerError,
-                            code: "Internal".to_string(),
-                            message: e.to_string(),
-                        })
-                    })?;
-
-                    let mut count = 0;
-                    let mut skipped = 0;
-
-                    // Try to fetch cover for each album without one
-                    for album in albums {
-                        if album.cover.is_some() {
-                            continue;
-                        }
-
-                        match services
-                            .download_service
-                            .fetch_album_cover_from_references(conn, album.id.unwrap_or(-1))
-                            .await
-                        {
-                            Ok(Some(_)) => count += 1,
-                            Ok(None) => skipped += 1,
-                            Err(e) => {
-                                tracing::debug!(
-                                    "batch_fetch_album_covers: failed for album {}: {}",
-                                    album.id.unwrap_or(-1),
-                                    e
-                                );
-                                skipped += 1;
-                            }
-                        }
-                    }
-
-                    Ok::<_, crate::utils::error::Error>(BatchThumbnailResult { count, skipped })
-                })
-            })
+            services.task_service.create(
+                conn,
+                TaskType::FindImages,
+                serde_json::json!({ "images": kind }),
+                Some(label.to_string()),
+            )
         })
-        .await?;
-
-    Ok(Json(result))
+        .await
+        .map_err(crate::utils::error::Error::from)?;
+    let task_id = task.id.expect("created task must have an id");
+    executor.enqueue(task_id, Work::FindImages(kind));
+    Ok(Json(serde_json::json!({ "task_id": task_id })))
 }

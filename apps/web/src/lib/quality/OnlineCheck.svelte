@@ -204,13 +204,16 @@
 {#if taskId != null}
   <div class="progress" role="status">
     <p class="progress-text">
-      {#if task?.total != null}
+      {#if task?.status === 'Pending'}
+        Waiting for other work to finish.
+      {:else if task?.total != null}
         Checking links: <span class="num" use:roll={task.progress}>{task.progress}</span> of {task.total}
       {:else if task}
         Checked <span class="num" use:roll={task.progress}>{task.progress}</span> links so far
       {:else}
         Starting the check…
       {/if}
+      <a href="#tasks/{taskId}">See it in Activity</a>
     </p>
     {#if task?.total != null}
       <div class="bar" aria-hidden="true"><div class="fill" style:transform="scaleX({progress})"></div></div>
