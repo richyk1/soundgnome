@@ -34,7 +34,11 @@ pnpm --silent --filter @soundome/web build --outDir "$NEW_WEB" --emptyOutDir --l
 echo "Building server"
 # Published builds keep full LTO from Cargo.toml. It costs minutes per build, so
 # local deploys turn it off and compile incrementally.
-if command -v mold >/dev/null; then
+# The fastest linker installed wins. GCC has no -fuse-ld=wild, so wild is found as
+# `ld` in its own folder.
+if [ -x "$HOME/.local/lib/wild/ld" ]; then
+  export RUSTFLAGS="${RUSTFLAGS:-} -C linker-features=-lld -C link-arg=-B$HOME/.local/lib/wild"
+elif command -v mold >/dev/null; then
   export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-fuse-ld=mold"
 fi
 CARGO_TARGET_DIR="$BUILD" \
