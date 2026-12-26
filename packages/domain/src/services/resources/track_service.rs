@@ -8,7 +8,9 @@ use shared::{
     types::SoundomeResult,
 };
 
-use crate::ports::repositories::{AlbumRepository, ArtistRepository, TrackRepository};
+use crate::ports::repositories::{
+    AlbumRepository, ArtistRepository, Page, ReviewGroup, TrackRepository,
+};
 use crate::services::resources::track_ops::delete_track_with_cascade;
 
 /// Patch applied when a user approves a pending validation.
@@ -238,6 +240,25 @@ impl TrackService {
 
     pub fn count(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
         self.track_repo.count(conn)
+    }
+
+    pub fn get_pending_page(
+        &self,
+        conn: &mut SqliteConnection,
+        group: ReviewGroup,
+        search: Option<&str>,
+        offset: i64,
+        limit: i64,
+    ) -> SoundomeResult<Page<Track>> {
+        self.track_repo
+            .get_pending_page(conn, group, search, offset, limit)
+    }
+
+    pub fn count_pending_by_reason(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<(Option<String>, i64)>> {
+        self.track_repo.count_pending_by_reason(conn)
     }
 
     pub fn count_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {

@@ -7,6 +7,7 @@
 
 use fetcher::spotify::{session, webapi};
 use shared::models::{ReferenceType, Track};
+use shared::types::SoundomeResult;
 use shared::utils::enums::Match;
 use shared::utils::string::{string_similarity, SimilarityAlgorithm};
 
@@ -29,8 +30,13 @@ impl Spotify {
         }
     }
 
+    /// Like `get_matches_from_query`, but tells a failed search from an empty one.
+    pub async fn try_matches_from_query(&self, query: &str) -> SoundomeResult<Vec<Track>> {
+        webapi::search_tracks(query, 10, ReferenceType::Metadata).await
+    }
+
     async fn search_tracks(&self, query: &str) -> Vec<Track> {
-        match webapi::search_tracks(query, 10, ReferenceType::Metadata).await {
+        match self.try_matches_from_query(query).await {
             Ok(tracks) => tracks,
             Err(e) => {
                 tracing::warn!("Spotify search failed for query {:?}: {}", query, e);

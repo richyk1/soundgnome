@@ -11,7 +11,8 @@ use rocket_okapi::{
 
 use shared::{init_globals, utils::logs::init_logger};
 use soundome_server::utils::{
-    cancellation::CancellationRegistry, database::Db, task_executor::TaskExecutor,
+    cancellation::CancellationRegistry, database::Db, match_lookup::MatchLookup,
+    task_executor::TaskExecutor,
 };
 use soundome_server::{
     middlewares::{cache_control::CacheControl, cors::Cors},
@@ -197,6 +198,7 @@ fn rocket() -> _ {
         sync_schedule: sync_schedule_repo.clone(),
         sync_settings: sync_settings_repo.clone(),
         data_quality: data_quality_repo.clone(),
+        match_cache: Arc::new(repositories::match_cache::DieselMatchCacheRepository::new()),
     });
 
     let services = Arc::new(ServiceLayer::new(repositories));
@@ -208,6 +210,7 @@ fn rocket() -> _ {
         services.clone(),
         cancellation_registry.clone(),
     ));
+    let match_lookup = MatchLookup::start(services.clone());
 
     // Automatic recovery of stale tasks (Pending/Running from previous run) is disabled.
     // Stale tasks can be retried manually via the /api/tasks/{id}/retry endpoint or the UI.
@@ -454,6 +457,7 @@ fn rocket() -> _ {
         .manage(services)
         .manage(cancellation_registry)
         .manage(task_executor)
+        .manage(match_lookup)
         .attach(rocket::fairing::AdHoc::on_liftoff(
             "waveform-backfill",
             move |_rocket| {
@@ -516,11 +520,13 @@ fn rocket() -> _ {
                 routes::data_quality::renumber_playlist,
                 routes::data_quality::get_ai_cleanup_log,
                 routes::validations::get_pending,
+                routes::validations::get_pending_page,
                 routes::validations::get_pending_count,
                 routes::validations::get_recent,
                 routes::validations::approve_validation,
                 routes::validations::reject_validation,
                 routes::validations::get_match_candidates,
+                routes::validations::look_up_matches,
                 routes::validations::get_youtube_provider_candidates,
                 routes::validations::reenrich_pending,
                 routes::download::download,

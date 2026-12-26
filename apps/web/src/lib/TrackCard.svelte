@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fly, slide } from 'svelte/transition';
-  import { getMatchCandidates, getYoutubeCandidates, cleanTrackWithAI } from './api';
+  import { getYoutubeCandidates, cleanTrackWithAI } from './api';
+  import { matchLookup } from './matchLookup.svelte';
   import type { PendingValidationDto, PatchValidationBody, MatchCandidateDto } from './types';
   import ArtistMultiSelect from './library/ArtistMultiSelect.svelte';
   import PixelCover from './PixelCover.svelte';
@@ -26,14 +27,12 @@
   // Which button is working or just finished. Only one action runs per song.
   let busy: { key: string; phase: 'working' | 'done' } | null = $state(null);
 
-  // Match candidates. MusicBrainz metadata matches are cheap and load
-  // automatically when the row scrolls in. The YouTube search (yt-dlp, several
-  // subprocesses per track) is expensive and would fire a burst for every
-  // visible DRM row, so those load on demand instead.
-  let matchesRequested = $state(false);
-  let matchesLoading = $state(false);
-  let matchCandidates: MatchCandidateDto[] = $state([]);
-  let matchesError: string | null = $state(null);
+  // YouTube versions of a blocked track. The search (yt-dlp, several subprocesses
+  // per track) is expensive, so it runs on demand.
+  let youtubeRequested = $state(false);
+  let youtubeLoading = $state(false);
+  let youtubeCandidates: MatchCandidateDto[] = $state([]);
+  let youtubeError: string | null = $state(null);
   let showOthers = $state(false);
 
   // editable copies, reset whenever the track changes
@@ -58,13 +57,22 @@
   let isLengthMismatch = $derived(track.validation_reason === 'audio_duration_mismatch');
   let showsCandidates = $derived(isPartialMatch || isDrmProtected);
 
+  // Metadata matches are looked up ahead of time by the server.
+  let lookup = $derived(matchLookup.get(track.id));
+  let matchCandidates = $derived(
+    isDrmProtected ? youtubeCandidates : lookup && lookup !== 'failed' ? lookup.candidates : [],
+  );
+
   // Best first. The first one is the suggestion, the rest sit behind a toggle.
   let ranked = $derived([...matchCandidates].sort((a, b) => b.score - a.score));
   let topMatch = $derived(ranked[0] ?? null);
   let otherMatches = $derived(ranked.slice(1));
-  let matchesSettled = $derived(matchesRequested && !matchesLoading);
   // Waiting on an answer: the slot holds its final height so nothing below jumps.
-  let looking = $derived(matchesLoading || !matchesRequested);
+  let looking = $derived(
+    isDrmProtected
+      ? youtubeLoading || !youtubeRequested
+      : !lookup || (lookup !== 'failed' && lookup.state === 'searching'),
+  );
 
   // The one primary action: apply the suggestion while there is one to apply,
   // otherwise file the song as it is.
@@ -73,7 +81,7 @@
       return topMatch
         ? { kind: 'pick' as const, label: 'Download this version' }
         : { kind: 'find' as const, label: 'Find on YouTube' };
-    if (isPartialMatch && (!matchesSettled || topMatch))
+    if (isPartialMatch && (looking || topMatch))
       return { kind: 'pick' as const, label: 'Use this match', disabled: !topMatch };
     return { kind: 'add' as const, label: 'Add to library' };
   });
@@ -91,22 +99,24 @@
     aiError = null;
   }
 
-  // Auto-load metadata candidates when the row nears the viewport (avoids firing
-  // a rate-limited MusicBrainz lookup for every pending track at once). DRM rows
-  // are skipped here; their expensive YouTube search loads on demand.
+  // Ask for matches while the row is on, or close to, the screen.
   $effect(() => {
     if (!rowEl || !showsCandidates || isDrmProtected) return;
+    const row = rowEl;
+    const { id } = track;
+    let leave: (() => void) | undefined;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) {
-          io.disconnect();
-          loadMatches();
-        }
+        leave?.();
+        leave = entries.at(-1)?.isIntersecting ? matchLookup.watch(id, row) : undefined;
       },
       { rootMargin: '300px' },
     );
-    io.observe(rowEl);
-    return () => io.disconnect();
+    io.observe(row);
+    return () => {
+      io.disconnect();
+      leave?.();
+    };
   });
 
   // 'e' to edit / Escape to close, only while hovered / editing.
@@ -137,26 +147,18 @@
     return () => document.removeEventListener('keydown', onKeydown);
   });
 
-  async function loadMatches() {
-    if (matchesRequested) return;
-    matchesRequested = true;
-    matchesLoading = true;
-    matchesError = null;
+  async function searchYoutube() {
+    if (youtubeLoading) return;
+    youtubeRequested = true;
+    youtubeLoading = true;
+    youtubeError = null;
     try {
-      matchCandidates = isDrmProtected
-        ? await getYoutubeCandidates(track.id)
-        : await getMatchCandidates(track.id);
+      youtubeCandidates = await getYoutubeCandidates(track.id);
     } catch (e: unknown) {
-      matchesError = failure(isDrmProtected ? 'search YouTube' : 'look for matches', e, false);
+      youtubeError = failure('search YouTube', e, false);
     } finally {
-      matchesLoading = false;
+      youtubeLoading = false;
     }
-  }
-
-  function retryMatches() {
-    if (matchesLoading) return;
-    matchesRequested = false;
-    loadMatches();
   }
 
   function startEdit() {
@@ -361,9 +363,9 @@
   <button
     type="button"
     class="btn-primary"
-    aria-busy={matchesLoading}
-    aria-disabled={matchesLoading || undefined}
-    onclick={matchesRequested ? retryMatches : loadMatches}
+    aria-busy={youtubeLoading}
+    aria-disabled={youtubeLoading || undefined}
+    onclick={searchYoutube}
   >Find on YouTube</button>
 {/snippet}
 
@@ -386,6 +388,10 @@
     {#if tail}<span class="tail">{tail}</span>{/if}
   </p>
   <p class="m-changes">{changeText(changed)}</p>
+{/snippet}
+
+{#snippet searchAgain()}
+  <button type="button" class="quiet toggle" onclick={() => matchLookup.searchAgain(track.id)}>Search again</button>
 {/snippet}
 
 <div
@@ -478,7 +484,7 @@
           </p>
         {/if}
       </div>
-    {:else if showsCandidates && (!isDrmProtected || matchesRequested)}
+    {:else if showsCandidates && (!isDrmProtected || youtubeRequested)}
       <div transition:slide={{ duration: duration(200) }}>
         <div class="match" class:reserve={looking} class:bare={!topMatch && !looking}>
           {#if looking}
@@ -486,11 +492,26 @@
             <span class="sk sk-a"></span>
             <span class="sk sk-b"></span>
             <span class="sk sk-c"></span>
-          {:else if matchesError}
-            <p class="error">{matchesError}</p>
-            <button type="button" class="quiet find" onclick={retryMatches}>Try again</button>
+          {:else if youtubeError}
+            <p class="error">{youtubeError}</p>
+            <button type="button" class="quiet find" onclick={searchYoutube}>Try again</button>
           {:else if !topMatch}
-            <p class="m-head">{isDrmProtected ? 'No YouTube version found' : 'No match found'}</p>
+            <div class="m-headline">
+              <p class="m-head">
+                {#if isDrmProtected}
+                  No YouTube version found
+                {:else if lookup === 'failed'}
+                  Couldn't look for matches. Trying again.
+                {:else if lookup?.state === 'unavailable'}
+                  The music databases are busy. Trying again.
+                {:else}
+                  No match found
+                {/if}
+              </p>
+              {#if !isDrmProtected && lookup !== 'failed' && lookup?.state === 'ready'}
+                {@render searchAgain()}
+              {/if}
+            </div>
           {:else}
             <div class="m-headline">
               <p class="m-head">
@@ -511,6 +532,8 @@
                   {otherMatches.length} more
                   <i class="pxi {showOthers ? 'pxi-chevron-up' : 'pxi-chevron-down'}" aria-hidden="true"></i>
                 </button>
+              {:else if !isDrmProtected}
+                {@render searchAgain()}
               {/if}
             </div>
             {@render matchBody(topMatch)}
@@ -536,6 +559,9 @@
               )}
             </li>
           {/each}
+          {#if !isDrmProtected}
+            <li class="other">{@render searchAgain()}</li>
+          {/if}
         </ul>
       {/if}
     {/if}

@@ -1,5 +1,8 @@
 import type {
+  MatchLookupDto,
+  PendingPageDto,
   PendingValidationDto,
+  ReviewGroup,
   PatchValidationBody,
   MatchCandidateDto,
   TaskDto,
@@ -55,9 +58,21 @@ async function fetchAllPages<T>(fetchPage: (page: number, pageSize: number) => P
 
 const BASE = '/api';
 
-export async function getPendingValidations(): Promise<PendingValidationDto[]> {
-  const res = await fetch(`${BASE}/validations`);
-  if (!res.ok) throw new Error(`Failed to fetch validations: ${res.statusText}`);
+/** One page of a Review group. `counts` covers every group, ignoring the search. */
+export async function getPendingPage(params: {
+  group: ReviewGroup;
+  search?: string;
+  offset: number;
+  limit: number;
+}): Promise<PendingPageDto> {
+  const query = new URLSearchParams({
+    group: params.group,
+    offset: String(params.offset),
+    limit: String(params.limit),
+  });
+  if (params.search) query.set('search', params.search);
+  const res = await fetch(`${BASE}/validations/page?${query}`);
+  if (!res.ok) throw new Error(`Failed to fetch tracks to review: ${res.statusText}`);
   return res.json();
 }
 
@@ -85,12 +100,14 @@ export async function rejectValidation(id: number): Promise<void> {
   }
 }
 
-export async function getMatchCandidates(id: number): Promise<MatchCandidateDto[]> {
-  const res = await fetch(`${BASE}/validations/${id}/matches`);
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(body.message ?? res.statusText);
-  }
+/** Matches for tracks on screen, most urgent first. See `matchLookup.svelte.ts`. */
+export async function lookUpMatches(ids: number[], refresh = false): Promise<MatchLookupDto[]> {
+  const res = await fetch(`${BASE}/validations/matches`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids, refresh }),
+  });
+  if (!res.ok) throw new Error(`Failed to look up matches: ${res.statusText}`);
   return res.json();
 }
 

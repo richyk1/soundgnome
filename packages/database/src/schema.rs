@@ -89,6 +89,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    match_cache (track_id) {
+        track_id -> Integer,
+        lookup_key -> Text,
+        candidates -> Text,
+        checked_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     playlist (id) {
         id -> Integer,
         name -> Text,
@@ -225,6 +234,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     artist_tracks,
     dedup_ignore,
     genre,
+    match_cache,
     playlist,
     playlist_tracks,
     reference_audit_cache,

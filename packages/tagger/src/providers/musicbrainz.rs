@@ -12,7 +12,9 @@ use shared::models::{AlbumType, Platform, Reference, ReferenceType, ISRC_PREFIX}
 use shared::utils::enums::Match;
 use shared::utils::string::{string_similarity, SimilarityAlgorithm};
 use shared::{
+    errors::Error,
     models::{Album, Artist, Track},
+    types::SoundomeResult,
     utils::date::{format_date, Format},
 };
 
@@ -57,6 +59,10 @@ async fn throttle_musicbrainz() {
 }
 
 async fn search_recordings_with_retry(query: String) -> Vec<Recording> {
+    try_search_recordings(query).await.unwrap_or_default()
+}
+
+async fn try_search_recordings(query: String) -> SoundomeResult<Vec<Recording>> {
     let client = mb_client();
     for attempt in 1..=MB_MAX_ATTEMPTS {
         throttle_musicbrainz().await;
@@ -64,7 +70,7 @@ async fn search_recordings_with_retry(query: String) -> Vec<Recording> {
             .execute_with_client(client)
             .await
         {
-            Ok(res) => return res.entities,
+            Ok(res) => return Ok(res.entities),
             Err(err) if attempt < MB_MAX_ATTEMPTS => {
                 let wait_ms = MB_RETRY_BACKOFF_MS[attempt - 1];
                 tracing::warn!(
@@ -76,11 +82,11 @@ async fn search_recordings_with_retry(query: String) -> Vec<Recording> {
                 tracing::warn!(
                     "MusicBrainz search failed after {MB_MAX_ATTEMPTS} attempts for query {query:?}: {err}"
                 );
-                return Vec::new();
+                return Err(Error::Network(err.to_string()));
             }
         }
     }
-    Vec::new()
+    Ok(Vec::new())
 }
 
 #[derive(Default)]
@@ -283,6 +289,13 @@ impl TagProvider for MusicBrainz {
     }
 
     async fn get_matches_from_query(&self, query: &str) -> Vec<Track> {
+        self.try_matches_from_query(query).await.unwrap_or_default()
+    }
+}
+
+impl MusicBrainz {
+    /// Like `get_matches_from_query`, but tells a failed search from an empty one.
+    pub async fn try_matches_from_query(&self, query: &str) -> SoundomeResult<Vec<Track>> {
         // Parse query to extract artist and title
         // Expected format: "Artist Title" or "Artist - Title"
         let parts: Vec<&str> = if query.contains(" - ") {
@@ -316,11 +329,11 @@ impl TagProvider for MusicBrainz {
             format!("query={}", query)
         };
 
-        let recordings = search_recordings_with_retry(built_query).await;
-        recordings
+        let recordings = try_search_recordings(built_query).await?;
+        Ok(recordings
             .iter()
             .map(|r| convert_to_track(r, None))
-            .collect()
+            .collect())
     }
 }
 

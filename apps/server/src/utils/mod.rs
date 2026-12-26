@@ -3,6 +3,7 @@ pub mod database;
 pub mod error;
 pub mod lastfm;
 pub mod macros;
+pub mod match_lookup;
 pub mod quality_cache;
 pub mod range;
 pub mod response;

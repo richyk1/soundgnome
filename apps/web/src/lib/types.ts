@@ -71,6 +71,21 @@ export interface MatchCandidateDto {
   references: ReferenceDto[];
 }
 
+export interface MatchLookupDto {
+  id: number;
+  /** `unavailable`: a provider didn't answer, so `candidates` may be incomplete. */
+  state: 'ready' | 'searching' | 'unavailable';
+  candidates: MatchCandidateDto[];
+}
+
+export type ReviewGroup = 'possible' | 'no_match' | 'blocked';
+
+export interface PendingPageDto {
+  items: PendingValidationDto[];
+  total: number;
+  counts: Record<ReviewGroup, number>;
+}
+
 export type TaskStatus = 'Pending' | 'Running' | 'Completed' | 'Failed' | 'Cancelled' | 'Cancelling';
 export type TaskType =
   | 'SyncPlaylist'

@@ -1843,18 +1843,6 @@ impl DownloadService {
     // == Sub private and utils methods
     // ============================================================================================
 
-    /// Re-query metadata providers for a pending track and return scored candidates.
-    /// Used by the validation UI to show potential matches.
-    pub async fn get_match_candidates(
-        &self,
-        conn: &mut SqliteConnection,
-        id: i32,
-    ) -> SoundomeResult<Vec<tagger::enricher::MatchCandidate>> {
-        let track = self.track_service.get_by_id(conn, id)?;
-        let candidates = tagger::enricher::get_candidates_for_track(&track).await;
-        Ok(candidates)
-    }
-
     /// Re-run metadata enrichment (plus AcoustID when configured) over all
     /// pending validation tracks that failed metadata matching, automatically
     /// finalizing any that now reach a high-confidence `Match::Exact`.
@@ -2114,11 +2102,9 @@ impl DownloadService {
     /// Intended for DRM-protected SoundCloud tracks that could not be auto-downloaded.
     pub async fn get_youtube_provider_candidates(
         &self,
-        conn: &mut SqliteConnection,
-        id: i32,
+        track: &Track,
     ) -> SoundomeResult<Vec<tagger::enricher::MatchCandidate>> {
-        let track = self.track_service.get_by_id(conn, id)?;
-        let results = downloader::search_youtube_candidates(&track).await?;
+        let results = downloader::search_youtube_candidates(track).await?;
 
         let candidates = results
             .into_iter()

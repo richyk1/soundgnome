@@ -21,6 +21,7 @@ pub struct ServiceLayer {
     pub sync_settings_service: Arc<sync_settings_service::SyncSettingsService>,
     pub task_service: Arc<task_service::TaskService>,
     pub data_quality_service: Arc<data_quality_service::DataQualityService>,
+    pub match_service: Arc<match_service::MatchService>,
 
     pub download_service: Arc<download_service::DownloadService>,
     pub scan_service: Arc<scan_service::ScanService>,
@@ -63,6 +64,11 @@ impl ServiceLayer {
             task_service.clone(),
         ));
 
+        let match_service = Arc::new(match_service::MatchService::new(
+            repositories.match_cache.clone(),
+            repositories.track.clone(),
+        ));
+
         // Services
         let download_service = Arc::new(download_service::DownloadService::new(
             track_service.clone(),
@@ -84,6 +90,7 @@ impl ServiceLayer {
             sync_settings_service,
             task_service,
             data_quality_service,
+            match_service,
 
             download_service,
             scan_service,

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use domain::services::{
-    download_service::MatchCandidate, track_service::ValidationPatch, ServiceLayer,
+use domain::{
+    ports::repositories::ReviewGroup,
+    services::{download_service::MatchCandidate, track_service::ValidationPatch, ServiceLayer},
 };
 use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
 use rocket_okapi::openapi;
@@ -9,7 +10,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use shared::models::{Reference, Track};
 
-use crate::utils::{database::Db, error::CustomError};
+use crate::utils::{
+    database::Db,
+    error::{CustomError, Error},
+    match_lookup::MatchLookup,
+};
 
 // ================================================================================================
 // DTOs
@@ -160,6 +165,79 @@ pub async fn get_pending(
                 message: err.to_string(),
             })
         })
+}
+
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct PendingCountsDto {
+    pub possible: i64,
+    pub no_match: i64,
+    pub blocked: i64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PendingPageDto {
+    pub items: Vec<PendingValidationDto>,
+    /// Tracks matching the group and search, across all pages.
+    pub total: i64,
+    /// Size of every group, ignoring the search.
+    pub counts: PendingCountsDto,
+}
+
+/// One page of a review group: `possible`, `no_match`, or `blocked`.
+#[openapi]
+#[get("/validations/page?<group>&<search>&<offset>&<limit>")]
+pub async fn get_pending_page(
+    group: &str,
+    search: Option<String>,
+    offset: Option<i64>,
+    limit: Option<i64>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<PendingPageDto>, Error> {
+    let group = match group {
+        "possible" => ReviewGroup::Possible,
+        "no_match" => ReviewGroup::NoMatch,
+        "blocked" => ReviewGroup::Blocked,
+        other => {
+            return Err(Error::Custom(CustomError {
+                status: Status::BadRequest,
+                code: "UnknownGroup".to_string(),
+                message: format!("Unknown review group: {other}"),
+            }))
+        }
+    };
+    let search = search
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let services = Arc::clone(services);
+    db.run(move |conn| {
+        let page = services.track_service.get_pending_page(
+            conn,
+            group,
+            search.as_deref(),
+            offset.unwrap_or(0).max(0),
+            limit.unwrap_or(50).clamp(1, 500),
+        )?;
+        let mut counts = PendingCountsDto::default();
+        for (reason, count) in services.track_service.count_pending_by_reason(conn)? {
+            match ReviewGroup::of(reason.as_deref()) {
+                ReviewGroup::Possible => counts.possible += count,
+                ReviewGroup::NoMatch => counts.no_match += count,
+                ReviewGroup::Blocked => counts.blocked += count,
+            }
+        }
+        Ok(Json(PendingPageDto {
+            items: page
+                .items
+                .into_iter()
+                .filter_map(PendingValidationDto::from_track)
+                .collect(),
+            total: page.total,
+            counts,
+        }))
+    })
+    .await
+    .map_err(internal)
 }
 
 /// Cheap `{ count }` used by the header badge poll, instead of fetching the
@@ -316,37 +394,145 @@ impl MatchCandidateDto {
     }
 }
 
+fn internal(err: shared::errors::Error) -> Error {
+    Error::Custom(CustomError {
+        status: Status::InternalServerError,
+        code: "Internal".to_string(),
+        message: err.to_string(),
+    })
+}
+
+/// Match candidates of one pending track: saved ones, or else a live lookup,
+/// which can take half a minute.
 #[openapi]
 #[get("/validations/<id>/matches")]
 pub async fn get_match_candidates(
     id: i32,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
-) -> Result<Json<Vec<MatchCandidateDto>>, crate::utils::error::Error> {
-    let services = Arc::clone(services);
+) -> Result<Json<Vec<MatchCandidateDto>>, Error> {
+    let layer = Arc::clone(services);
+    let (track, saved) = db
+        .run(move |conn| {
+            let track = layer.track_service.get_by_id(conn, id)?;
+            let saved = layer
+                .match_service
+                .saved(conn, std::slice::from_ref(&track))?
+                .remove(&id);
+            Ok((track, saved))
+        })
+        .await
+        .map_err(internal)?;
 
-    db.run(move |conn| {
-        tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current()
-                .block_on(services.download_service.get_match_candidates(conn, id))
+    let candidates = match saved {
+        Some(candidates) => candidates,
+        None => {
+            let search = tagger::enricher::get_candidates_for_track(&track).await;
+            if search.complete {
+                let layer = Arc::clone(services);
+                let candidates = search.candidates.clone();
+                db.run(move |conn| layer.match_service.save(conn, &track, &candidates))
+                    .await
+                    .map_err(internal)?;
+            }
+            search.candidates
+        }
+    };
+    Ok(Json(
+        candidates
+            .into_iter()
+            .map(MatchCandidateDto::from_candidate)
+            .collect(),
+    ))
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MatchLookupBody {
+    /// Tracks to get matches for, most urgent first.
+    pub ids: Vec<i32>,
+    /// Drop what is saved and look these tracks up again.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchLookupState {
+    Ready,
+    /// Being looked up. Ask again shortly.
+    Searching,
+    /// A provider didn't answer, so matches may be missing. Retried automatically.
+    Unavailable,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MatchLookupDto {
+    pub id: i32,
+    pub state: MatchLookupState,
+    pub candidates: Vec<MatchCandidateDto>,
+}
+
+/// Matches of the tracks on screen. Answers at once with what is known and
+/// moves the rest to the front of the lookup queue; repeat it while waiting.
+#[openapi]
+#[post("/validations/matches", data = "<body>")]
+pub async fn look_up_matches(
+    body: Json<MatchLookupBody>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+    lookup: &rocket::State<Arc<MatchLookup>>,
+) -> Result<Json<Vec<MatchLookupDto>>, Error> {
+    let MatchLookupBody { mut ids, refresh } = body.into_inner();
+    ids.truncate(50);
+    if refresh {
+        lookup.clear_failed(&ids);
+    }
+
+    let services = Arc::clone(services);
+    let requested = ids.clone();
+    let (tracks, mut saved) = db
+        .run(move |conn| {
+            if refresh {
+                services.match_service.forget(conn, &requested)?;
+            }
+            // One removed since the page loaded is simply left out of the answer.
+            let tracks: Vec<Track> = requested
+                .iter()
+                .filter_map(|id| services.track_service.get_by_id(conn, *id).ok())
+                .collect();
+            let saved = services.match_service.saved(conn, &tracks)?;
+            Ok((tracks, saved))
         })
-    })
-    .await
-    .map(|candidates| {
-        Json(
-            candidates
-                .into_iter()
-                .map(MatchCandidateDto::from_candidate)
-                .collect(),
-        )
-    })
-    .map_err(|err| {
-        crate::utils::error::Error::Custom(CustomError {
-            status: Status::InternalServerError,
-            code: "Internal".to_string(),
-            message: err.to_string(),
+        .await
+        .map_err(internal)?;
+
+    let mut missing = Vec::new();
+    let answer = tracks
+        .into_iter()
+        .filter_map(|track| track.id)
+        .map(|id| {
+            let (state, candidates) = match saved.remove(&id) {
+                Some(candidates) => (MatchLookupState::Ready, candidates),
+                None => {
+                    missing.push(id);
+                    match lookup.failed(id) {
+                        Some(partial) => (MatchLookupState::Unavailable, partial),
+                        None => (MatchLookupState::Searching, Vec::new()),
+                    }
+                }
+            };
+            MatchLookupDto {
+                id,
+                state,
+                candidates: candidates
+                    .into_iter()
+                    .map(MatchCandidateDto::from_candidate)
+                    .collect(),
+            }
         })
-    })
+        .collect();
+    lookup.want(missing);
+    Ok(Json(answer))
 }
 
 #[openapi]
@@ -391,31 +577,24 @@ pub async fn get_youtube_provider_candidates(
 ) -> Result<Json<Vec<MatchCandidateDto>>, crate::utils::error::Error> {
     let services = Arc::clone(services);
 
-    db.run(move |conn| {
-        tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current().block_on(
-                services
-                    .download_service
-                    .get_youtube_provider_candidates(conn, id),
+    let layer = Arc::clone(&services);
+    let track = db
+        .run(move |conn| layer.track_service.get_by_id(conn, id))
+        .await
+        .map_err(internal)?;
+    services
+        .download_service
+        .get_youtube_provider_candidates(&track)
+        .await
+        .map(|candidates| {
+            Json(
+                candidates
+                    .into_iter()
+                    .map(MatchCandidateDto::from_candidate)
+                    .collect(),
             )
         })
-    })
-    .await
-    .map(|candidates| {
-        Json(
-            candidates
-                .into_iter()
-                .map(MatchCandidateDto::from_candidate)
-                .collect(),
-        )
-    })
-    .map_err(|err| {
-        crate::utils::error::Error::Custom(CustomError {
-            status: Status::InternalServerError,
-            code: "Internal".to_string(),
-            message: err.to_string(),
-        })
-    })
+        .map_err(internal)
 }
 
 /// Re-run metadata enrichment (including AcoustID when configured) over all

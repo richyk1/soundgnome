@@ -1,15 +1,24 @@
 use config::Config;
-use shared::{models::Track, utils::enums::Match};
+use serde::{Deserialize, Serialize};
+use shared::{models::Track, types::SoundomeResult, utils::enums::Match};
 use std::collections::HashSet;
 
 use crate::{providers, TagProvider};
 
 /// A scored candidate returned by metadata providers.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchCandidate {
     pub track: Track,
     pub score: f64,
     pub provider: String,
+}
+
+/// Candidates for a track, and whether every provider answered. When one
+/// failed, a missing match says nothing about whether it exists.
+#[derive(Debug, Clone)]
+pub struct CandidateSearch {
+    pub candidates: Vec<MatchCandidate>,
+    pub complete: bool,
 }
 
 /// A single metadata provider variant, dispatched dynamically based on config.
@@ -28,11 +37,16 @@ impl MetadataProvider {
         }
     }
 
-    async fn get_matches_from_query(&self, query: &str) -> Vec<Track> {
+    async fn search(&self, artist: &str, title: &str) -> SoundomeResult<Vec<Track>> {
+        let query = format!("{artist} {title}");
         match self {
-            Self::MusicBrainz(p) => p.get_matches_from_query(query).await,
-            Self::Bandcamp(p) => p.get_matches_from_query(query).await,
-            Self::Spotify(p) => p.get_matches_from_query(query).await,
+            // Searches artist and title as separate fields, so it needs to tell them apart.
+            Self::MusicBrainz(p) => {
+                p.try_matches_from_query(&format!("{artist} - {title}"))
+                    .await
+            }
+            Self::Bandcamp(p) => p.try_matches_from_query(&query).await,
+            Self::Spotify(p) => p.try_matches_from_query(&query).await,
         }
     }
 
@@ -46,6 +60,11 @@ impl MetadataProvider {
 }
 
 /// Instantiate all metadata providers that are enabled in config, in config order.
+/// Names of the providers candidates are looked up with.
+pub fn provider_names() -> Vec<&'static str> {
+    build_providers().iter().map(|p| p.name()).collect()
+}
+
 fn build_providers() -> Vec<MetadataProvider> {
     build_providers_from_list(&Config::get().tagger.metadata_providers.clone())
 }
@@ -311,7 +330,7 @@ async fn run_providers(track: &Track, providers: &[MetadataProvider]) -> Match<T
 
 /// Query all enabled metadata providers and return all candidates with their scores.
 /// Used by the validation UI to let the user pick the correct match.
-pub async fn get_candidates_for_track(track: &Track) -> Vec<MatchCandidate> {
+pub async fn get_candidates_for_track(track: &Track) -> CandidateSearch {
     const MIN_SCORE_THRESHOLD: f64 = 0.5; // Filter out very low matches
     const MAX_CANDIDATES: usize = 20; // Limit to prevent overwhelming UI
 
@@ -319,20 +338,27 @@ pub async fn get_candidates_for_track(track: &Track) -> Vec<MatchCandidate> {
 
     if providers.is_empty() {
         tracing::warn!("No tagger metadata providers enabled in config");
-        return Vec::new();
+        return CandidateSearch {
+            candidates: Vec::new(),
+            complete: true,
+        };
     }
 
-    let query = format!(
-        "{} {}",
-        track.artists.first().map(|a| a.name.as_str()).unwrap_or(""),
-        track.title,
-    );
+    let artist = track.artists.first().map(|a| a.name.as_str()).unwrap_or("");
 
     let mut candidates: Vec<MatchCandidate> = Vec::new();
+    let mut complete = true;
 
     for provider in &providers {
         let provider_name = provider.name();
-        let results = provider.get_matches_from_query(&query).await;
+        let results = match provider.search(artist, &track.title).await {
+            Ok(results) => results,
+            Err(e) => {
+                tracing::warn!("{provider_name} did not answer for {:?}: {e}", track.title);
+                complete = false;
+                continue;
+            }
+        };
 
         for candidate in results {
             let score = track.compare(&candidate);
@@ -377,5 +403,8 @@ pub async fn get_candidates_for_track(track: &Track) -> Vec<MatchCandidate> {
 
     // Limit to top candidates
     candidates.truncate(MAX_CANDIDATES);
-    candidates
+    CandidateSearch {
+        candidates,
+        complete,
+    }
 }

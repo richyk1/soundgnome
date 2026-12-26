@@ -21,6 +21,8 @@ Open **Data quality** in the web UI; **Review** is the first tab. Each row shows
 
 Other candidates from the enabled metadata providers (MusicBrainz, Bandcamp, Spotify) can be expanded under the suggestion.
 
+Suggestions are looked up in the background and saved, one track at a time because MusicBrainz allows one request per second and is often busy. Tracks on screen go first, and the queue waits while a sync or download task runs. A lookup is only saved once every provider has answered; until then it is retried. **Search again** drops the saved result, and changing a track's details or the enabled providers does so automatically.
+
 ### Resolving DRM-protected SoundCloud tracks
 
 For tracks with reason `soundcloud_drm_protected`, there is no staged audio file yet. Click **Find on YouTube** to search YouTube Music and YouTube for matching audio. A list of results appears; click one to select it as the download source.
@@ -75,7 +77,9 @@ Enabling AI metadata cleanup ([guides/ai-metadata.md](ai-metadata.md)) before sy
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/validations` | List all pending tracks |
+| `GET` | `/api/validations/page` | One page of a group: `group` (`possible`, `no_match`, `blocked`), `search`, `offset`, `limit` |
 | `PATCH` | `/api/validations/:id` | Approve: apply metadata patch and finalise |
 | `DELETE` | `/api/validations/:id` | Reject: delete row and staged file |
-| `GET` | `/api/validations/:id/matches` | Re-query metadata providers for candidates |
+| `POST` | `/api/validations/matches` | Saved candidates for several tracks (`ids`); moves missing ones to the front of the queue. `refresh: true` looks them up again |
+| `GET` | `/api/validations/:id/matches` | Candidates for one track: saved ones, else a live lookup |
 | `GET` | `/api/validations/:id/youtube-candidates` | Search YouTube and YouTube Music for DRM fallback |

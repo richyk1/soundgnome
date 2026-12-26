@@ -1,4 +1,6 @@
-use domain::ports::repositories::{Page, SortDir, TrackQuery, TrackRepository, TrackSortBy};
+use domain::ports::repositories::{
+    Page, ReviewGroup, SortDir, TrackQuery, TrackRepository, TrackSortBy,
+};
 use std::collections::{HashMap, HashSet};
 
 use diesel::prelude::*;
@@ -15,6 +17,7 @@ use crate::{
         AlbumEntity, ArtistEntity, ArtistTrackEntity, NewTrackEntity, NewTrackRefEntity,
         TrackEntity, TrackRefEntity, UpdateTrackEntity,
     },
+    mappers::map_error,
     schema,
 };
 
@@ -209,6 +212,81 @@ impl TrackRepository for DieselTrackRepository {
             })?;
 
         hydrate_tracks(conn, tracks)
+    }
+
+    fn get_pending_page(
+        &self,
+        conn: &mut SqliteConnection,
+        group: ReviewGroup,
+        search: Option<&str>,
+        offset: i64,
+        limit: i64,
+    ) -> SoundomeResult<Page<Track>> {
+        use schema::{album, artist, artist_tracks, track};
+
+        // The count and the page need the same filters, and a boxed query can't be cloned.
+        let pending = || {
+            let mut query = track::table
+                .filter(track::needs_validation.eq(true))
+                .into_boxed::<diesel::sqlite::Sqlite>();
+            query = match group {
+                ReviewGroup::NoMatch => {
+                    query.filter(track::validation_reason.eq(ReviewGroup::NO_MATCH))
+                }
+                ReviewGroup::Blocked => {
+                    query.filter(track::validation_reason.eq(ReviewGroup::BLOCKED))
+                }
+                ReviewGroup::Possible => query.filter(track::validation_reason.is_null().or(
+                    track::validation_reason.ne_all([ReviewGroup::NO_MATCH, ReviewGroup::BLOCKED]),
+                )),
+            };
+            if let Some(term) = search {
+                let escaped = term
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                let like = format!("%{escaped}%");
+                let by_artist = artist_tracks::table
+                    .inner_join(artist::table.on(artist_tracks::artist_id.eq(artist::id)))
+                    .filter(artist::name.like(like.clone()).escape('\\'))
+                    .select(artist_tracks::track_id);
+                let by_album = album::table
+                    .filter(album::title.like(like.clone()).escape('\\'))
+                    .select(album::id.nullable());
+                query = query.filter(
+                    track::title
+                        .like(like)
+                        .escape('\\')
+                        .or(track::id.eq_any(by_artist))
+                        .or(track::album_id.eq_any(by_album).assume_not_null()),
+                );
+            }
+            query
+        };
+
+        let total = pending().count().get_result(conn).map_err(map_error)?;
+        let tracks: Vec<TrackEntity> = pending()
+            .order(track::id.asc())
+            .offset(offset)
+            .limit(limit)
+            .load(conn)
+            .map_err(map_error)?;
+        Ok(Page {
+            items: hydrate_tracks(conn, tracks)?,
+            total,
+        })
+    }
+
+    fn count_pending_by_reason(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<(Option<String>, i64)>> {
+        schema::track::table
+            .filter(schema::track::needs_validation.eq(true))
+            .group_by(schema::track::validation_reason)
+            .select((schema::track::validation_reason, diesel::dsl::count_star()))
+            .load(conn)
+            .map_err(map_error)
     }
 
     fn get_by_url(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<Track> {
@@ -1078,5 +1156,41 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn pending_page_groups_searches_and_pages() {
+        let mut conn = migrated_conn();
+        conn.batch_execute(
+            "INSERT INTO album (id, title, album_type) VALUES (1, 'Night Drive', 'Album');\
+             INSERT INTO artist (id, name) VALUES (1, 'Artemas');\
+             INSERT INTO track (id, title, needs_validation, validation_reason, album_id) VALUES
+                (1, '100% Pure', 1, 'metadata_partial_match', NULL),
+                (2, '100 Proof', 1, 'audio_duration_mismatch', 1),
+                (3, 'Unlabelled', 1, NULL, NULL),
+                (4, 'Lost', 1, 'metadata_no_match', NULL),
+                (5, 'Locked', 1, 'soundcloud_drm_protected', NULL),
+                (6, '100% Done', 0, NULL, NULL);\
+             INSERT INTO artist_tracks (track_id, artist_id) VALUES (3, 1);",
+        )
+        .unwrap();
+        let repo = DieselTrackRepository::new();
+        let mut page = |group, search: Option<&str>, offset, limit| {
+            let page = repo
+                .get_pending_page(&mut conn, group, search, offset, limit)
+                .unwrap();
+            let ids: Vec<i32> = page.items.iter().filter_map(|t| t.id).collect();
+            (ids, page.total)
+        };
+
+        // Reasons without a group of their own still show up somewhere.
+        assert_eq!(page(ReviewGroup::Possible, None, 0, 50), (vec![1, 2, 3], 3));
+        assert_eq!(page(ReviewGroup::NoMatch, None, 0, 50), (vec![4], 1));
+        assert_eq!(page(ReviewGroup::Blocked, None, 0, 50), (vec![5], 1));
+        assert_eq!(page(ReviewGroup::Possible, None, 1, 1), (vec![2], 3));
+        // Title, artist, and album; `%` is a character, not a wildcard.
+        assert_eq!(page(ReviewGroup::Possible, Some("100%"), 0, 50).0, vec![1]);
+        assert_eq!(page(ReviewGroup::Possible, Some("artem"), 0, 50).0, vec![3]);
+        assert_eq!(page(ReviewGroup::Possible, Some("night"), 0, 50).0, vec![2]);
     }
 }

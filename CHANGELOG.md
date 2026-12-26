@@ -30,6 +30,8 @@ changed after that point.
   selection, row, or track went, and are off when reduced motion is requested.
 - **Validations** is now the **Review** tab of **Data quality** and says what a
   suggested match would change before you accept it. **Ingest** is now **Add music**.
+- Review loads its list in pages, and suggested matches are looked up in the
+  background and saved instead of on every visit. Tracks on screen go first.
 - The sync schedule is set in words (every day, every few hours, every week); a
   custom cron expression still works.
 - Synced with Soundome's `develop` branch (after `v0.4.1`): scheduled sync for
@@ -46,6 +48,10 @@ changed after that point.
 
 ### Fixed
 
+- Slow match lookups no longer use up the database connections, which could stall
+  the whole app while scrolling through Review.
+- A busy MusicBrainz is no longer shown as "No match found" in Review; the lookup
+  is retried. Artist names of several words are searched for correctly.
 - Tasks interrupted by a server restart no longer show as running forever.
 - Activity and Tools showed server times in UTC as if they were local.
 - An unreachable or failing AI server no longer makes SoundCloud downloads fail.

@@ -1,10 +1,12 @@
 <!-- The Review tab of Data quality. -->
 <script lang="ts">
-  import { getPendingValidations, approveValidation, rejectValidation } from '../lib/api';
+  import { getPendingPage, approveValidation, rejectValidation } from '../lib/api';
   import TrackCard from '../lib/TrackCard.svelte';
-  import type { PendingValidationDto, PatchValidationBody } from '../lib/types';
+  import type { PendingPageDto, PendingValidationDto, PatchValidationBody, ReviewGroup } from '../lib/types';
+  import { debounce } from '../lib/utils/debounce';
+  import { infiniteScroll } from '../lib/utils/infiniteScroll';
   import { flip } from 'svelte/animate';
-  import { untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { collapse, duration, roll } from '../lib/motion';
 
   interface Props {
@@ -13,57 +15,29 @@
   }
   let { onReviewed }: Props = $props();
 
-  type Tab = 'check' | 'no_match' | 'drm';
+  const PAGE = 50;
 
+  let group: ReviewGroup = $state('possible');
   let tracks: PendingValidationDto[] = $state([]);
+  /** Tracks matching the group and search, of which `tracks` is the first part. */
+  let total = $state(0);
+  let counts: PendingPageDto['counts'] | null = $state(null);
   let loading = $state(true);
   let refreshing = $state(false);
+  let loadingMore = $state(false);
   let error: string | null = $state(null);
   let search = $state('');
-  let activeTab: Tab = $state('check');
-
-  // The no-match queue holds well over a thousand tracks; drawing them all at
-  // once makes every tab switch slow, so the list grows as the owner asks.
-  const PAGE = 100;
-  let limit = $state(PAGE);
+  /** The search `tracks` belongs to; the field may be ahead of it. */
+  let searched = $state('');
+  let latest = 0;
 
   // Tracks the owner just dealt with. Only those collapse out of the list; rows
   // that merely leave because of a filter or a tab change disappear at once.
   const dealtWith = new Set<number>();
 
-  // ── Grouped by what is wrong ───────────────────────────────────────────────
-  let checkTracks = $derived(
-    tracks.filter(
-      (t) =>
-        t.validation_reason === 'metadata_partial_match' ||
-        t.validation_reason === 'audio_duration_mismatch',
-    ),
-  );
-  let noMatchTracks = $derived(tracks.filter((t) => t.validation_reason === 'metadata_no_match'));
-  let drmTracks = $derived(tracks.filter((t) => t.validation_reason === 'soundcloud_drm_protected'));
-
-  let activeTracks = $derived(
-    activeTab === 'check' ? checkTracks : activeTab === 'no_match' ? noMatchTracks : drmTracks,
-  );
-
-  let filteredTracks = $derived(
-    search.trim() === ''
-      ? activeTracks
-      : activeTracks.filter((t) => {
-          const q = search.trim().toLowerCase();
-          return (
-            t.title.toLowerCase().includes(q) ||
-            t.artists.some((a) => a.name.toLowerCase().includes(q)) ||
-            (t.album?.title.toLowerCase().includes(q) ?? false)
-          );
-        }),
-  );
-
-  let shownTracks = $derived(filteredTracks.slice(0, limit));
-
-  const tabs: { id: Tab; label: string; hint: string }[] = [
+  const groups: { id: ReviewGroup; label: string; hint: string }[] = [
     {
-      id: 'check',
+      id: 'possible',
       label: 'Possible match',
       hint: 'A match was found for these tracks, but not one certain enough to apply on its own.',
     },
@@ -73,41 +47,71 @@
       hint: 'Nothing matched these tracks. Add them as they are, or fix the details first.',
     },
     {
-      id: 'drm',
+      id: 'blocked',
       label: 'Blocked',
       hint: 'SoundCloud blocks these downloads. Find a version on YouTube to download instead.',
     },
   ];
-  let counts = $derived({
-    check: checkTracks.length,
-    no_match: noMatchTracks.length,
-    drm: drmTracks.length,
-  });
 
   // ── Load ───────────────────────────────────────────────────────────────────
-  async function load() {
-    if (untrack(() => tracks.length) > 0) refreshing = true;
-    else loading = true;
+  /** Replace the list. `limit` is larger than a page when refreshing what is shown. */
+  async function load(limit = PAGE) {
+    const request = ++latest;
+    const term = search.trim();
     error = null;
     try {
-      tracks = await getPendingValidations();
+      const page = await getPendingPage({ group, search: term, offset: 0, limit });
+      if (request !== latest) return;
+      tracks = page.items;
+      total = page.total;
+      counts = page.counts;
+      searched = term;
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : String(e);
+      if (request === latest) error = e instanceof Error ? e.message : String(e);
     } finally {
-      loading = false;
-      refreshing = false;
+      if (request === latest) loading = refreshing = loadingMore = false;
     }
   }
 
-  $effect(() => {
-    load();
-  });
-
-  function pick(tab: Tab) {
-    activeTab = tab;
-    search = '';
-    limit = PAGE;
+  async function loadMore() {
+    if (loading || refreshing || loadingMore || error || tracks.length >= total) return;
+    const request = ++latest;
+    loadingMore = true;
+    try {
+      // Tracks dealt with have left both lists, so what is shown is the offset.
+      const page = await getPendingPage({
+        group, search: searched, offset: tracks.length, limit: PAGE,
+      });
+      if (request !== latest) return;
+      const shown = new Set(tracks.map((t) => t.id));
+      tracks = [...tracks, ...page.items.filter((t) => !shown.has(t.id))];
+      total = page.items.length === 0 ? tracks.length : page.total;
+      counts = page.counts;
+    } catch (e: unknown) {
+      if (request === latest) error = e instanceof Error ? e.message : String(e);
+    } finally {
+      if (request === latest) loadingMore = false;
+    }
   }
+
+  function refresh() {
+    refreshing = tracks.length > 0;
+    loading = !refreshing;
+    void load(Math.max(PAGE, tracks.length));
+  }
+
+  onMount(() => void load());
+
+  function pick(next: ReviewGroup) {
+    if (next === group) return;
+    group = next;
+    search = '';
+    tracks = [];
+    loading = true;
+    void load();
+  }
+
+  const onSearch = debounce(() => void load(), 200);
 
   // ── Handlers ──────────────────────────────────────────────────────────────
   // These throw on failure; the row catches it, keeps itself in the list and
@@ -125,6 +129,9 @@
   function handleResolved(id: number) {
     dealtWith.add(id);
     tracks = tracks.filter((t) => t.id !== id);
+    total -= 1;
+    if (counts) counts[group] -= 1;
+    if (tracks.length === 0) void loadMore();
   }
 </script>
 
@@ -135,83 +142,75 @@
       <div class="callout-body">
         <strong>Couldn't load the tracks to review.</strong>
       </div>
-      <button class="btn-secondary btn-sm" onclick={load}>Try again</button>
+      <button class="btn-secondary btn-sm" onclick={refresh}>Try again</button>
     </div>
   {/if}
 
-  {#if loading}
-    <ul class="skeleton-list" aria-hidden="true">
-      {#each { length: 4 } as _}
-        <li class="skeleton-row">
-          <span class="sk sk-cover"></span>
-          <div class="sk-lines">
-            <span class="sk sk-title"></span>
-            <span class="sk sk-sub"></span>
-          </div>
-        </li>
-      {/each}
-    </ul>
-  {:else if tracks.length === 0}
-    {#if !error}
-      <div class="empty">
-        <p class="empty-title">Nothing to review</p>
-      </div>
-    {/if}
-  {:else}
-    <div class="toolbar">
-      <div class="filter-group" role="group" aria-label="Why tracks need review">
-        {#each tabs as t (t.id)}
-          <button
-            class="filter-btn"
-            class:active={activeTab === t.id}
-            aria-pressed={activeTab === t.id}
-            onclick={() => pick(t.id)}
-          >
-            {t.label}
-            <span class="tab-count" use:roll={counts[t.id]}>{counts[t.id]}</span>
-          </button>
-        {/each}
-      </div>
-      <button class="btn-secondary btn-sm refresh" onclick={load} disabled={refreshing}>
-        {#if refreshing}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Refreshing…{:else}Refresh{/if}
-      </button>
+  {#if counts && counts.possible + counts.no_match + counts.blocked === 0}
+    <div class="empty">
+      <p class="empty-title">Nothing to review</p>
     </div>
-
-    <p class="tab-hint">{tabs.find((t) => t.id === activeTab)?.hint}</p>
-
-    {#if activeTracks.length > 0}
-      <div class="filter-row">
-        <div class="search-field">
-          <i class="pxi pxi-search field-icon" aria-hidden="true"></i>
-          <input
-            type="search"
-            class="search"
-            placeholder="Search these tracks"
-            bind:value={search}
-            oninput={() => (limit = PAGE)}
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="Search these tracks"
-          />
+  {:else}
+    {#if counts}
+      <div class="toolbar">
+        <div class="filter-group" role="group" aria-label="Why tracks need review">
+          {#each groups as g (g.id)}
+            <button
+              class="filter-btn"
+              class:active={group === g.id}
+              aria-pressed={group === g.id}
+              onclick={() => pick(g.id)}
+            >
+              {g.label}
+              <span class="tab-count" use:roll={counts[g.id]}>{counts[g.id]}</span>
+            </button>
+          {/each}
         </div>
-        {#if search.trim() !== ''}
-          <p class="list-count">{filteredTracks.length} of {activeTracks.length}</p>
-        {/if}
+        <button class="btn-secondary btn-sm refresh" onclick={refresh} disabled={loading || refreshing}>
+          {#if refreshing}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Refreshing…{:else}Refresh{/if}
+        </button>
       </div>
+
+      <p class="tab-hint">{groups.find((g) => g.id === group)?.hint}</p>
+
+      {#if counts[group] > 0}
+        <div class="filter-row">
+          <div class="search-field">
+            <i class="pxi pxi-search field-icon" aria-hidden="true"></i>
+            <input
+              type="search"
+              class="search"
+              placeholder="Search these tracks"
+              bind:value={search}
+              oninput={onSearch}
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Search these tracks"
+            />
+          </div>
+          {#if searched && !loading}
+            <p class="list-count">{total} of {counts[group]}</p>
+          {/if}
+        </div>
+      {/if}
     {/if}
 
-    {#if activeTracks.length === 0}
-      <div class="empty">
-        <p class="empty-title">Nothing left here</p>
-      </div>
-    {:else if filteredTracks.length === 0}
-      <div class="empty">
-        <p class="empty-title">No tracks match "{search.trim()}"</p>
-      </div>
-    {:else}
-      {#key activeTab}
+    {#if loading}
+      <ul class="skeleton-list" aria-hidden="true">
+        {#each { length: 4 } as _}
+          <li class="skeleton-row">
+            <span class="sk sk-cover"></span>
+            <div class="sk-lines">
+              <span class="sk sk-title"></span>
+              <span class="sk sk-sub"></span>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {:else if tracks.length > 0}
+      {#key group}
         <ul class="track-list" role="list">
-          {#each shownTracks as track (track.id)}
+          {#each tracks as track (track.id)}
             <li
               animate:flip={{ duration: duration(220) }}
               out:collapse={{ ms: dealtWith.has(track.id) ? 200 : 0 }}
@@ -225,13 +224,19 @@
             </li>
           {/each}
         </ul>
-        {#if filteredTracks.length > limit}
-          <button type="button" class="more" onclick={() => (limit += PAGE)}>
-            Show {Math.min(PAGE, filteredTracks.length - limit)} more
-            <span class="more-left">{filteredTracks.length - limit} left</span>
-          </button>
+        {#if tracks.length < total}
+          <!-- Recreated per page: an observer only fires when it comes into view. -->
+          {#key tracks.length}
+            <div class="load-more" use:infiniteScroll={() => void loadMore()} role="status">
+              {#if loadingMore}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading more{/if}
+            </div>
+          {/key}
         {/if}
       {/key}
+    {:else if !error && !loadingMore}
+      <div class="empty">
+        <p class="empty-title">{searched ? `No tracks match "${searched}"` : 'Nothing left here'}</p>
+      </div>
     {/if}
   {/if}
 </div>
@@ -298,24 +303,14 @@
     margin: 0;
   }
 
-  .more {
-    align-self: flex-start;
-    display: inline-flex;
-    align-items: baseline;
-    gap: 10px;
-    min-height: 40px;
-    padding: 0 14px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    background: none;
-    color: var(--text);
-    font: inherit;
+  .load-more {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
     font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
+    color: var(--muted);
   }
-  .more:hover { background: var(--surface-2); color: var(--text-bright); }
-  .more-left { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted-2); }
 
   .empty { padding: 56px 16px; }
 
@@ -342,7 +337,6 @@
     .filter-group { display: contents; }
     .search-field { max-width: none; flex-basis: 100%; }
     .search-field input.search { min-height: 44px; }
-    .more { min-height: 44px; }
     .sk-cover { width: 48px; height: 48px; }
   }
 </style>

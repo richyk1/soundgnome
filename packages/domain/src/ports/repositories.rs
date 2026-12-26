@@ -18,6 +18,7 @@ pub struct RepositoryLayer {
     pub sync_schedule: Arc<dyn SyncScheduleRepository>,
     pub sync_settings: Arc<dyn SyncSettingsRepository>,
     pub data_quality: Arc<dyn DataQualityRepository>,
+    pub match_cache: Arc<dyn MatchCacheRepository>,
 }
 
 // ================================================================================================
@@ -121,6 +122,28 @@ pub struct PlaylistFilterOptions {
     pub has_unknown_owner: bool,
 }
 
+/// The lists a pending track can be in on the Review page, by what is wrong with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewGroup {
+    /// Everything not in another group, so no pending track is ever unreachable.
+    Possible,
+    NoMatch,
+    Blocked,
+}
+
+impl ReviewGroup {
+    pub const NO_MATCH: &'static str = "metadata_no_match";
+    pub const BLOCKED: &'static str = "soundcloud_drm_protected";
+
+    pub fn of(validation_reason: Option<&str>) -> Self {
+        match validation_reason {
+            Some(Self::NO_MATCH) => Self::NoMatch,
+            Some(Self::BLOCKED) => Self::Blocked,
+            _ => Self::Possible,
+        }
+    }
+}
+
 /// Lightweight `(id, name)` pair used by the duplicate-detection ("find similar")
 /// workflow, which needs every row's identity but none of its heavy fields.
 #[derive(Debug, Clone)]
@@ -145,6 +168,20 @@ pub trait TrackRepository: Send + Sync {
 
     fn get_recent(&self, conn: &mut SqliteConnection, limit: i64) -> SoundomeResult<Vec<Track>>;
     fn get_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>>;
+    /// Pending tracks of one group, oldest first. `search` matches title, artist, or album.
+    fn get_pending_page(
+        &self,
+        conn: &mut SqliteConnection,
+        group: ReviewGroup,
+        search: Option<&str>,
+        offset: i64,
+        limit: i64,
+    ) -> SoundomeResult<Page<Track>>;
+    /// Number of pending tracks per `validation_reason`.
+    fn count_pending_by_reason(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<(Option<String>, i64)>>;
     fn get_by_url(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<Track>;
     fn count(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
     fn count_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
@@ -530,6 +567,26 @@ pub trait SyncSettingsRepository: Send + Sync {
 /// duplicate-review ignore list, the remote reference audit cache, and the AI
 /// cleanup change log. See `docs/workflows/download.md` and the Data Quality
 /// implementation plan for the full picture.
+/// Saved result of a metadata lookup; see the `match_cache` migration.
+pub struct MatchCacheEntry {
+    pub track_id: i32,
+    pub lookup_key: String,
+    /// JSON array of candidates.
+    pub candidates: String,
+}
+
+pub trait MatchCacheRepository: Send + Sync {
+    fn get(
+        &self,
+        conn: &mut SqliteConnection,
+        track_ids: &[i32],
+    ) -> SoundomeResult<Vec<MatchCacheEntry>>;
+    fn save(&self, conn: &mut SqliteConnection, entry: &MatchCacheEntry) -> SoundomeResult<()>;
+    fn delete(&self, conn: &mut SqliteConnection, track_ids: &[i32]) -> SoundomeResult<()>;
+    /// Delete the entries of tracks that no longer await validation.
+    fn delete_resolved(&self, conn: &mut SqliteConnection) -> SoundomeResult<usize>;
+}
+
 pub trait DataQualityRepository: Send + Sync {
     /// Runs every structural check (A-D) directly against current data:
     /// conflicting references, multiple platform references on one entity,

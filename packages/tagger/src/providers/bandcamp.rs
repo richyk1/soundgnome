@@ -1,6 +1,8 @@
 use bandcamp::{search, SearchResultItem};
+use shared::errors::Error;
 use shared::models::{Album, Artist, Track};
 use shared::models::{AlbumType, Platform, Reference, ReferenceType};
+use shared::types::SoundomeResult;
 use shared::utils::enums::Match;
 use shared::utils::string::{split_collab_artist_name, string_similarity, SimilarityAlgorithm};
 
@@ -77,19 +79,28 @@ impl TagProvider for Bandcamp {
     }
 
     async fn get_matches_from_query(&self, query: &str) -> Vec<Track> {
-        match search(query).await {
-            Ok(results) => results
-                .into_iter()
-                .filter_map(|item| match item {
-                    SearchResultItem::Track(t) => Some(search_result_to_track(t)),
-                    _ => None,
-                })
-                .collect(),
-            Err(err) => {
+        self.try_matches_from_query(query)
+            .await
+            .unwrap_or_else(|err| {
                 tracing::warn!("Bandcamp search failed for query {:?}: {}", query, err);
                 Vec::new()
-            }
-        }
+            })
+    }
+}
+
+impl Bandcamp {
+    /// Like `get_matches_from_query`, but tells a failed search from an empty one.
+    pub async fn try_matches_from_query(&self, query: &str) -> SoundomeResult<Vec<Track>> {
+        let results = search(query)
+            .await
+            .map_err(|err| Error::Network(err.to_string()))?;
+        Ok(results
+            .into_iter()
+            .filter_map(|item| match item {
+                SearchResultItem::Track(t) => Some(search_result_to_track(t)),
+                _ => None,
+            })
+            .collect())
     }
 }
 
