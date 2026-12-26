@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { fade, fly } from 'svelte/transition';
+  import { duration } from './motion';
 
   type Status = 'idle' | 'loading' | 'success' | 'error';
 
@@ -33,9 +34,6 @@
 
   let status: Status = $state('idle');
   let timer: number | null = null;
-
-  const reduce =
-    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   async function run() {
     if (status === 'loading' || disabled) return;
@@ -77,19 +75,28 @@
   aria-label={label ?? title}
   onclick={run}
 >
+  <!-- The label stays in the layout in every state, so the button keeps its
+       width while the status glyph takes its place. -->
+  <span class="sbtn-in sbtn-idle" class:away={status !== 'idle'}>
+    {#if icon}<i class="pxi pxi-{icon}" aria-hidden="true"></i>{/if}
+    {#if label}<span>{label}</span>{/if}
+  </span>
   {#key status}
-    <span class="sbtn-in" in:fly={{ y: 4, duration: reduce ? 0 : 150 }}>
-      {#if status === 'loading'}
-        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>
-      {:else if status === 'success'}
-        <i class="pxi pxi-check" aria-hidden="true"></i>
-      {:else if status === 'error'}
-        <i class="pxi pxi-close" aria-hidden="true"></i>
-      {:else}
-        {#if icon}<i class="pxi pxi-{icon}" aria-hidden="true"></i>{/if}
-        {#if label}<span>{label}</span>{/if}
-      {/if}
-    </span>
+    {#if status !== 'idle'}
+      <span
+        class="sbtn-in sbtn-status"
+        in:fly={{ y: 4, duration: duration(150) }}
+        out:fade={{ duration: duration(100) }}
+      >
+        {#if status === 'loading'}
+          <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>
+        {:else if status === 'success'}
+          <i class="pxi pxi-check" aria-hidden="true"></i>
+        {:else}
+          <i class="pxi pxi-close" aria-hidden="true"></i>
+        {/if}
+      </span>
+    {/if}
   {/key}
 </button>
 
@@ -98,6 +105,8 @@
      (+ .btn-sm); this only keeps the width steady while the content swaps and
      paints the transient status. */
   .sbtn {
+    display: inline-grid;
+    place-items: center;
     overflow: hidden;
     line-height: 1;
     transition:
@@ -105,15 +114,18 @@
       border-color var(--motion-fast) var(--ease-out),
       color var(--motion-fast) var(--ease-out);
   }
-  .sbtn-md { min-width: 90px; }
-  .sbtn-sm { min-width: 74px; }
 
+  /* Idle content and status glyph share one grid cell. */
   .sbtn-in {
+    grid-area: 1 / 1;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 8px;
   }
   .sbtn-sm .sbtn-in { gap: 6px; }
+  .sbtn-idle { transition: opacity var(--motion-fast) var(--ease-out); }
+  .sbtn-idle.away { opacity: 0; }
 
   /* Loading is busy, not unavailable: keep full strength while disabled. */
   .sbtn.is-loading:disabled {

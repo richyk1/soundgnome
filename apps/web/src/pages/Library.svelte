@@ -8,6 +8,7 @@
   import EditModal from '../lib/library/EditModal.svelte';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import { runNavigation } from '../lib/navigation-motion';
+  import { slideIndicator, roll } from '../lib/motion';
   let { onNavigateLiked }: { onNavigateLiked?: () => void } = $props();
 
   const LIB_TABS: { id: Tab; label: string }[] = [
@@ -71,23 +72,22 @@
     return () => document.removeEventListener('keydown', onKeydown);
   });
 
-  function formatLastRefreshed(d: Date | null): string {
-    if (!d) return '';
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  }
+  const drilled = $derived(
+    lib.drillArtistId != null || lib.drillAlbumId != null || lib.drillPlaylistId != null || !!lib.drillArtist || !!lib.drillAlbum,
+  );
 
-  function formatSynced(d: Date | null): string {
-    if (!d) return '';
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  }
+  // On a detail page the item's own title is the page heading, so the header only offers the way back.
+  const back = $derived.by((): { label: string; go: () => void | Promise<void> } | null => {
+    if (lib.drillPlaylistId != null) return { label: 'Playlists', go: () => lib.navigate('playlists') };
+    if (lib.drillArtist && lib.drillAlbum) return { label: lib.drillArtist.name, go: lib.backToArtist };
+    if (drilled) return { label: lib.tab === 'artists' ? 'Artists' : 'Albums', go: lib.backToRoot };
+    return null;
+  });
 
-  function headerSub(): string {
-    const synced = lib.lastRefreshed ? ` · synced ${formatSynced(lib.lastRefreshed)}` : '';
-    if (lib.tab === 'tracks') return `${lib.counts.tracks_finalized} tracks · ${lib.needsReviewCount} need validation${synced}`;
-    if (lib.tab === 'artists') return `${lib.counts.artists} artists${synced}`;
-    if (lib.tab === 'albums') return `${lib.counts.albums} albums${synced}`;
-    return `${lib.counts.playlists} playlists${synced}`;
-  }
+  // Phones have no sidebar, so the header carries the one count: of what is listed now.
+  const shownCount = $derived(
+    lib.tab === 'tracks' ? lib.tracksTotal : lib.tab === 'artists' ? lib.artistsTotal : lib.tab === 'albums' ? lib.albumsTotal : lib.playlistsTotal,
+  );
 </script>
 
 <div class="library-page" style:--library-header-height={`${libraryHeaderHeight}px`}>
@@ -95,12 +95,14 @@
   <div class="lib-top" bind:clientHeight={libraryHeaderHeight}>
   <header class="page-header">
     <div class="header-titles">
-      <h1>{lib.tab === 'artists' ? 'Artists' : lib.tab === 'albums' ? 'Albums' : lib.tab === 'tracks' ? 'Tracks' : 'Playlists'}</h1>
-      <p class="header-sub">{headerSub()}</p>
-      <p class="mobile-count">
-        {lib.tab === 'tracks' ? lib.tracksTotal : lib.tab === 'artists' ? lib.artistsTotal : lib.tab === 'albums' ? lib.albumsTotal : lib.playlistsTotal}
-        {lib.tab}{lib.tab === 'tracks' && lib.trackFilter === 'review' ? ' to review' : ''}
-      </p>
+      {#if back}
+        <button class="back-link" onclick={() => runNavigation(back.go)}>
+          <i class="pxi pxi-chevron-left" aria-hidden="true"></i>{back.label}
+        </button>
+      {:else}
+        <h1>{lib.tab === 'artists' ? 'Artists' : lib.tab === 'albums' ? 'Albums' : lib.tab === 'tracks' ? 'Tracks' : 'Playlists'}</h1>
+        <p class="mobile-count"><span use:roll={shownCount}>{shownCount}</span> {lib.tab}{lib.tab === 'tracks' && lib.trackFilter === 'review' ? ' to review' : ''}</p>
+      {/if}
     </div>
     <div class="header-right">
       <button class="btn-header mobile-liked" aria-label="Open liked tracks" onclick={() => onNavigateLiked?.()}>
@@ -113,9 +115,9 @@
     </div>
   </header>
 
-  <nav class="lib-tabs" aria-label="Library sections">
+  <nav class="tabs lib-tabs" aria-label="Library sections" use:slideIndicator>
     {#each LIB_TABS as t}
-      <button class="lib-tab" class:active={lib.tab === t.id} aria-current={lib.tab === t.id ? 'page' : undefined} onclick={() => runNavigation(() => lib.switchTab(t.id))}>{t.label}</button>
+      <button class="tab" class:active={lib.tab === t.id} aria-current={lib.tab === t.id ? 'page' : undefined} onclick={() => runNavigation(() => lib.switchTab(t.id))}>{t.label}</button>
     {/each}
   </nav>
   </div>
@@ -126,52 +128,18 @@
       {#if lib.tab === 'artists'}
         <button class="btn-header" onclick={() => lib.batchFetchArtistIconsAction()} disabled={lib.batchFetchingArtists}>
           <i class="pxi {lib.batchFetchingArtists ? 'pxi-loader pxi-spin' : 'pxi-image'}" aria-hidden="true"></i>
-          {lib.batchFetchingArtists ? 'Fetching artist photos…' : 'Fetch artist photos from references'}
+          {lib.batchFetchingArtists ? 'Fetching artist photos…' : 'Fetch missing artist photos'}
         </button>
       {:else if lib.tab === 'albums'}
         <button class="btn-header" onclick={() => lib.batchFetchAlbumCoversAction()} disabled={lib.batchFetchingAlbums}>
           <i class="pxi {lib.batchFetchingAlbums ? 'pxi-loader pxi-spin' : 'pxi-image'}" aria-hidden="true"></i>
-          {lib.batchFetchingAlbums ? 'Fetching album covers…' : 'Fetch album covers from references'}
+          {lib.batchFetchingAlbums ? 'Fetching album covers…' : 'Fetch missing album covers'}
         </button>
       {/if}
       {#if lib.batchFetchResult}
-        <span class="batch-result">{lib.batchFetchResult.count} fetched · {lib.batchFetchResult.skipped} not found</span>
+        <span class="batch-result">{lib.batchFetchResult.count} fetched, {lib.batchFetchResult.skipped} not found</span>
       {/if}
     </div>
-  {/if}
-
-  {#if lib.drillArtist || lib.drillAlbum || lib.drillArtistId || lib.drillAlbumId}
-    <nav class="breadcrumb" aria-label="Breadcrumb">
-      <button class="crumb-btn" onclick={() => runNavigation(lib.backToRoot)}>
-        {lib.tab === 'artists' ? 'Artists' : 'Albums'}
-      </button>
-      {#if lib.drillArtist}
-        <i class="pxi pxi-chevron-right crumb-sep" aria-hidden="true"></i>
-        {#if lib.drillAlbum}
-          <button class="crumb-btn" onclick={() => runNavigation(lib.backToArtist)}>{lib.drillArtist.name}</button>
-          <i class="pxi pxi-chevron-right crumb-sep" aria-hidden="true"></i>
-          <span class="crumb-current" aria-current="page">{lib.drillAlbum.title}</span>
-        {:else}
-          <span class="crumb-current" aria-current="page">{lib.drillArtist.name}</span>
-        {/if}
-      {:else if lib.drillAlbum}
-        <i class="pxi pxi-chevron-right crumb-sep" aria-hidden="true"></i>
-        <span class="crumb-current" aria-current="page">{lib.drillAlbum.title}</span>
-      {:else}
-        <i class="pxi pxi-chevron-right crumb-sep" aria-hidden="true"></i>
-        <span class="crumb-current muted">Loading…</span>
-      {/if}
-    </nav>
-  {:else if lib.drillPlaylistId != null}
-    <nav class="breadcrumb" aria-label="Breadcrumb">
-      <button class="crumb-btn" onclick={() => runNavigation(() => lib.navigate('playlists'))}>Playlists</button>
-      <i class="pxi pxi-chevron-right crumb-sep" aria-hidden="true"></i>
-      {#if lib.drillPlaylist}
-        <span class="crumb-current" aria-current="page">{lib.drillPlaylist.name}</span>
-      {:else}
-        <span class="crumb-current muted">Loading…</span>
-      {/if}
-    </nav>
   {/if}
 
   {#if lib.tab === 'artists'}
@@ -201,8 +169,8 @@
     position: sticky;
     top: 0;
     z-index: 20;
-    margin: calc(-1 * var(--space-page)) calc(-1 * var(--space-page)) 20px;
-    padding: var(--space-page) var(--space-page) 16px;
+    margin: calc(-1 * var(--space-page)) calc(-1 * var(--space-page)) 0;
+    padding: var(--space-page) var(--space-page) 12px;
     background: var(--bg);
   }
   .page-header {
@@ -211,109 +179,63 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: 16px;
+    margin: 0;
   }
-  .header-titles { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .header-titles { min-width: 0; }
   h1 {
     margin: 0;
     font-size: 32px;
     line-height: 1.05;
-  }
-  .header-sub {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
   }
   .header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .mobile-liked, .mobile-count { display: none; }
 
   /* Phones only: the sidebar carries these sections on desktop. */
   .lib-tabs { display: none; }
-  .lib-tab {
-    position: relative;
-    min-width: 0;
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--muted-2);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    cursor: pointer;
-  }
-  .lib-tab::after {
-    content: '';
-    position: absolute;
-    left: 14px;
-    right: 14px;
-    bottom: -1px;
-    height: 2px;
-    background: var(--accent);
-    transform: scaleX(0);
-    transition: transform var(--motion-fast) var(--ease-out);
-  }
-  .lib-tab.active { color: var(--text-bright); }
-  .lib-tab.active::after { transform: scaleX(1); }
-
   .batch-tools {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
-    margin-bottom: 24px;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
+    margin-bottom: 16px;
   }
   .batch-result {
-    margin-left: auto;
-    font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
+    color: var(--muted);
   }
 
-  .breadcrumb {
-    display: flex;
+  .back-link {
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    margin-bottom: 20px;
-    font-size: 14px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-  .crumb-btn {
-    padding: 0;
-    border: none;
+    gap: 4px;
+    min-height: 40px;
+    margin-left: -6px;
+    padding: 0 8px 0 2px;
+    border: 0;
     background: none;
     color: var(--muted);
     font: inherit;
-    white-space: nowrap;
+    font-size: 15px;
     cursor: pointer;
   }
-  .crumb-btn:hover { color: var(--text-bright); text-decoration: underline; }
-  .crumb-sep { font-size: 12px; color: var(--muted-2); }
-  .crumb-current { color: var(--text-bright); font-weight: 500; }
-  .muted { color: var(--muted); }
+  .back-link:hover { color: var(--text-bright); }
+  .back-link .pxi { font-size: 16px; }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .library-page { min-width: 0; }
-    .lib-top { margin-bottom: 12px; padding-top: 12px; padding-bottom: 0; }
+    .lib-top { padding-top: 12px; padding-bottom: 0; }
     .page-header { align-items: center; gap: 8px; margin-bottom: 4px; }
     h1 { font-size: 28px; }
-    .header-sub, .refresh-label { display: none; }
+    .refresh-label { display: none; }
     .mobile-count {
       display: block;
-      margin: 0;
-      font-family: var(--font-mono);
-      font-size: 12px;
+      margin: 2px 0 0;
+      font-size: 13px;
       font-variant-numeric: tabular-nums;
       color: var(--muted-2);
     }
+    .mobile-count span { display: inline-block; }
     .mobile-liked { display: inline-flex; }
     .header-right { gap: 6px; }
     .header-right .btn-header { width: 44px; height: 44px; padding: 0; }
@@ -322,11 +244,37 @@
     .lib-tabs {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0;
       margin: 0 calc(-1 * var(--space-page));
       padding: 0 var(--space-page);
-      border-bottom: 1px solid var(--border);
+      overflow: visible;
     }
-    .breadcrumb { flex-wrap: wrap; overflow-wrap: anywhere; }
-    .crumb-btn { white-space: normal; text-align: left; }
+    .lib-tabs .tab { justify-content: center; }
+  }
+
+  /* Detail pages (album, artist, playlist): the cover leads, no card chrome. */
+  :global(.detail-hero) { display: flex; align-items: flex-end; gap: 20px; margin-bottom: 32px; }
+  :global(.detail-cover) { width: 120px; height: 120px; flex: 0 0 auto; }
+  :global(.detail-info) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  :global(.detail-info h1) { margin: 0; font-size: 28px; line-height: 1.15; letter-spacing: -0.03em; overflow-wrap: anywhere; }
+  :global(.detail-sub) { margin: 0; font-size: 14px; color: var(--muted); }
+  :global(.detail-meta)::first-letter { text-transform: uppercase; }
+  :global(.detail-meta) { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  :global(.detail-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+
+  /* The clicked card's cover grows into the detail cover (see lib/library/morph.ts). */
+  :global(:root[data-cover-morph] .detail-cover) { view-transition-name: cover-hero; }
+  :global(::view-transition-group(cover-hero)) {
+    animation-duration: var(--motion-normal);
+    animation-timing-function: var(--ease-out);
+    overflow: clip;
+    border-radius: var(--radius-control);
+  }
+  :global(::view-transition-old(cover-hero)),
+  :global(::view-transition-new(cover-hero)) { height: 100%; object-fit: cover; }
+
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    :global(.detail-hero) { align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+    :global(.detail-info h1) { font-size: 24px; }
   }
 </style>

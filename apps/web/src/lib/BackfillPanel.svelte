@@ -1,37 +1,69 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { slide } from 'svelte/transition';
   import { getTasks } from './api';
   import type { TaskDto, TaskType } from './types';
+  import StatefulButton from './StatefulButton.svelte';
+  import { collapse, duration, roll } from './motion';
+  import { formatFull, formatWhen, parseServerTime } from './server-time';
 
   interface Props {
     /** Page heading, e.g. "Fingerprint library". */
     title: string;
-    /** One or two sentences explaining what the pass does. */
+    /** What the pass does for the person, in a sentence or two. */
     description: string;
-    /** Pixel icon name (pxi-*) without the prefix, e.g. "audio-waveform". */
-    icon: string;
     /** Task type this panel tracks. */
     taskType: TaskType;
+    /** What is happening while it runs, e.g. "Embedding artwork". */
+    activeLabel: string;
     /** Verb for successful items, e.g. "fingerprinted" / "embedded". */
     okLabel: string;
-    /** Optional footnote (idempotency, cost, etc.). */
-    note?: string;
     /** Short explanation of what "skipped" means for this pass. */
     skipHint?: string;
     /** Kick off the pass; resolves with the tracking task id. */
     start: () => Promise<{ task_id: number }>;
   }
 
-  let { title, description, icon, taskType, okLabel, note, skipHint, start }: Props = $props();
+  let { title, description, taskType, activeLabel, okLabel, skipHint, start }: Props = $props();
 
   let task = $state<TaskDto | null>(null);
-  let starting = $state(false);
   let errorMsg = $state<string | null>(null);
   let pollTimer: number | null = null;
 
+  // The server fails whatever a previous run left behind with exactly this error.
+  const stopped = $derived(task?.status === 'Failed' && (task.error?.startsWith('Interrupted by a server restart') ?? false));
   const active = $derived(task?.status === 'Pending' || task?.status === 'Running');
   const fill = $derived(task && task.total ? Math.min(1, task.progress / task.total) : 0);
-  const pct = $derived(task && task.total ? Math.round(fill * 100) : 0);
+  const pct = $derived(Math.round(fill * 100));
+
+  const count = (n: number) => n.toLocaleString();
+  const ranTo = (t: TaskDto) => (t.total ? `${count(t.progress)} of ${count(t.total)} tracks` : null);
+  const lastRun = $derived(parseServerTime(task?.updated_at));
+
+  type Part = { text: string; tone?: 'error' };
+  const outcome = $derived.by<Part[]>(() => {
+    if (!task) return [];
+    if (task.status === 'Failed') {
+      const at = ranTo(task);
+      return [
+        stopped
+          ? { text: 'Stopped before finishing' }
+          : { text: "Couldn't finish", tone: 'error' as const },
+        ...(at ? [{ text: `Got through ${at}` }] : []),
+      ];
+    }
+    if (task.status === 'Cancelled') {
+      const at = ranTo(task);
+      return [{ text: at ? `Cancelled at ${at}` : 'Cancelled' }];
+    }
+    const b = task.stats?.backfill;
+    if (!b) return [{ text: 'Finished' }];
+    return [
+      { text: `${count(b.ok)} ${okLabel}` },
+      ...(b.skipped > 0 ? [{ text: `${count(b.skipped)} skipped` }] : []),
+      ...(b.errors > 0 ? [{ text: `${count(b.errors)} failed`, tone: 'error' as const }] : []),
+    ];
+  });
 
   async function refresh() {
     try {
@@ -44,16 +76,8 @@
   }
 
   async function run() {
-    starting = true;
-    errorMsg = null;
-    try {
-      await start();
-      await refresh();
-    } catch (err: unknown) {
-      errorMsg = err instanceof Error ? err.message : String(err);
-    } finally {
-      starting = false;
-    }
+    await start();
+    await refresh();
   }
 
   onMount(() => {
@@ -67,13 +91,14 @@
 
 <section class="backfill">
   <header class="bf-head">
-    <div class="bf-heading">
-      <i class="pxi pxi-{icon}" aria-hidden="true"></i>
-      <h2>{title}</h2>
-    </div>
-    <button class="btn-primary bf-run" onclick={run} disabled={active || starting}>
-      {#if starting}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Starting{:else if active}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Running{:else}<i class="pxi pxi-play" aria-hidden="true"></i>{task?.status === 'Completed' ? 'Run again' : 'Run'}{/if}
-    </button>
+    <h2>{title}</h2>
+    <StatefulButton
+      label={task && !active ? 'Run again' : 'Run'}
+      variant="primary"
+      action={run}
+      disabled={active}
+      onError={(message) => (errorMsg = message)}
+    />
   </header>
 
   <p class="bf-desc">{description}</p>
@@ -85,63 +110,44 @@
     </div>
   {/if}
 
-  {#if task}
-    <div class="bf-run-state">
-      <div class="bf-status">
-        {#if task.status === 'Running'}
-          <span class="bf-state is-running"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Running</span>
-        {:else if task.status === 'Pending'}
-          <span class="bf-state is-pending"><i class="pxi pxi-hourglass" aria-hidden="true"></i>Queued</span>
-        {:else if task.status === 'Completed'}
-          <span class="bf-state is-done"><i class="pxi pxi-check" aria-hidden="true"></i>Completed</span>
-        {:else if task.status === 'Failed'}
-          <span class="bf-state is-failed"><i class="pxi pxi-square-alert" aria-hidden="true"></i>Failed</span>
-        {:else}
-          <span class="bf-state">{task.status}</span>
-        {/if}
-        {#if task.total}
-          <span class="bf-count">{task.progress} / {task.total} tracks · {pct}%</span>
-        {:else if active}
-          <span class="bf-count">Preparing…</span>
-        {/if}
-      </div>
-
+  {#if task && active}
+    <div class="bf-live" out:collapse>
       {#if task.total}
-        <div class="bf-track" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100">
-          <div class="bf-fill" class:is-done={task.status === 'Completed'} class:is-failed={task.status === 'Failed'} style="transform: scaleX({fill})"></div>
+        <div class="bf-track" role="progressbar" aria-label={activeLabel} aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100">
+          <div class="bf-fill" style="transform: scaleX({fill})"></div>
         </div>
       {/if}
-
-      {#if task.stats?.backfill}
-        <div class="bf-stats">
-          <span class="stat ok"><i class="pxi pxi-check" aria-hidden="true"></i>{task.stats.backfill.ok} {okLabel}</span>
-          <span class="stat skip"><i class="pxi pxi-minus" aria-hidden="true"></i>{task.stats.backfill.skipped} skipped</span>
-          {#if task.stats.backfill.errors > 0}
-            <span class="stat err"><i class="pxi pxi-square-alert" aria-hidden="true"></i>{task.stats.backfill.errors} errors</span>
-          {/if}
+      <div class="bf-line">
+        {#if task.status === 'Pending'}
+          <span>Waiting to start</span>
+        {:else if task.total}
+          <span>{activeLabel}: <span class="num" use:roll={task.progress}>{count(task.progress)}</span> of {count(task.total)} tracks</span>
+          <span class="bf-pct" use:roll={pct}>{pct}%</span>
+        {:else}
+          <span>{activeLabel}…</span>
+        {/if}
+      </div>
+    </div>
+  {:else}
+    <div class="bf-rows" in:slide={{ duration: duration(200) }}>
+      <div class="bf-row">
+        <span class="bf-label">Last run</span>
+        <span class="bf-value" title={lastRun ? formatFull(lastRun) : undefined}>
+          {task && lastRun ? formatWhen(lastRun) : 'Never'}
+        </span>
+      </div>
+      {#if task}
+        <div class="bf-row">
+          <span class="bf-label">Result</span>
+          <span class="bf-value">
+            {#each outcome as part, i}<span class="part" class:error-text={part.tone === 'error'} class:warning-text={stopped && i === 0}>{part.text}</span>{/each}
+          </span>
         </div>
-        {#if skipHint && task.stats.backfill.skipped > 0}
+        {#if skipHint && !stopped && task.status === 'Completed' && (task.stats?.backfill?.skipped ?? 0) > 0}
           <p class="bf-hint">{skipHint}</p>
         {/if}
       {/if}
-
-      {#if task.error}
-        <p class="bf-error">{task.error}</p>
-      {/if}
-      {#if task.status === 'Completed' && task.updated_at}
-        <p class="bf-when">Last run {task.updated_at.replace('T', ' ').slice(0, 19)}</p>
-      {/if}
     </div>
-  {:else}
-    <div class="empty bf-idle">
-      <i class="pxi pxi-{icon}" aria-hidden="true"></i>
-      <p class="empty-title">Not run yet</p>
-      <p class="empty-hint">Press <strong>Run</strong> to start.</p>
-    </div>
-  {/if}
-
-  {#if note}
-    <p class="bf-note">{note}</p>
   {/if}
 </section>
 
@@ -151,9 +157,6 @@
     flex-direction: column;
     gap: 16px;
     max-width: 720px;
-    padding: 20px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
   }
   .bf-head {
     display: flex;
@@ -161,24 +164,11 @@
     justify-content: space-between;
     gap: 16px;
   }
-  .bf-heading {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .bf-heading .pxi {
-    flex-shrink: 0;
-    font-size: 16px;
-    color: var(--muted);
-  }
-  .bf-heading h2 {
+  .bf-head h2 {
     margin: 0;
-    font-size: 18px;
-    line-height: 1.3;
-  }
-  .bf-run {
-    flex-shrink: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
   }
   .bf-desc {
     margin: 0;
@@ -188,60 +178,16 @@
     color: var(--muted);
   }
 
-  /* The latest run: a hairline-separated section of the panel, not a nested card. */
-  .bf-run-state {
+  /* Running: a real bar and the count it is based on. */
+  .bf-live {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
+    gap: 8px;
   }
-  .bf-status {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  /* Mono status tag, shared look with the Activity page. */
-  .bf-state {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-    border-radius: var(--radius-chip);
-    background: color-mix(in srgb, currentColor 10%, transparent);
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-  .bf-state .pxi {
-    font-size: 16px;
-  }
-  .bf-state.is-running { color: var(--live); }
-  .bf-state.is-pending { color: var(--muted); }
-  .bf-state.is-done,
-  .bf-state .pxi-check { color: var(--success); }
-  .bf-state.is-failed,
-  .bf-state .pxi-square-alert { color: var(--error); }
-  .bf-count {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-
   .bf-track {
-    height: 4px;
+    height: 6px;
     overflow: hidden;
-    background: var(--border);
+    background: var(--surface-2);
   }
   .bf-fill {
     width: 100%;
@@ -250,66 +196,58 @@
     transform-origin: left;
     transition: transform var(--motion-normal) var(--ease-out);
   }
-  .bf-fill.is-done { background: var(--success); }
-  .bf-fill.is-failed { background: var(--error); }
-
-  .bf-stats {
+  .bf-line {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px 16px;
-  }
-  .stat {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--font-mono);
-    font-size: 12px;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 14px;
     font-variant-numeric: tabular-nums;
     color: var(--text);
   }
-  .stat .pxi {
-    font-size: 16px;
-    color: var(--muted-2);
-  }
-  .stat.ok .pxi { color: var(--success); }
-  .stat.err { color: var(--error); }
-  .stat.err .pxi { color: var(--error); }
+  .bf-pct { display: inline-block; color: var(--muted); }
+  .num { display: inline-block; }
 
-  .bf-error {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.45;
-    color: var(--error);
-  }
-  .bf-when {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
-  }
-  .bf-hint {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.45;
-    color: var(--muted-2);
-  }
-
-  .bf-idle {
-    padding: 32px 16px;
+  /* Not running: last run and its result, as label and value rows. */
+  .bf-rows {
+    display: flex;
+    flex-direction: column;
     border-top: 1px solid var(--border);
   }
-
-  .bf-note {
+  .bf-row {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: 4px 24px;
+    min-height: 48px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 14px;
+  }
+  .bf-label { color: var(--text); }
+  .bf-value {
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .part + .part::before {
+    content: '·';
+    margin: 0 6px;
+  }
+  .error-text { color: var(--error); }
+  .warning-text { color: var(--warning); }
+  .bf-hint {
     margin: 0;
+    padding-top: 12px;
     font-size: 13px;
-    line-height: 1.5;
+    line-height: 1.45;
     color: var(--muted-2);
   }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
-    .backfill { padding: 16px; }
     .bf-head { flex-wrap: wrap; }
-    .bf-desc, .bf-error, .bf-heading h2 { overflow-wrap: anywhere; }
+    .bf-desc, .bf-head h2 { overflow-wrap: anywhere; }
+    .bf-row { grid-template-columns: 1fr; gap: 2px; }
   }
 </style>

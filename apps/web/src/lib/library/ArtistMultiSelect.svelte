@@ -118,13 +118,13 @@
       onkeydown={handleKeydown}
       onfocus={() => (focused = true)}
       onblur={() => { focused = false; }}
-      placeholder={value.length === 0 ? 'Artist 1, Artist 2…' : ''}
+      placeholder={value.length === 0 ? 'Add an artist' : ''}
       class="chip-input"
     />
   </div>
 
   {#if focused && (suggestions.length > 0 || query.trim())}
-    <ul class="suggestions">
+    <ul class="suggestions menu-pop">
       {#each suggestions as s, i (s.id)}
         <li>
           <button
@@ -142,7 +142,7 @@
             type="button"
             class="suggestion-item suggestion-create"
             onmousedown={(e) => { e.preventDefault(); addArtist(query); }}
-          ><i class="pxi pxi-plus" aria-hidden="true"></i>Create "{query.trim()}"</button>
+          >Add "{query.trim()}" as a new artist</button>
         </li>
       {/if}
     </ul>
@@ -168,7 +168,7 @@
     border: 1px solid var(--border-strong); border-radius: var(--radius-chip);
     background: var(--bg); color: var(--text-bright); white-space: nowrap;
   }
-  .chip-label { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.02em; }
+  .chip-label { font-size: 13px; }
   .chip-remove {
     display: grid; place-items: center; width: 22px; height: 22px; padding: 0;
     border: none; border-radius: 4px; background: none;
@@ -190,6 +190,7 @@
     background: var(--float); border: 1px solid var(--float-border); border-radius: var(--radius-card);
     box-shadow: var(--float-shadow);
     max-height: 220px; overflow-y: auto; overscroll-behavior: contain;
+    transform-origin: top;
   }
   .suggestion-item {
     display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px;
@@ -197,7 +198,6 @@
     background: none; color: var(--text); font-size: 14px; font-family: inherit; text-align: left; cursor: pointer;
   }
   .suggestion-item.active, .suggestion-item:hover { background: var(--surface-2); color: var(--text-bright); }
-  .suggestion-item .pxi { font-size: 16px; }
   .suggestion-create { color: var(--accent); }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {

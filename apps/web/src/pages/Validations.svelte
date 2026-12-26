@@ -3,49 +3,52 @@
   import TrackCard from '../lib/TrackCard.svelte';
   import type { PendingValidationDto, PatchValidationBody } from '../lib/types';
   import { flip } from 'svelte/animate';
-
-  const reduce =
-    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  import { untrack } from 'svelte';
+  import { collapse, duration, roll, slideIndicator } from '../lib/motion';
 
   interface Props {
     onDownloaded?: () => void;
   }
   let { onDownloaded }: Props = $props();
 
-  type Tab = 'partial' | 'no_match' | 'drm';
+  type Tab = 'check' | 'no_match' | 'drm';
 
   let tracks: PendingValidationDto[] = $state([]);
   let loading = $state(true);
+  let refreshing = $state(false);
   let error: string | null = $state(null);
   let search = $state('');
-  let activeTab: Tab = $state('partial');
+  let activeTab: Tab = $state('check');
 
-  // ── Grouped by reason ──────────────────────────────────────────────────────
-  let partialTracks = $derived(
+  // The no-match queue holds well over a thousand tracks; drawing them all at
+  // once makes every tab switch slow, so the list grows as the owner asks.
+  const PAGE = 100;
+  let limit = $state(PAGE);
+
+  // Tracks the owner just dealt with. Only those collapse out of the list; rows
+  // that merely leave because of a filter or a tab change disappear at once.
+  const dealtWith = new Set<number>();
+
+  // ── Grouped by what is wrong ───────────────────────────────────────────────
+  let checkTracks = $derived(
     tracks.filter(
       (t) =>
         t.validation_reason === 'metadata_partial_match' ||
         t.validation_reason === 'audio_duration_mismatch',
     ),
   );
-  let noMatchTracks = $derived(
-    tracks.filter((t) => t.validation_reason === 'metadata_no_match'),
-  );
-  let drmTracks = $derived(
-    tracks.filter((t) => t.validation_reason === 'soundcloud_drm_protected'),
-  );
+  let noMatchTracks = $derived(tracks.filter((t) => t.validation_reason === 'metadata_no_match'));
+  let drmTracks = $derived(tracks.filter((t) => t.validation_reason === 'soundcloud_drm_protected'));
 
-  // Active tab tracks
   let activeTracks = $derived(
-    activeTab === 'partial' ? partialTracks : activeTab === 'no_match' ? noMatchTracks : drmTracks,
+    activeTab === 'check' ? checkTracks : activeTab === 'no_match' ? noMatchTracks : drmTracks,
   );
 
-  // Filtered within active tab
   let filteredTracks = $derived(
     search.trim() === ''
       ? activeTracks
       : activeTracks.filter((t) => {
-          const q = search.toLowerCase();
+          const q = search.trim().toLowerCase();
           return (
             t.title.toLowerCase().includes(q) ||
             t.artists.some((a) => a.name.toLowerCase().includes(q)) ||
@@ -54,9 +57,35 @@
         }),
   );
 
+  let shownTracks = $derived(filteredTracks.slice(0, limit));
+
+  const tabs: { id: Tab; label: string; hint: string }[] = [
+    {
+      id: 'check',
+      label: 'Needs review',
+      hint: 'Possible matches were found, but none is certain enough to apply on its own.',
+    },
+    {
+      id: 'no_match',
+      label: 'No match',
+      hint: 'Nothing matched these tracks. Add them as they are, or fix the details first.',
+    },
+    {
+      id: 'drm',
+      label: 'Blocked',
+      hint: 'SoundCloud blocks these downloads. Find a version on YouTube to download instead.',
+    },
+  ];
+  let counts = $derived({
+    check: checkTracks.length,
+    no_match: noMatchTracks.length,
+    drm: drmTracks.length,
+  });
+
   // ── Load ───────────────────────────────────────────────────────────────────
   async function load() {
-    loading = true;
+    if (untrack(() => tracks.length) > 0) refreshing = true;
+    else loading = true;
     error = null;
     try {
       tracks = await getPendingValidations();
@@ -64,6 +93,7 @@
       error = e instanceof Error ? e.message : String(e);
     } finally {
       loading = false;
+      refreshing = false;
     }
   }
 
@@ -71,48 +101,52 @@
     load();
   });
 
+  function pick(tab: Tab) {
+    activeTab = tab;
+    search = '';
+    limit = PAGE;
+  }
+
   // ── Handlers ──────────────────────────────────────────────────────────────
-  // These throw on failure; the per-card StatefulButton catches it to show its
-  // error state and inline reason, so there is no page-level alert box.
+  // These throw on failure; the row catches it, keeps itself in the list and
+  // says why. The row leaves only after it reports it is done.
   async function handleApprove(id: number, patch: PatchValidationBody) {
     await approveValidation(id, patch);
-    tracks = tracks.filter((t) => t.id !== id);
     onDownloaded?.();
   }
 
   async function handleReject(id: number) {
     await rejectValidation(id);
-    tracks = tracks.filter((t) => t.id !== id);
     onDownloaded?.();
+  }
+
+  function handleResolved(id: number) {
+    dealtWith.add(id);
+    tracks = tracks.filter((t) => t.id !== id);
   }
 </script>
 
 <div class="validations-page">
   <header class="page-head">
-    <div class="header-text">
-      <h1>Validations</h1>
-      {#if !loading && !error}
-        <p class="page-meta">{tracks.length} to review</p>
-      {/if}
-      <p class="lede">
-        Tracks that need a human decision before they're filed. Review the metadata, then approve or
-        reject each candidate.
-      </p>
-    </div>
-    <button class="btn-secondary refresh-btn" onclick={load} disabled={loading}>
-      {#if loading}
-        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading
-      {:else}
-        <i class="pxi pxi-refresh" aria-hidden="true"></i>Refresh
-      {/if}
-    </button>
+    <h1>Review</h1>
+    <button class="btn-header" onclick={load} disabled={loading || refreshing}>Refresh</button>
   </header>
+
+  {#if error}
+    <div class="callout callout-error" role="alert">
+      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+      <div class="callout-body">
+        <strong>Couldn't load the tracks to review.</strong>
+      </div>
+      <button class="btn-secondary btn-sm" onclick={load}>Try again</button>
+    </div>
+  {/if}
 
   {#if loading}
     <ul class="skeleton-list" aria-hidden="true">
       {#each { length: 4 } as _}
         <li class="skeleton-row">
-          <div class="sk-cover"></div>
+          <span class="sk sk-cover"></span>
           <div class="sk-lines">
             <span class="sk sk-title"></span>
             <span class="sk sk-sub"></span>
@@ -120,103 +154,83 @@
         </li>
       {/each}
     </ul>
-  {:else if error}
-    <div class="callout callout-error" role="alert">
-      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-      <div class="callout-body">
-        <strong>Couldn't load validations.</strong>
-        <span>{error}</span>
-      </div>
-    </div>
   {:else if tracks.length === 0}
-    <div class="empty">
-      <i class="pxi pxi-check" aria-hidden="true"></i>
-      <p class="empty-title">All caught up</p>
-      <p class="empty-hint">Nothing needs your review right now.</p>
-    </div>
+    {#if !error}
+      <div class="empty">
+        <p class="empty-title">Nothing to review</p>
+      </div>
+    {/if}
   {:else}
-    <div class="tabs" role="tablist">
-      <button
-        role="tab"
-        class="tab"
-        class:active={activeTab === 'partial'}
-        onclick={() => { activeTab = 'partial'; search = ''; }}
-        aria-selected={activeTab === 'partial'}
-      >
-        Partial match
-        {#if partialTracks.length > 0}
-          <span class="tab-count tab-count--warning">{partialTracks.length}</span>
-        {/if}
-      </button>
-      <button
-        role="tab"
-        class="tab"
-        class:active={activeTab === 'no_match'}
-        onclick={() => { activeTab = 'no_match'; search = ''; }}
-        aria-selected={activeTab === 'no_match'}
-      >
-        No match
-        {#if noMatchTracks.length > 0}
-          <span class="tab-count">{noMatchTracks.length}</span>
-        {/if}
-      </button>
-      <button
-        role="tab"
-        class="tab"
-        class:active={activeTab === 'drm'}
-        onclick={() => { activeTab = 'drm'; search = ''; }}
-        aria-selected={activeTab === 'drm'}
-      >
-        Errors
-        {#if drmTracks.length > 0}
-          <span class="tab-count tab-count--error">{drmTracks.length}</span>
-        {/if}
-      </button>
+    <div class="tabs" role="tablist" aria-label="Why tracks need review" use:slideIndicator>
+      {#each tabs as t (t.id)}
+        <button
+          role="tab"
+          class="tab"
+          class:active={activeTab === t.id}
+          aria-selected={activeTab === t.id}
+          onclick={() => pick(t.id)}
+        >
+          {t.label}
+          <span class="tab-count" use:roll={counts[t.id]}>{counts[t.id]}</span>
+        </button>
+      {/each}
     </div>
 
-    <p class="tab-hint">
-      {#if activeTab === 'partial'}
-        Confidence was below the auto-approve threshold. Confirm the top match or pick a candidate.
-      {:else if activeTab === 'no_match'}
-        No match was found automatically. Edit the metadata, then approve.
-      {:else}
-        DRM-protected on SoundCloud. Pick the matching YouTube source to download.
-      {/if}
-    </p>
+    <p class="tab-hint">{tabs.find((t) => t.id === activeTab)?.hint}</p>
 
     {#if activeTracks.length > 0}
       <div class="filter-row">
         <div class="search-field">
           <i class="pxi pxi-search field-icon" aria-hidden="true"></i>
           <input
-            type="text"
-            placeholder="Filter by title, artist, album…"
+            type="search"
+            class="search"
+            placeholder="Search these tracks"
             bind:value={search}
+            oninput={() => (limit = PAGE)}
             autocomplete="off"
             spellcheck="false"
-            aria-label="Filter validations"
+            aria-label="Search these tracks"
           />
         </div>
-        <p class="list-count">
-          {filteredTracks.length} / {activeTracks.length} track{activeTracks.length > 1 ? 's' : ''}
-        </p>
+        {#if search.trim() !== ''}
+          <p class="list-count">{filteredTracks.length} of {activeTracks.length}</p>
+        {/if}
       </div>
     {/if}
 
     {#if activeTracks.length === 0}
       <div class="empty">
-        <i class="pxi pxi-check" aria-hidden="true"></i>
-        <p class="empty-title">Nothing here</p>
-        <p class="empty-hint">No tracks in this category.</p>
+        <p class="empty-title">Nothing left here</p>
+      </div>
+    {:else if filteredTracks.length === 0}
+      <div class="empty">
+        <p class="empty-title">No tracks match "{search.trim()}"</p>
       </div>
     {:else}
-      <ul class="track-list" role="list">
-        {#each filteredTracks as track (track.id)}
-          <li animate:flip={{ duration: reduce ? 0 : 220 }}>
-            <TrackCard {track} onApprove={handleApprove} onReject={handleReject} />
-          </li>
-        {/each}
-      </ul>
+      {#key activeTab}
+        <ul class="track-list" role="list">
+          {#each shownTracks as track (track.id)}
+            <li
+              animate:flip={{ duration: duration(220) }}
+              out:collapse={{ ms: dealtWith.has(track.id) ? 200 : 0 }}
+            >
+              <TrackCard
+                {track}
+                onApprove={handleApprove}
+                onReject={handleReject}
+                onResolved={handleResolved}
+              />
+            </li>
+          {/each}
+        </ul>
+        {#if filteredTracks.length > limit}
+          <button type="button" class="more" onclick={() => (limit += PAGE)}>
+            Show {Math.min(PAGE, filteredTracks.length - limit)} more
+            <span class="more-left">{filteredTracks.length - limit} left</span>
+          </button>
+        {/if}
+      {/key}
     {/if}
   {/if}
 </div>
@@ -228,22 +242,14 @@
     padding: var(--space-page);
     display: flex;
     flex-direction: column;
-    gap: 20px;
-  }
-
-  /* ── Header ──────────────────────────────────────────────────────────── */
-  .page-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
     gap: 16px;
   }
-  .header-text {
+
+  .page-head {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    max-width: 68ch;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
   }
   h1 {
     margin: 0;
@@ -255,40 +261,20 @@
   @media (min-width: 768px) {
     h1 { font-size: 32px; }
   }
-  .page-meta {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
-  }
-  .lede {
-    margin: 4px 0 0;
-    font-size: 14px;
-    line-height: 1.45;
-    color: var(--muted);
-  }
-  .refresh-btn { flex-shrink: 0; }
 
-  /* ── Tabs (global .tabs) ─────────────────────────────────────────────── */
-  .tabs { margin-bottom: 0; }
+  .tabs { margin-bottom: 0; gap: 20px; }
   .tab-count {
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0;
     color: var(--muted-2);
   }
-  .tab-count--warning { color: var(--warning); }
-  .tab-count--error { color: var(--error); }
-
   .tab-hint {
     margin: 0;
-    max-width: 72ch;
+    max-width: 64ch;
     font-size: 14px;
     line-height: 1.45;
     color: var(--muted);
   }
 
-  /* ── Filter ──────────────────────────────────────────────────────────── */
   .filter-row {
     display: flex;
     align-items: center;
@@ -299,7 +285,7 @@
     position: relative;
     flex: 1 1 260px;
     min-width: 0;
-    max-width: 420px;
+    max-width: 360px;
   }
   .field-icon {
     position: absolute;
@@ -313,81 +299,63 @@
     transition: color var(--motion-fast) var(--ease-out);
   }
   .search-field:focus-within .field-icon { color: var(--accent); }
-  .search-field input {
-    min-height: 40px;
-    padding-left: 36px;
-  }
+  .search-field input.search { max-width: none; padding-left: 36px; }
   .list-count {
     margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
     color: var(--muted-2);
   }
 
-  /* ── List ────────────────────────────────────────────────────────────── */
+  /* Tracks are rows split by hairlines, not cards. */
   .track-list {
     list-style: none;
     padding: 0;
     margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
   }
 
-  /* ── Loading skeleton ────────────────────────────────────────────────── */
+  .more {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 10px;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .more:hover { background: var(--surface-2); color: var(--text-bright); }
+  .more-left { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted-2); }
+
+  .empty { padding: 56px 16px; }
+
   .skeleton-list {
     list-style: none;
     padding: 0;
     margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
   }
   .skeleton-row {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
+    gap: 16px;
+    padding: 20px 0;
+    border-bottom: 1px solid var(--border-soft);
   }
-  .sk-cover {
-    flex-shrink: 0;
-    width: 56px;
-    height: 56px;
-    border-radius: var(--radius-control);
-    background: var(--surface-2);
-    animation: sk-pulse 1.3s steps(4) infinite;
-  }
-  .sk-lines {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .sk {
-    display: block;
-    height: 10px;
-    border-radius: 2px;
-    background: var(--surface-2);
-    animation: sk-pulse 1.3s steps(4) infinite;
-  }
-  .sk-title { width: 42%; }
-  .sk-sub { width: 26%; height: 8px; }
-  @keyframes sk-pulse {
-    50% { opacity: 0.45; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .sk,
-    .sk-cover { animation: none; }
-  }
+  .sk-cover { flex-shrink: 0; width: 56px; height: 56px; border-radius: var(--radius-control); }
+  .sk-lines { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+  .sk-title { width: 42%; height: 14px; }
+  .sk-sub { width: 26%; height: 12px; }
 
-  @media (max-width: 640px) {
-    .page-head { flex-direction: column; }
-  }
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .search-field { max-width: none; flex-basis: 100%; }
-    .search-field input { min-height: 44px; }
+    .search-field input.search { min-height: 44px; }
+    .more { min-height: 44px; }
+    .sk-cover { width: 48px; height: 48px; }
   }
 </style>

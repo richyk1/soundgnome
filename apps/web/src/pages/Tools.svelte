@@ -1,8 +1,13 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { flip } from 'svelte/animate';
+  import { slide } from 'svelte/transition';
   import BackfillPanel from '../lib/BackfillPanel.svelte';
   import MissingFiles from '../lib/MissingFiles.svelte';
-  import { runNavigation } from '../lib/navigation-motion';
+  import StatefulButton from '../lib/StatefulButton.svelte';
+  import { collapse, duration, slideIndicator } from '../lib/motion';
+  import { buildCron, HOUR_STEPS, parseCron, shiftSchedule, type Schedule } from '../lib/cron-schedule';
+  import { formatFull, formatWhen, parseServerTime } from '../lib/server-time';
   import { getStorageStats, getSyncSchedules, createSyncSchedule, updateSyncSchedule, deleteSyncSchedule, triggerSyncSchedule,
     getSyncSettings, updateSyncSettings, triggerAllSyncSchedules,
     getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
@@ -13,6 +18,14 @@
 
   // ── Tab ────────────────────────────────────────────────────────────────────
   type Tab = 'sync' | 'storage' | 'providers' | 'artwork' | 'fingerprints' | 'missing';
+  const TABS: { id: Tab; label: string }[] = [
+    { id: 'sync', label: 'Sync' },
+    { id: 'storage', label: 'Storage' },
+    { id: 'providers', label: 'Providers' },
+    { id: 'artwork', label: 'Artwork' },
+    { id: 'fingerprints', label: 'Fingerprints' },
+    { id: 'missing', label: 'Missing files' },
+  ];
 
   let {
     initialTab = 'sync',
@@ -20,20 +33,29 @@
     initialTab?: Tab;
   } = $props();
 
-  let activeTab: Tab = $state(initialTab);
+  let activeTab = $state<Tab>(untrack(() => initialTab));
+
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^custom error:\s*/i, '');
 
   // ── Storage ─────────────────────────────────────────────────────────────────
-  let stats: StorageStatsDto | null = $state(null);
+  let stats = $state<StorageStatsDto | null>(null);
   let storageLoading = $state(true);
   let storageError: string | null = $state(null);
+  let shownArtists = $state(15);
+
+  const ranked = $derived(stats ? [...stats.artists].sort((a, b) => b.bytes - a.bytes) : []);
+  const biggest = $derived(ranked[0]?.bytes || 1);
+
+  async function fetchStorage() {
+    stats = await getStorageStats();
+    storageError = null;
+  }
 
   async function loadStorage() {
-    storageLoading = true;
-    storageError = null;
     try {
-      stats = await getStorageStats();
+      await fetchStorage();
     } catch (err: unknown) {
-      storageError = err instanceof Error ? err.message : String(err);
+      storageError = message(err);
     } finally {
       storageLoading = false;
     }
@@ -51,62 +73,129 @@
     return `${size.toFixed(1)} ${units[unitIdx]}`;
   }
 
-  // ── Sync: global cron settings ───────────────────────────────────────────────
+  // The bars grow from zero the first time they appear, never on refresh or
+  // when coming back to the tab.
+  let barsIntroPlayed = false;
+  function grow(node: HTMLElement, scale: number) {
+    if (barsIntroPlayed || duration(1) === 0) return;
+    node.animate([{ transform: 'scaleX(0)' }, { transform: `scaleX(${scale})` }], {
+      duration: 280,
+      easing: 'cubic-bezier(.16, 1, .3, 1)',
+    });
+    setTimeout(() => (barsIntroPlayed = true));
+  }
+
+  // ── Sync: global schedule ────────────────────────────────────────────────────
+  // The server runs the cron string in UTC. People pick a local time; the
+  // string is converted at the edges and left exactly as stored until edited.
+  type Mode = 'off' | 'daily' | 'hours' | 'weekly' | 'custom';
+  const MODES: { id: Mode; label: string }[] = [
+    { id: 'off', label: 'Off' },
+    { id: 'daily', label: 'Every day' },
+    { id: 'hours', label: 'Every few hours' },
+    { id: 'weekly', label: 'Every week' },
+    { id: 'custom', label: 'Custom' },
+  ];
+  const WEEKDAYS = [
+    { day: 1, label: 'Monday' },
+    { day: 2, label: 'Tuesday' },
+    { day: 3, label: 'Wednesday' },
+    { day: 4, label: 'Thursday' },
+    { day: 5, label: 'Friday' },
+    { day: 6, label: 'Saturday' },
+    { day: 0, label: 'Sunday' },
+  ];
+  // Minutes to add to a UTC clock to get the local clock.
+  const toLocal = -new Date().getTimezoneOffset();
+
   let settings: SyncSettingsDto | null = $state(null);
   let settingsLoading = $state(true);
   let settingsError: string | null = $state(null);
+  let mode = $state<Mode>('daily');
   let cronDraft = $state('0 0 3 * * *');
-  let enabledDraft = $state(true);
-  let savingSettings = $state(false);
-  let runningAll = $state(false);
-  let runAllMsg: string | null = $state(null);
+  let timeDraft = $state('03:00');
+  let everyDraft = $state(6);
+  let dayDraft = $state(1);
+  // An expression we could not read, kept so choosing Custom again brings it back.
+  let unreadCron: string | null = null;
+  let runAllNote: string | null = $state(null);
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+
+  function applySettings(s: SyncSettingsDto) {
+    settings = s;
+    cronDraft = s.cron_expression;
+    const utc = parseCron(s.cron_expression);
+    unreadCron = utc ? null : s.cron_expression;
+    const local: Schedule | null = utc ? shiftSchedule(utc, toLocal) : null;
+    if (local?.kind === 'daily' || local?.kind === 'weekly') timeDraft = `${pad(local.hour)}:${pad(local.minute)}`;
+    if (local?.kind === 'weekly') dayDraft = local.day;
+    if (local?.kind === 'hours') everyDraft = local.every;
+    mode = !s.enabled ? 'off' : local ? local.kind : 'custom';
+  }
+
+  /** Rewrites the cron string from the pickers; only ever called after an edit. */
+  function rebuild() {
+    const [hour, minute] = timeDraft.split(':').map(Number);
+    let schedule: Schedule | null = null;
+    if (mode === 'hours') {
+      if (HOUR_STEPS.includes(everyDraft)) schedule = { kind: 'hours', every: everyDraft };
+    } else if (Number.isInteger(hour) && Number.isInteger(minute)) {
+      schedule = shiftSchedule(
+        mode === 'weekly' ? { kind: 'weekly', day: dayDraft, hour, minute } : { kind: 'daily', hour, minute },
+        -toLocal,
+      );
+    }
+    if (schedule) cronDraft = buildCron(schedule);
+  }
+
+  function chooseMode(next: Mode) {
+    mode = next;
+    if (next === 'custom' && unreadCron !== null) cronDraft = unreadCron;
+    else if (next === 'daily' || next === 'hours' || next === 'weekly') rebuild();
+  }
+
+  const scheduleValid = $derived(
+    mode === 'custom'
+      ? cronDraft.trim().length > 0
+      : mode === 'hours'
+        ? HOUR_STEPS.includes(everyDraft)
+        : mode === 'off' || /^\d{2}:\d{2}$/.test(timeDraft),
+  );
 
   async function loadSettings() {
-    settingsLoading = true;
-    settingsError = null;
     try {
-      settings = await getSyncSettings();
-      cronDraft = settings.cron_expression;
-      enabledDraft = settings.enabled;
+      applySettings(await getSyncSettings());
     } catch (e: unknown) {
-      settingsError = e instanceof Error ? e.message : String(e);
+      settingsError = message(e);
     } finally {
       settingsLoading = false;
     }
   }
 
-  async function handleSaveSettings(e: SubmitEvent) {
-    e.preventDefault();
-    if (!cronDraft.trim()) return;
-    savingSettings = true;
-    settingsError = null;
-    try {
-      settings = await updateSyncSettings({
-        cron_expression: cronDraft.trim(),
-        enabled: enabledDraft,
-      });
-    } catch (e: unknown) {
-      settingsError = e instanceof Error ? e.message : String(e);
-    } finally {
-      savingSettings = false;
-    }
+  async function saveSchedule() {
+    const patch: { cron_expression?: string; enabled: boolean } = { enabled: mode !== 'off' };
+    if (cronDraft !== settings?.cron_expression) patch.cron_expression = cronDraft.trim();
+    applySettings(await updateSyncSettings(patch));
   }
 
-  async function handleRunAll() {
-    runningAll = true;
-    runAllMsg = null;
-    settingsError = null;
-    try {
-      const res = await triggerAllSyncSchedules();
-      runAllMsg = `Started ${res.task_ids.length} sync task(s)`;
-      await loadSync();
-    } catch (e: unknown) {
-      settingsError = e instanceof Error ? e.message : String(e);
-    } finally {
-      runningAll = false;
-      setTimeout(() => (runAllMsg = null), 5000);
-    }
+  async function runAll() {
+    runAllNote = null;
+    const res = await triggerAllSyncSchedules();
+    const n = res.task_ids.length;
+    runAllNote = n === 0 ? 'Nothing is synced automatically yet.' : `Started ${n} ${n === 1 ? 'sync' : 'syncs'}.`;
+    await loadSync();
+    setTimeout(() => (runAllNote = null), 5000);
   }
+
+  const when = (iso: string | null | undefined, empty: string) => {
+    const date = parseServerTime(iso);
+    return date ? formatWhen(date) : empty;
+  };
+  const whenFull = (iso: string | null | undefined) => {
+    const date = parseServerTime(iso);
+    return date ? formatFull(date) : undefined;
+  };
 
   // ── Sync: subscriptions ──────────────────────────────────────────────────────
   let schedules: SyncScheduleDto[] = $state([]);
@@ -119,16 +208,11 @@
   let creating = $state(false);
   let createError: string | null = $state(null);
 
-  let triggeringId: number | null = $state(null);
-  let triggerMsg: string | null = $state(null);
-
   async function loadSync() {
-    syncLoading = true;
-    syncError = null;
     try {
       schedules = await getSyncSchedules();
     } catch (e: unknown) {
-      syncError = e instanceof Error ? e.message : String(e);
+      syncError = message(e);
     } finally {
       syncLoading = false;
     }
@@ -148,50 +232,37 @@
       newLabel = '';
       await loadSync();
     } catch (e: unknown) {
-      createError = e instanceof Error ? e.message : String(e);
+      createError = message(e);
     } finally {
       creating = false;
     }
   }
 
-  async function toggleEnabled(schedule: SyncScheduleDto) {
+  async function toggleEnabled(schedule: SyncScheduleDto, input: HTMLInputElement) {
+    syncError = null;
     try {
-      const updated = await updateSyncSchedule(schedule.id, { enabled: !schedule.enabled });
+      const updated = await updateSyncSchedule(schedule.id, { enabled: input.checked });
       schedules = schedules.map((s) => (s.id === schedule.id ? updated : s));
     } catch (e: unknown) {
-      syncError = e instanceof Error ? e.message : String(e);
+      input.checked = schedule.enabled;
+      syncError = message(e);
     }
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Remove this subscription from scheduled sync?')) return;
+    if (!confirm('Stop syncing this automatically?')) return;
+    syncError = null;
     try {
       await deleteSyncSchedule(id);
       schedules = schedules.filter((s) => s.id !== id);
     } catch (e: unknown) {
-      syncError = e instanceof Error ? e.message : String(e);
+      syncError = message(e);
     }
   }
 
-  async function handleTrigger(id: number) {
-    triggeringId = id;
-    triggerMsg = null;
-    try {
-      const res = await triggerSyncSchedule(id);
-      triggerMsg = `Sync started (task #${res.task_id})`;
-      await loadSync();
-    } catch (e: unknown) {
-      triggerMsg = e instanceof Error ? e.message : String(e);
-    } finally {
-      triggeringId = null;
-      setTimeout(() => (triggerMsg = null), 5000);
-    }
-  }
-
-  function formatDate(dt: string | null): string {
-    if (!dt) return '—';
-    const d = new Date(dt.replace(' ', 'T'));
-    return d.toLocaleString();
+  async function syncNow(id: number) {
+    await triggerSyncSchedule(id);
+    await loadSync();
   }
 
   onMount(async () => {
@@ -203,11 +274,6 @@
     loadLastfm();
   });
 
-  function switchTab(tab: Tab) {
-    if (tab === activeTab) return;
-    void runNavigation(() => { activeTab = tab; });
-  }
-
   // ── SoundCloud ───────────────────────────────────────────────────────────────
   let scStatus: SoundcloudStatusDto | null = $state(null);
   let scLoading = $state(true);
@@ -217,12 +283,10 @@
   let scSuccess: string | null = $state(null);
 
   async function loadSoundcloud() {
-    scLoading = true;
-    scError = null;
     try {
       scStatus = await getSoundcloudStatus();
     } catch (e: unknown) {
-      scError = e instanceof Error ? e.message : String(e);
+      scError = message(e);
     } finally {
       scLoading = false;
     }
@@ -238,26 +302,17 @@
     try {
       scStatus = await connectSoundcloud(token);
       scToken = '';
-      scSuccess = 'SoundCloud account connected.';
     } catch (e: unknown) {
-      scError = e instanceof Error ? e.message : String(e);
+      scError = message(e);
     } finally {
       scPending = false;
     }
   }
 
   async function handleDisconnect() {
-    scPending = true;
-    scError = null;
     scSuccess = null;
-    try {
-      scStatus = await disconnectSoundcloud();
-      scToken = '';
-    } catch (e: unknown) {
-      scError = e instanceof Error ? e.message : String(e);
-    } finally {
-      scPending = false;
-    }
+    scStatus = await disconnectSoundcloud();
+    scToken = '';
   }
 
   // SoundCloud's own likes URL. The backend recognises it and routes it
@@ -265,17 +320,9 @@
   const SOUNDCLOUD_LIKES_URL = 'https://soundcloud.com/you/likes';
 
   async function handleSyncLikes() {
-    scPending = true;
-    scError = null;
     scSuccess = null;
-    try {
-      await downloadUrl(SOUNDCLOUD_LIKES_URL);
-      scSuccess = 'Likes sync started. Follow its progress on the Tasks page.';
-    } catch (e: unknown) {
-      scError = e instanceof Error ? e.message : String(e);
-    } finally {
-      scPending = false;
-    }
+    await downloadUrl(SOUNDCLOUD_LIKES_URL);
+    scSuccess = 'Sync started. Follow it in Activity.';
   }
 
   // ── Spotify audio (librespot) ─────────────────────────────────────────────────
@@ -288,12 +335,10 @@
   let spaRedirectUrl = $state('');
 
   async function loadSpotifyAudio() {
-    spaLoading = true;
-    spaError = null;
     try {
       spaStatus = await getSpotifyAudioStatus();
     } catch (e: unknown) {
-      spaError = e instanceof Error ? e.message : String(e);
+      spaError = message(e);
     } finally {
       spaLoading = false;
     }
@@ -302,20 +347,10 @@
   const SPOTIFY_LIKED_URL = 'https://open.spotify.com/collection/tracks';
 
   async function handleSpotifyAudioConnect() {
-    if (spaPending) return;
-    spaPending = true;
-    spaError = null;
     spaSuccess = null;
-    try {
-      const authorizeUrl = await connectSpotifyAudio();
-      window.open(authorizeUrl, '_blank', 'noopener');
-      spaAuthorizing = true;
-      spaSuccess = 'Approve in the Spotify tab, then paste the URL it lands on below.';
-    } catch (e: unknown) {
-      spaError = e instanceof Error ? e.message : String(e);
-    } finally {
-      spaPending = false;
-    }
+    const authorizeUrl = await connectSpotifyAudio();
+    window.open(authorizeUrl, '_blank', 'noopener');
+    spaAuthorizing = true;
   }
 
   async function handleSpotifyAudioComplete() {
@@ -327,40 +362,22 @@
       spaStatus = await completeSpotifyAudio(spaRedirectUrl.trim());
       spaAuthorizing = false;
       spaRedirectUrl = '';
-      spaSuccess = `Spotify connected as ${spaStatus.username ?? 'your account'}.`;
     } catch (e: unknown) {
-      spaError = e instanceof Error ? e.message : String(e);
+      spaError = message(e);
     } finally {
       spaPending = false;
     }
   }
 
   async function handleSpotifyAudioSyncLikes() {
-    if (spaPending) return;
-    spaPending = true;
-    spaError = null;
     spaSuccess = null;
-    try {
-      await downloadUrl(SPOTIFY_LIKED_URL);
-      spaSuccess = 'Liked Songs sync started. Follow its progress on the Tasks page.';
-    } catch (e: unknown) {
-      spaError = e instanceof Error ? e.message : String(e);
-    } finally {
-      spaPending = false;
-    }
+    await downloadUrl(SPOTIFY_LIKED_URL);
+    spaSuccess = 'Sync started. Follow it in Activity.';
   }
 
   async function handleSpotifyAudioDisconnect() {
-    spaPending = true;
-    spaError = null;
     spaSuccess = null;
-    try {
-      spaStatus = await disconnectSpotifyAudio();
-    } catch (e: unknown) {
-      spaError = e instanceof Error ? e.message : String(e);
-    } finally {
-      spaPending = false;
-    }
+    spaStatus = await disconnectSpotifyAudio();
   }
 
   // ── Last.fm ───────────────────────────────────────────────────────────────────
@@ -395,8 +412,6 @@
   let scrobbleOn = $state(isScrobbleEnabled());
 
   async function loadLastfm() {
-    lfmLoading = true;
-    lfmError = null;
     try {
       lfmStatus = await getLastfmStatus();
       if (!lfmStatus.connected) {
@@ -413,7 +428,7 @@
         }
       }
     } catch (e: unknown) {
-      lfmError = e instanceof Error ? e.message : String(e);
+      lfmError = message(e);
     } finally {
       lfmLoading = false;
     }
@@ -428,71 +443,34 @@
     try {
       lfmStatus = await setLastfmCredentials(lfmKey.trim(), lfmSecret.trim());
       lfmSecret = '';
-      lfmSuccess = 'API credentials saved. Now connect your account.';
+      lfmSuccess = 'Credentials saved. Now connect your account.';
     } catch (e: unknown) {
-      lfmError = e instanceof Error ? e.message : String(e);
+      lfmError = message(e);
     } finally {
       lfmPending = false;
     }
   }
 
   async function handleLastfmConnect() {
-    if (lfmPending) return;
-    lfmPending = true;
-    lfmError = null;
     lfmSuccess = null;
-    try {
-      const { url, token } = await lastfmLogin();
-      savePending(url, token);
-      window.open(url, '_blank', 'noopener');
-    } catch (e: unknown) {
-      lfmError = e instanceof Error ? e.message : String(e);
-    } finally {
-      lfmPending = false;
-    }
+    const { url, token } = await lastfmLogin();
+    savePending(url, token);
+    window.open(url, '_blank', 'noopener');
   }
 
   async function handleLastfmComplete() {
-    if (lfmPending || !lfmToken) return;
-    lfmPending = true;
-    lfmError = null;
-    try {
-      lfmStatus = await lastfmComplete(lfmToken);
-      clearPending();
-      refreshScrobbler();
-      lfmSuccess = `Last.fm connected as ${lfmStatus.username ?? 'your account'}.`;
-    } catch (e: unknown) {
-      lfmError = e instanceof Error ? e.message : String(e);
-    } finally {
-      lfmPending = false;
-    }
+    if (!lfmToken) return;
+    lfmStatus = await lastfmComplete(lfmToken);
+    clearPending();
+    refreshScrobbler();
   }
 
   async function handleLastfmDisconnect() {
-    lfmPending = true;
-    lfmError = null;
     lfmSuccess = null;
-    try {
-      lfmStatus = await disconnectLastfm();
-      refreshScrobbler();
-      clearPending();
-    } catch (e: unknown) {
-      lfmError = e instanceof Error ? e.message : String(e);
-    } finally {
-      lfmPending = false;
-    }
+    lfmStatus = await disconnectLastfm();
+    refreshScrobbler();
+    clearPending();
   }
-
-  const headerMeta = $derived.by(() => {
-    const parts: string[] = [];
-    if (!syncLoading) parts.push(`${schedules.length} ${schedules.length === 1 ? 'schedule' : 'schedules'}`);
-    if (!scLoading && !spaLoading && !lfmLoading) {
-      const connected = [scStatus, spaStatus, lfmStatus].filter((st) => st?.connected).length;
-      parts.push(`${connected}/3 accounts connected`);
-    }
-    if (stats) parts.push(stats.total_formatted);
-    return parts.join(' · ');
-  });
 
   function toggleScrobble() {
     scrobbleOn = !scrobbleOn;
@@ -503,45 +481,32 @@
 <div class="tools-page">
   <header class="page-header">
     <h1>Tools</h1>
-    {#if headerMeta}<p class="header-meta mono">{headerMeta}</p>{/if}
-    <p class="lede">
-      Connect external accounts, schedule automatic playlist syncs, and keep an eye on how your
-      library uses disk.
-    </p>
   </header>
 
-  <div class="tabs" role="tablist">
-    <button class="tab" class:active={activeTab === 'sync'} onclick={() => switchTab('sync')}>
-      <i class="pxi pxi-refresh" aria-hidden="true"></i>Sync
-    </button>
-    <button class="tab" class:active={activeTab === 'storage'} onclick={() => switchTab('storage')}>
-      <i class="pxi pxi-database" aria-hidden="true"></i>Storage
-    </button>
-    <button class="tab" class:active={activeTab === 'providers'} onclick={() => switchTab('providers')}>
-      <i class="pxi pxi-plug" aria-hidden="true"></i>Providers
-    </button>
-    <button class="tab" class:active={activeTab === 'artwork'} onclick={() => switchTab('artwork')}>
-      <i class="pxi pxi-image" aria-hidden="true"></i>Artwork
-    </button>
-    <button class="tab" class:active={activeTab === 'fingerprints'} onclick={() => switchTab('fingerprints')}>
-      <i class="pxi pxi-audio-waveform" aria-hidden="true"></i>Fingerprints
-    </button>
-    <button class="tab" class:active={activeTab === 'missing'} onclick={() => switchTab('missing')}>
-      <i class="pxi pxi-unlink" aria-hidden="true"></i>Missing files
-    </button>
+  <div class="tabs" role="tablist" aria-label="Tools" use:slideIndicator>
+    {#each TABS as tab (tab.id)}
+      <button
+        class="tab"
+        class:active={activeTab === tab.id}
+        role="tab"
+        aria-selected={activeTab === tab.id}
+        aria-controls="tools-panel"
+        onclick={() => (activeTab = tab.id)}
+      >{tab.label}</button>
+    {/each}
   </div>
 
+  <div id="tools-panel" role="tabpanel">
   <!-- ── Artwork tab ─────────────────────────────────────────────────────────── -->
   {#if activeTab === 'artwork'}
     <section class="tab-content">
       <BackfillPanel
         title="Embed artwork"
-        description="Embed cover art into every library file in place so artwork travels with the audio and shows offline. Missing covers are resolved from each track's references (Spotify oEmbed or YouTube thumbnail). Audio is never re-downloaded or moved."
-        icon="image"
+        description="Saves each track's cover art inside its file, so it also shows in other players and offline. Missing covers are looked up online."
         taskType="EmbedArtworkBackfill"
+        activeLabel="Embedding artwork"
         okLabel="embedded"
-        skipHint="Skipped = no cover art could be resolved for the track, or the audio file is missing from disk."
-        note="Runs in the background on the shared task queue, so it is safe to leave and come back to. Files that already have embedded art are refreshed in place."
+        skipHint="Skipped tracks had no cover to find, or their file is missing."
         start={embedArtwork}
       />
     </section>
@@ -552,12 +517,11 @@
     <section class="tab-content">
       <BackfillPanel
         title="Fingerprint library"
-        description="Compute an acoustic fingerprint (Chromaprint) for every library track so re-uploads of songs you already own are recognized and quality-compared, even when their tags differ. This needs to run once for tracks that predate fingerprinting."
-        icon="audio-waveform"
+        description="Identifies each track by how it sounds, so a track you already have is recognized when you upload it again, even if its tags differ."
         taskType="FingerprintBackfill"
+        activeLabel="Fingerprinting tracks"
         okLabel="fingerprinted"
-        skipHint="Skipped = the track is already fingerprinted (safe to re-run), or its audio file is missing from disk."
-        note="Runs in the background and is idempotent: already-fingerprinted tracks are skipped, so re-running is cheap. Expect roughly a second or two per track."
+        skipHint="Skipped tracks were already fingerprinted, or their file is missing."
         start={backfillFingerprints}
       />
     </section>
@@ -573,69 +537,65 @@
   <!-- ── Storage tab ─────────────────────────────────────────────────────────── -->
   {#if activeTab === 'storage'}
     <section class="tab-content narrow">
-      <div class="section-head">
-        <h2>Library storage</h2>
-        <div class="section-actions">
-          <button class="btn-ghost btn-sm" onclick={loadStorage} disabled={storageLoading}>
-            {#if storageLoading}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{:else}<i class="pxi pxi-refresh" aria-hidden="true"></i>{/if}Refresh
-          </button>
-        </div>
-      </div>
-
       {#if storageError}
         <div class="callout callout-error" role="alert">
           <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-          <div class="callout-body"><strong>Couldn't load storage statistics.</strong><span>{storageError}</span></div>
+          <div class="callout-body"><strong>Couldn't load storage.</strong></div>
         </div>
       {/if}
 
       {#if storageLoading}
-        <ul class="artists-list" aria-hidden="true">
-          {#each { length: 5 } as _}
-            <li class="artist-row skeleton">
+        <ul class="usage-list" aria-hidden="true">
+          {#each { length: 6 } as _}
+            <li class="usage-row skeleton">
               <span class="sk sk-name"></span>
-              <span class="sk sk-bar"></span>
               <span class="sk sk-meta"></span>
             </li>
           {/each}
         </ul>
       {:else if stats}
-        <dl class="storage-summary">
-          <div class="summary-item">
-            <dt>Library size</dt>
-            <dd class="summary-value mono">{stats.total_formatted}</dd>
+        <div class="section-head">
+          <div class="total">
+            <p class="total-figure">{stats.total_formatted}</p>
+            <p class="total-note">used by your library</p>
           </div>
-          <div class="summary-item">
-            <dt>Total bytes</dt>
-            <dd class="mono">{stats.total_bytes.toLocaleString()}</dd>
-          </div>
-          <div class="summary-item">
-            <dt>Artists</dt>
-            <dd class="mono">{stats.artists.length}</dd>
-          </div>
-        </dl>
+          <StatefulButton
+            label="Refresh"
+            variant="ghost"
+            size="sm"
+            action={fetchStorage}
+            onError={(m) => (storageError = m)}
+          />
+        </div>
 
-        {#if stats.artists.length === 0}
+        {#if ranked.length === 0}
           <div class="empty">
             <i class="pxi pxi-database" aria-hidden="true"></i>
-            <p class="empty-title">No storage data yet</p>
-            <p class="empty-hint">Download some tracks and their footprint will show up here.</p>
+            <p class="empty-title">Nothing stored yet</p>
+            <p class="empty-hint">Download some tracks and their size will show up here.</p>
           </div>
         {:else}
-          <ul class="artists-list">
-            {#each stats.artists as artist (artist.id)}
-              <li class="artist-row">
-                <span class="artist-name">{artist.name}</span>
-                <div class="bar-track" title="{artist.name}: {artist.percent.toFixed(1)}% ({formatBytes(artist.bytes)})">
-                  <div class="bar-fill" style="transform: scaleX({Math.max(artist.percent, 2) / 100})"></div>
+          <h2>Biggest artists</h2>
+          <ul class="usage-list">
+            {#each ranked.slice(0, shownArtists) as artist (artist.id)}
+              <li class="usage-row">
+                <span class="usage-name">{artist.name}</span>
+                <span class="usage-size">{formatBytes(artist.bytes)}<span class="usage-share">{artist.percent.toFixed(1)}%</span></span>
+                <div class="usage-bar" aria-hidden="true">
+                  <div
+                    class="usage-fill"
+                    style="transform: scaleX({Math.max(artist.bytes / biggest, 0.01)})"
+                    use:grow={Math.max(artist.bytes / biggest, 0.01)}
+                  ></div>
                 </div>
-                <span class="artist-meta mono">
-                  <span class="meta-pct">{artist.percent.toFixed(1)}%</span>
-                  <span class="meta-size">{formatBytes(artist.bytes)}</span>
-                </span>
               </li>
             {/each}
           </ul>
+          {#if ranked.length > shownArtists}
+            <div>
+              <button class="btn-ghost btn-sm" onclick={() => (shownArtists += 30)}>Show more</button>
+            </div>
+          {/if}
         {/if}
       {/if}
     </section>
@@ -644,18 +604,18 @@
   <!-- ── Sync tab ────────────────────────────────────────────────────────────── -->
   {#if activeTab === 'sync'}
     <section class="tab-content narrow">
-      <p class="lede">
-        Everything below is synchronized in a single pass on the global schedule configured here.
-        Subscribe artists and playlists from their own pages for the quickest path — or add a link manually below.
-      </p>
-
       <div class="section-head">
-        <h2>Global schedule</h2>
+        <h2>Automatic sync</h2>
         {#if settings}
           <div class="section-actions">
-            <button class="btn-ghost btn-sm" disabled={runningAll} onclick={handleRunAll}>
-              {#if runningAll}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Running…{:else}<i class="pxi pxi-play" aria-hidden="true"></i>Run now{/if}
-            </button>
+            {#if runAllNote}<span class="note" role="status">{runAllNote}</span>{/if}
+            <StatefulButton
+              label="Sync all now"
+              variant="ghost"
+              size="sm"
+              action={runAll}
+              onError={(m) => (settingsError = m)}
+            />
           </div>
         {/if}
       </div>
@@ -666,80 +626,120 @@
           <div class="callout-body"><span>{settingsError}</span></div>
         </div>
       {/if}
-      {#if runAllMsg}
-        <div class="callout callout-info" role="status">
-          <i class="pxi pxi-refresh" aria-hidden="true"></i>
-          <div class="callout-body"><span>{runAllMsg}</span></div>
-        </div>
-      {/if}
 
       {#if settingsLoading}
-        <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
+        <div class="rows" aria-hidden="true">
+          {#each { length: 3 } as _}
+            <div class="row"><span class="sk sk-label"></span><span class="sk sk-control"></span></div>
+          {/each}
+        </div>
       {:else if settings}
-        <form class="create-panel" onsubmit={handleSaveSettings}>
-          <div class="create-row">
-            <input
-              class="input mono"
-              type="text"
-              placeholder="Cron expression (6 fields incl. seconds, e.g. '0 0 3 * * *' for daily at 3am)"
-              bind:value={cronDraft}
-              disabled={savingSettings}
-              required
-            />
-            <label class="enabled-toggle">
-              <input type="checkbox" bind:checked={enabledDraft} disabled={savingSettings} />
-              Enabled
-            </label>
-            <button type="submit" class="btn-accent" disabled={savingSettings || !cronDraft.trim()}>
-              {#if savingSettings}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save{/if}
-            </button>
+        <form class="schedule" onsubmit={(e) => e.preventDefault()}>
+          <div class="rows">
+            <div class="row">
+              <label class="row-label" for="schedule-mode">Schedule</label>
+              <div class="control">
+                <select
+                  id="schedule-mode"
+                  class="select"
+                  value={mode}
+                  onchange={(e) => chooseMode(e.currentTarget.value as Mode)}
+                >
+                  {#each MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+                </select>
+              </div>
+            </div>
+
+            {#if mode === 'weekly'}
+              <div class="row" transition:slide={{ duration: duration(180) }}>
+                <label class="row-label" for="schedule-day">On</label>
+                <div class="control">
+                  <select id="schedule-day" class="select" bind:value={dayDraft} onchange={rebuild}>
+                    {#each WEEKDAYS as d (d.day)}<option value={d.day}>{d.label}</option>{/each}
+                  </select>
+                </div>
+              </div>
+            {/if}
+            {#if mode === 'daily' || mode === 'weekly'}
+              <div class="row" transition:slide={{ duration: duration(180) }}>
+                <label class="row-label" for="schedule-time">At</label>
+                <div class="control">
+                  <input id="schedule-time" class="time" type="time" bind:value={timeDraft} oninput={rebuild} required />
+                </div>
+              </div>
+            {/if}
+            {#if mode === 'hours'}
+              <div class="row" transition:slide={{ duration: duration(180) }}>
+                <label class="row-label" for="schedule-every">Every</label>
+                <div class="control">
+                  <select id="schedule-every" class="select" bind:value={everyDraft} onchange={rebuild}>
+                    {#each HOUR_STEPS as n (n)}<option value={n}>{n === 1 ? '1 hour' : `${n} hours`}</option>{/each}
+                  </select>
+                </div>
+              </div>
+            {/if}
+            {#if mode === 'custom'}
+              <div class="row" transition:slide={{ duration: duration(180) }}>
+                <label class="row-label" for="schedule-cron">Cron expression</label>
+                <div class="control stack">
+                  <input id="schedule-cron" class="mono" type="text" bind:value={cronDraft} spellcheck="false" autocomplete="off" required />
+                  <p class="hint">Seconds, minutes, hours, day, month, weekday. Runs in UTC.</p>
+                </div>
+              </div>
+            {/if}
+
+            <div class="row">
+              <span class="row-label">Last run</span>
+              <span class="value" title={whenFull(settings.last_run)}>{when(settings.last_run, 'Never')}</span>
+            </div>
+            <div class="row">
+              <span class="row-label">Next run</span>
+              <span class="value" title={settings.enabled ? whenFull(settings.next_run) : undefined}>{settings.enabled ? when(settings.next_run, 'Not scheduled') : 'Not scheduled'}</span>
+            </div>
           </div>
-          <dl class="schedule-data">
-            <div><dt>Last run</dt><dd class="mono">{formatDate(settings.last_run)}</dd></div>
-            <div><dt>Next run</dt><dd class="mono">{formatDate(settings.next_run)}</dd></div>
-          </dl>
+          <div class="form-actions">
+            <StatefulButton
+              label="Save"
+              variant="primary"
+              action={saveSchedule}
+              disabled={!scheduleValid}
+              onError={(m) => (settingsError = m)}
+              onSuccess={() => (settingsError = null)}
+            />
+          </div>
         </form>
       {/if}
 
-      <div class="section-head">
-        <h2>Add a link manually</h2>
+      <div class="section-head spaced">
+        <h2>Synced automatically{#if !syncLoading && schedules.length > 0}<span class="h-count">{schedules.length}</span>{/if}</h2>
       </div>
-      <form class="create-panel" onsubmit={handleCreate}>
-        <div class="field">
-          <i class="pxi pxi-download field-icon" aria-hidden="true"></i>
-          <input
-            class="field-input"
-            type="url"
-            placeholder="Artist or playlist URL (Spotify, SoundCloud, YouTube…)"
-            bind:value={newUrl}
-            disabled={creating}
-            required
-          />
-        </div>
-        <div class="create-row">
-          <input
-            class="input"
-            type="text"
-            placeholder="Label (optional)"
-            bind:value={newLabel}
-            disabled={creating}
-          />
-          <button type="submit" class="btn-accent" disabled={creating || !newUrl.trim()}>
-            {#if creating}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}<i class="pxi pxi-calendar" aria-hidden="true"></i>Add{/if}
-          </button>
-        </div>
 
-        {#if createError}
-          <p class="field-error">{createError}</p>
-        {/if}
+      <form class="add-link" onsubmit={handleCreate}>
+        <input
+          class="add-url"
+          type="url"
+          aria-label="Artist or playlist link"
+          placeholder="Artist or playlist link"
+          bind:value={newUrl}
+          disabled={creating}
+          required
+        />
+        <input
+          class="add-label"
+          type="text"
+          aria-label="Name (optional)"
+          placeholder="Name (optional)"
+          bind:value={newLabel}
+          disabled={creating}
+        />
+        <button type="submit" class="btn-secondary" disabled={creating || !newUrl.trim()}>
+          {#if creating}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}Add{/if}
+        </button>
       </form>
-
-      {#if triggerMsg}
-        <div class="callout callout-info" role="status">
-          <i class="pxi pxi-refresh" aria-hidden="true"></i>
-          <div class="callout-body"><span>{triggerMsg}</span></div>
-        </div>
+      {#if createError}
+        <p class="field-error">{createError}</p>
       {/if}
+
       {#if syncError}
         <div class="callout callout-error" role="alert">
           <i class="pxi pxi-square-alert" aria-hidden="true"></i>
@@ -747,60 +747,53 @@
         </div>
       {/if}
 
-      <div class="section-head">
-        <h2>Subscriptions{#if !syncLoading}<span class="h-count mono">{schedules.length}</span>{/if}</h2>
-      </div>
-
       {#if syncLoading}
-        <ul class="schedule-list" aria-hidden="true">
+        <ul class="subs" aria-hidden="true">
           {#each { length: 3 } as _}
-            <li class="schedule-row skeleton">
+            <li class="sub skeleton">
               <span class="sk sk-name"></span>
               <span class="sk sk-sub"></span>
             </li>
           {/each}
         </ul>
       {:else if schedules.length === 0}
-        <div class="empty">
-          <i class="pxi pxi-calendar" aria-hidden="true"></i>
-          <p class="empty-title">No subscriptions yet</p>
-          <p class="empty-hint">Subscribe an artist or playlist from its page, or add a link above.</p>
-        </div>
+        <p class="empty-line">Nothing is synced automatically yet. Use Automatic sync on an artist or playlist page, or add a link above.</p>
       {:else}
-        <ul class="schedule-list">
+        <ul class="subs">
           {#each schedules as schedule (schedule.id)}
-            <li class="schedule-row" class:paused={!schedule.enabled}>
-              <div class="schedule-top">
-                <div class="schedule-info">
-                  <span class="schedule-label">
-                    <span class="tag">{schedule.entity_type}</span>
-                    {schedule.label ?? schedule.url ?? schedule.playlist_url}
-                  </span>
-                  {#if schedule.label}
-                    <span class="schedule-url mono">{schedule.url ?? schedule.playlist_url}</span>
-                  {/if}
-                </div>
-                <span class="tag" class:tag-success={schedule.enabled}>
-                  {schedule.enabled ? 'Active' : 'Paused'}
-                </span>
+            <li class="sub" class:paused={!schedule.enabled} animate:flip={{ duration: duration(220) }} out:collapse>
+              <div class="sub-main">
+                <p class="sub-title">{schedule.label ?? schedule.url ?? schedule.playlist_url}</p>
+                <p class="sub-meta">
+                  <span class="part">{schedule.entity_type === 'artist' ? 'Artist' : 'Playlist'}</span>{#if !schedule.enabled}<span class="part paused-note">Paused</span>{/if}<span class="part" title={whenFull(schedule.last_run)}>{schedule.last_run ? `Last synced ${when(schedule.last_run, '')}` : 'Never synced'}</span>
+                </p>
+                {#if schedule.label}
+                  <p class="sub-url mono">{schedule.url ?? schedule.playlist_url}</p>
+                {/if}
               </div>
-              <dl class="schedule-data">
-                <div><dt>Last run</dt><dd class="mono">{formatDate(schedule.last_run)}</dd></div>
-              </dl>
-              <div class="schedule-actions">
-                <button class="btn-ghost btn-sm" onclick={() => toggleEnabled(schedule)}>
-                  {#if schedule.enabled}<i class="pxi pxi-pause" aria-hidden="true"></i>Pause{:else}<i class="pxi pxi-play" aria-hidden="true"></i>Resume{/if}
-                </button>
-                <button class="btn-accent btn-sm" disabled={triggeringId === schedule.id} onclick={() => handleTrigger(schedule.id)}>
-                  {#if triggeringId === schedule.id}
-                    <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Syncing
-                  {:else}
-                    <i class="pxi pxi-refresh" aria-hidden="true"></i>Sync now
-                  {/if}
-                </button>
-                <button class="btn-danger btn-sm" onclick={() => handleDelete(schedule.id)}>
-                  <i class="pxi pxi-trash" aria-hidden="true"></i>Remove
-                </button>
+              <div class="sub-actions">
+                <label class="switch-target">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    class="switch"
+                    checked={schedule.enabled}
+                    aria-label="Sync {schedule.label ?? schedule.url ?? 'this one'} automatically"
+                    onchange={(e) => toggleEnabled(schedule, e.currentTarget)}
+                  />
+                </label>
+                <StatefulButton
+                  label="Sync now"
+                  variant="ghost"
+                  size="sm"
+                  action={() => syncNow(schedule.id)}
+                  onError={(m) => (syncError = m)}
+                />
+                <button
+                  class="btn-ghost btn-sm icon-only"
+                  aria-label="Remove {schedule.label ?? schedule.url ?? 'subscription'}"
+                  onclick={() => handleDelete(schedule.id)}
+                ><i class="pxi pxi-trash" aria-hidden="true"></i></button>
               </div>
             </li>
           {/each}
@@ -811,28 +804,27 @@
 
   <!-- ── Providers tab ───────────────────────────────────────────────────────── -->
   {#if activeTab === 'providers'}
-    <section class="tab-content narrow">
-      <div class="section-head">
-        <h2>Connected accounts</h2>
-      </div>
-      <p class="lede">
-        Connect external accounts so downloads and metadata can use your own access.
-      </p>
-
-      <div class="provider-panel">
+    <section class="tab-content narrow providers">
+      <!-- SoundCloud -->
+      <div class="provider">
         <div class="provider-head">
-          <h3 class="provider-name">SoundCloud</h3>
-          {#if !scLoading}
-            <span class="tag" class:tag-success={scStatus?.connected}>
-              {scStatus?.connected ? 'Connected' : 'Not connected'}
-            </span>
+          <div class="provider-id">
+            <h2>SoundCloud</h2>
+            {#if scLoading}
+              <p class="state">Checking…</p>
+            {:else if scStatus?.connected}
+              <p class="state">Connected as <strong>{scStatus.username ?? 'unknown account'}</strong></p>
+            {:else}
+              <p class="state attention">Not connected</p>
+            {/if}
+          </div>
+          {#if scStatus?.connected}
+            <div class="provider-actions">
+              <StatefulButton label="Sync my likes" variant="ghost" action={handleSyncLikes} onError={(m) => (scError = m)} />
+              <StatefulButton label="Disconnect" variant="ghost" action={handleDisconnect} onError={(m) => (scError = m)} />
+            </div>
           {/if}
         </div>
-
-        <p class="provider-note">
-          Connecting unlocks SoundCloud downloadable originals, often FLAC, plus age and region gated
-          tracks. Availability is per track and depends on the uploader enabling downloads.
-        </p>
 
         {#if scError}
           <div class="callout callout-error" role="alert">
@@ -841,69 +833,60 @@
           </div>
         {/if}
         {#if scSuccess}
-          <div class="callout callout-success" role="status">
-            <i class="pxi pxi-check" aria-hidden="true"></i>
-            <div class="callout-body"><span>{scSuccess}</span></div>
-          </div>
+          <p class="note" role="status">{scSuccess}</p>
         {/if}
 
-        {#if scLoading}
-          <p class="provider-note provider-loading"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading…</p>
-        {:else if scStatus?.connected}
+        {#if !scLoading && !scStatus?.connected}
           <p class="provider-note">
-            Connected as <strong>{scStatus.username ?? 'unknown account'}</strong>
+            Downloads the original files uploaders allow, often FLAC, and age or region restricted tracks.
           </p>
-          <p class="provider-note">
-            Syncing your likes creates a playlist called SoundCloud Likes and downloads every liked
-            track that is not already in your library. It runs as a background task, so you can
-            follow it on the Tasks page.
-          </p>
-          <div class="provider-actions">
-            <button class="btn-accent" disabled={scPending} onclick={handleSyncLikes}>
-              {#if scPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Working{:else}<i class="pxi pxi-heart" aria-hidden="true"></i>Sync my likes{/if}
-            </button>
-            <button class="btn-danger" disabled={scPending} onclick={handleDisconnect}>
-              {#if scPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Disconnecting{:else}<i class="pxi pxi-unlink" aria-hidden="true"></i>Disconnect{/if}
-            </button>
-          </div>
-        {:else}
-          <form class="create-row" onsubmit={handleConnect}>
-            <input
-              class="input"
-              type="password"
-              placeholder="Paste your oauth_token cookie value"
-              bind:value={scToken}
-              disabled={scPending}
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button type="submit" class="btn-accent" disabled={scPending || !scToken.trim()}>
-              {#if scPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Connecting{:else}<i class="pxi pxi-link" aria-hidden="true"></i>Connect{/if}
-            </button>
+          <form class="rows" onsubmit={handleConnect}>
+            <div class="row">
+              <label class="row-label" for="sc-token">Token</label>
+              <div class="control stack">
+                <input
+                  id="sc-token"
+                  type="password"
+                  bind:value={scToken}
+                  disabled={scPending}
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <p class="hint">
+                  Copy the oauth_token cookie: log in to soundcloud.com, open your browser's developer
+                  tools, then Application (or Storage), Cookies.
+                </p>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary" disabled={scPending || !scToken.trim()}>
+                {#if scPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Connecting{:else}Connect{/if}
+              </button>
+            </div>
           </form>
-          <p class="provider-note">
-            Where to find it: log in to soundcloud.com, open your browser devtools, go to Application
-            or Storage, then Cookies, then soundcloud.com, and copy the value of the oauth_token
-            cookie.
-          </p>
         {/if}
       </div>
 
-      <div class="provider-panel">
+      <!-- Spotify -->
+      <div class="provider">
         <div class="provider-head">
-          <h3 class="provider-name">Spotify</h3>
-          {#if !spaLoading}
-            <span class="tag" class:tag-success={spaStatus?.connected}>
-              {spaStatus?.connected ? 'Connected' : 'Not connected'}
-            </span>
+          <div class="provider-id">
+            <h2>Spotify</h2>
+            {#if spaLoading}
+              <p class="state">Checking…</p>
+            {:else if spaStatus?.connected}
+              <p class="state">Connected as <strong>{spaStatus.username ?? 'your Spotify account'}</strong></p>
+            {:else}
+              <p class="state attention">Not connected</p>
+            {/if}
+          </div>
+          {#if spaStatus?.connected}
+            <div class="provider-actions">
+              <StatefulButton label="Sync my Liked Songs" variant="ghost" action={handleSpotifyAudioSyncLikes} onError={(m) => (spaError = m)} />
+              <StatefulButton label="Disconnect" variant="ghost" action={handleSpotifyAudioDisconnect} onError={(m) => (spaError = m)} />
+            </div>
           {/if}
         </div>
-
-        <p class="provider-note">
-          Requires Spotify Premium. Connecting authorizes one Spotify session used for everything:
-          downloading your Liked Songs directly from Spotify, and reading metadata. Connecting opens
-          a browser on the server to authorize (works on a localhost install).
-        </p>
 
         {#if spaError}
           <div class="callout callout-error" role="alert">
@@ -912,72 +895,64 @@
           </div>
         {/if}
         {#if spaSuccess}
-          <div class="callout callout-success" role="status">
-            <i class="pxi pxi-check" aria-hidden="true"></i>
-            <div class="callout-body"><span>{spaSuccess}</span></div>
-          </div>
+          <p class="note" role="status">{spaSuccess}</p>
         {/if}
 
-        {#if spaLoading}
-          <p class="provider-note provider-loading"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading…</p>
-        {:else if spaStatus?.connected}
+        {#if !spaLoading && !spaStatus?.connected}
           <p class="provider-note">
-            Connected as <strong>{spaStatus.username ?? 'your Spotify account'}</strong>
+            Needs Spotify Premium. Lets you download your Liked Songs and read track details from Spotify.
+            Connecting opens a browser on the server, so it only works on a localhost install.
           </p>
-          <p class="provider-note">
-            Syncing creates a Spotify Liked Songs playlist and downloads every liked track
-            not already in your library. It runs as a background task on the Tasks page.
-          </p>
-          <div class="provider-actions">
-            <button class="btn-accent" disabled={spaPending} onclick={handleSpotifyAudioSyncLikes}>
-              {#if spaPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Working{:else}<i class="pxi pxi-heart" aria-hidden="true"></i>Sync my Liked Songs{/if}
-            </button>
-            <button class="btn-danger" disabled={spaPending} onclick={handleSpotifyAudioDisconnect}>
-              {#if spaPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Disconnecting{:else}<i class="pxi pxi-unlink" aria-hidden="true"></i>Disconnect{/if}
-            </button>
-          </div>
-        {:else}
           {#if spaAuthorizing}
-            <p class="provider-note">
-              Approve in the Spotify tab, then paste the URL it redirects to (it starts with
-              <code>http://127.0.0.1:8898/login?code=</code>) here:
-            </p>
-            <form class="create-row" onsubmit={(e) => { e.preventDefault(); handleSpotifyAudioComplete(); }}>
-              <input
-                class="input"
-                type="text"
-                placeholder="http://127.0.0.1:8898/login?code=..."
-                bind:value={spaRedirectUrl}
-                disabled={spaPending}
-              />
-              <button type="submit" class="btn-accent" disabled={spaPending || !spaRedirectUrl.trim()}>
-                {#if spaPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Connecting{:else}<i class="pxi pxi-check" aria-hidden="true"></i>Complete connection{/if}
-              </button>
+            <form class="rows" onsubmit={(e) => { e.preventDefault(); handleSpotifyAudioComplete(); }}>
+              <div class="row">
+                <label class="row-label" for="spa-url">Redirect link</label>
+                <div class="control stack">
+                  <input
+                    id="spa-url"
+                    class="mono"
+                    type="text"
+                    placeholder="http://127.0.0.1:8898/login?code=..."
+                    bind:value={spaRedirectUrl}
+                    disabled={spaPending}
+                    spellcheck="false"
+                  />
+                  <p class="hint">Approve in the Spotify tab, then paste the address it ends up on.</p>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary" disabled={spaPending || !spaRedirectUrl.trim()}>
+                  {#if spaPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Connecting{:else}Finish connecting{/if}
+                </button>
+              </div>
             </form>
           {:else}
             <div class="provider-actions">
-              <button class="btn-accent" disabled={spaPending} onclick={handleSpotifyAudioConnect}>
-                {#if spaPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Opening{:else}<i class="pxi pxi-link" aria-hidden="true"></i>Connect Spotify{/if}
-              </button>
+              <StatefulButton label="Connect Spotify" variant="primary" action={handleSpotifyAudioConnect} onError={(m) => (spaError = m)} />
             </div>
           {/if}
         {/if}
       </div>
 
-      <div class="provider-panel">
+      <!-- Last.fm -->
+      <div class="provider">
         <div class="provider-head">
-          <h3 class="provider-name">Last.fm</h3>
-          {#if !lfmLoading}
-            <span class="tag" class:tag-success={lfmStatus?.connected}>
-              {lfmStatus?.connected ? 'Connected' : 'Not connected'}
-            </span>
+          <div class="provider-id">
+            <h2>Last.fm</h2>
+            {#if lfmLoading}
+              <p class="state">Checking…</p>
+            {:else if lfmStatus?.connected}
+              <p class="state">Connected as <strong>{lfmStatus.username ?? 'your account'}</strong></p>
+            {:else}
+              <p class="state attention">Not connected</p>
+            {/if}
+          </div>
+          {#if lfmStatus?.connected}
+            <div class="provider-actions">
+              <StatefulButton label="Disconnect" variant="ghost" action={handleLastfmDisconnect} onError={(m) => (lfmError = m)} />
+            </div>
           {/if}
         </div>
-
-        <p class="provider-note">
-          Scrobble what you play here to your Last.fm profile. Now-playing and completed plays are
-          reported automatically (a play counts after half the track, or 4 minutes).
-        </p>
 
         {#if lfmError}
           <div class="callout callout-error" role="alert">
@@ -986,65 +961,68 @@
           </div>
         {/if}
         {#if lfmSuccess}
-          <div class="callout callout-success" role="status">
-            <i class="pxi pxi-check" aria-hidden="true"></i>
-            <div class="callout-body"><span>{lfmSuccess}</span></div>
-          </div>
+          <p class="note" role="status">{lfmSuccess}</p>
         {/if}
 
-        {#if lfmLoading}
-          <p class="provider-note provider-loading"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading…</p>
-        {:else if lfmStatus?.connected}
-          <p class="provider-note">
-            Connected as <strong>{lfmStatus.username ?? 'your account'}</strong>
-          </p>
-          <label class="scrobble-toggle">
-            <input type="checkbox" checked={scrobbleOn} onchange={toggleScrobble} />
-            <span>Scrobble what I play</span>
-          </label>
-          <div class="provider-actions">
-            <button class="btn-danger" disabled={lfmPending} onclick={handleLastfmDisconnect}>
-              {#if lfmPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Disconnecting{:else}<i class="pxi pxi-unlink" aria-hidden="true"></i>Disconnect{/if}
-            </button>
+        {#if lfmStatus?.connected}
+          <div class="rows">
+            <label class="row switch-row">
+              <span class="row-label">Scrobble what I play</span>
+              <input type="checkbox" role="switch" class="switch" checked={scrobbleOn} onchange={toggleScrobble} />
+            </label>
           </div>
-        {:else if lfmStatus?.configured}
-          {#if lfmToken}
-            <p class="provider-note">
-              A Last.fm tab should have opened. If it didn't,
-              {#if lfmAuthUrl}<a href={lfmAuthUrl} target="_blank" rel="noopener noreferrer">open the authorization page</a>{:else}re-open it{/if}.
-              Click <strong>Allow access</strong> there, then finish here.
-            </p>
-            <div class="provider-actions">
-              <button class="btn-accent" disabled={lfmPending} onclick={handleLastfmComplete}>
-                {#if lfmPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Finishing{:else}<i class="pxi pxi-check" aria-hidden="true"></i>I've approved, finish{/if}
-              </button>
-              <button class="btn-ghost" disabled={lfmPending} onclick={clearPending}>Cancel</button>
-            </div>
-          {:else}
-            <div class="provider-actions">
-              <button class="btn-accent" disabled={lfmPending} onclick={handleLastfmConnect}>
-                {#if lfmPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Opening{:else}<i class="pxi pxi-link" aria-hidden="true"></i>Connect Last.fm{/if}
-              </button>
-            </div>
-          {/if}
-        {:else}
-          <form class="create-row" onsubmit={handleLastfmCredentials}>
-            <input class="input" type="text" placeholder="API key" bind:value={lfmKey} disabled={lfmPending} autocomplete="off" spellcheck="false" />
-            <input class="input" type="password" placeholder="Shared secret" bind:value={lfmSecret} disabled={lfmPending} autocomplete="off" spellcheck="false" />
-            <button type="submit" class="btn-accent" disabled={lfmPending || !lfmKey.trim() || !lfmSecret.trim()}>
-              {#if lfmPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving{:else}<i class="pxi pxi-link" aria-hidden="true"></i>Save{/if}
-            </button>
-          </form>
+        {:else if !lfmLoading}
           <p class="provider-note">
-            Create a free API account at
-            <a href="https://www.last.fm/api/account/create" target="_blank" rel="noopener noreferrer">last.fm/api/account/create</a>
-            to get an API key and shared secret.
+            Sends what you play to your Last.fm profile. A play counts after half the track, or 4 minutes.
           </p>
+          {#if lfmStatus?.configured}
+            {#if lfmToken}
+              <p class="provider-note">
+                A Last.fm tab should have opened. If it didn't,
+                {#if lfmAuthUrl}<a href={lfmAuthUrl} target="_blank" rel="noopener noreferrer">open the authorization page</a>{:else}connect again{/if}.
+                Click Allow access there, then finish here.
+              </p>
+              <div class="provider-actions">
+                <StatefulButton label="I've approved, finish" variant="primary" action={handleLastfmComplete} onError={(m) => (lfmError = m)} />
+                <button class="btn-ghost" onclick={clearPending}>Cancel</button>
+              </div>
+            {:else}
+              <div class="provider-actions">
+                <StatefulButton label="Connect Last.fm" variant="primary" action={handleLastfmConnect} onError={(m) => (lfmError = m)} />
+              </div>
+            {/if}
+          {:else}
+            <form class="rows" onsubmit={handleLastfmCredentials}>
+              <div class="row">
+                <label class="row-label" for="lfm-key">API key</label>
+                <div class="control">
+                  <input id="lfm-key" type="text" bind:value={lfmKey} disabled={lfmPending} autocomplete="off" spellcheck="false" />
+                </div>
+              </div>
+              <div class="row">
+                <label class="row-label" for="lfm-secret">Shared secret</label>
+                <div class="control stack">
+                  <input id="lfm-secret" type="password" bind:value={lfmSecret} disabled={lfmPending} autocomplete="off" spellcheck="false" />
+                  <p class="hint">
+                    Get both from a free API account at
+                    <a href="https://www.last.fm/api/account/create" target="_blank" rel="noopener noreferrer">last.fm/api/account/create</a>.
+                  </p>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary" disabled={lfmPending || !lfmKey.trim() || !lfmSecret.trim()}>
+                  {#if lfmPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving{:else}Save{/if}
+                </button>
+              </div>
+            </form>
+          {/if}
         {/if}
       </div>
     </section>
   {/if}
+  </div>
 </div>
+
 
 <style>
   .tools-page {
@@ -1056,31 +1034,13 @@
     gap: 24px;
   }
 
-  /* ── Header ──────────────────────────────────────────────────────────── */
   .page-header {
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
-    gap: 6px;
     margin: 0;
   }
   .page-header h1 {
     font-size: 32px;
     line-height: 1.05;
   }
-  .header-meta {
-    margin: 0;
-    font-size: 12px;
-    color: var(--muted-2);
-  }
-  .lede {
-    margin: 0;
-    max-width: 64ch;
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--muted);
-  }
-  .page-header .lede { margin-top: 6px; }
 
   .tabs { margin-bottom: 0; }
 
@@ -1090,7 +1050,7 @@
     gap: 16px;
     min-width: 0;
   }
-  .tab-content.narrow { max-width: 880px; }
+  .tab-content.narrow { max-width: 760px; }
 
   /* ── Section heads ───────────────────────────────────────────────────── */
   .section-head {
@@ -1100,387 +1060,340 @@
     gap: 16px;
     flex-wrap: wrap;
   }
-  .section-head + .lede { margin-top: -8px; }
+  .section-head.spaced { margin-top: 16px; }
+  .section-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
   h2 {
     display: flex;
     align-items: baseline;
     gap: 8px;
     margin: 0;
     font-size: 16px;
+    font-weight: 600;
     line-height: 1.35;
   }
   .h-count {
-    font-size: 12px;
-    font-weight: 400;
-    letter-spacing: 0;
-    color: var(--muted-2);
-  }
-  .tab-content > .section-head:not(:first-child) { margin-top: 12px; }
-
-  /* ── Sync: create form ───────────────────────────────────────────────── */
-  .create-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-  }
-  .field { position: relative; }
-  .field-icon {
-    position: absolute;
-    top: 50%;
-    left: 12px;
-    translate: 0 -50%;
-    font-size: 16px;
-    color: var(--muted-2);
-    pointer-events: none;
-    transition: color var(--motion-fast) var(--ease-out);
-  }
-  .field:focus-within .field-icon { color: var(--accent); }
-  .field-input { padding-left: 38px; }
-  .create-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .create-row .input { flex: 1; }
-  .seg {
-    display: inline-flex;
-    flex-shrink: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    overflow: hidden;
-  }
-  .seg-btn {
-    min-height: 36px;
-    padding: 0 14px;
-    border: 0;
-    background: transparent;
-    color: var(--muted-2);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    cursor: pointer;
-  }
-  .seg-btn + .seg-btn { border-left: 1px solid var(--border-strong); }
-  .seg-btn:hover:not(.active):not(:disabled) { background: var(--surface-2); color: var(--text-bright); }
-  .seg-btn.active { background: var(--accent-muted); color: var(--text-bright); }
-  .seg-btn:disabled { opacity: 0.45; cursor: default; }
-  .interval-group {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .interval-group input { width: 6.5rem; }
-  .unit {
     font-size: 14px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-2);
+  }
+  .note {
+    margin: 0;
+    font-size: 13px;
     color: var(--muted);
   }
+  .hint {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--muted-2);
+  }
+  .hint a,
+  .provider-note a { color: var(--accent); }
   .field-error {
     margin: 0;
     font-size: 13px;
     color: var(--error);
     overflow-wrap: anywhere;
   }
-
-  /* ── Status tags ─────────────────────────────────────────────────────── */
-  .tag {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-    min-height: 20px;
-    padding: 0 6px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-  .tag-success {
-    border-color: color-mix(in srgb, var(--success) 40%, transparent);
-    background: color-mix(in srgb, var(--success) 12%, transparent);
-    color: var(--success);
-  }
-
-  /* ── Storage ─────────────────────────────────────────────────────────── */
-  .storage-summary {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .empty-line {
     margin: 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+    padding: 16px 0;
+    font-size: 14px;
+    color: var(--muted);
   }
-  .summary-item {
+
+  /* ── Label + control rows ────────────────────────────────────────────── */
+  .rows {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-    padding: 14px 16px 14px 0;
+    border-top: 1px solid var(--border);
   }
-  .summary-item + .summary-item {
-    padding-left: 16px;
-    border-left: 1px solid var(--border-soft);
+  .row {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 24px;
+    min-height: 56px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-soft);
   }
-  dt {
-    font-size: 12px;
-    color: var(--muted-2);
-  }
-  dd {
-    margin: 0;
+  .row-label {
     font-size: 14px;
     color: var(--text);
-    overflow-wrap: anywhere;
   }
-  .summary-value {
-    font-size: 22px;
-    font-weight: 500;
-    line-height: 1.2;
+  .value {
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+  .control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .control.stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .control.stack input { max-width: 28rem; }
+  .control input[type='text'],
+  .control input[type='password'],
+  .control input[type='time'],
+  .select,
+  .add-link input {
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 14px;
+  }
+  .select {
+    width: auto;
+    min-width: 12rem;
+    max-width: 100%;
+  }
+  .control input[type='time'] { width: 9rem; }
+  .form-actions {
+    display: flex;
+    justify-content: flex-start;
+    padding-top: 12px;
+  }
+  .schedule { display: flex; flex-direction: column; }
+
+  /* ── Storage ─────────────────────────────────────────────────────────── */
+  .total {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .total-figure {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
     color: var(--text-bright);
   }
-
-  .artists-list {
+  .total-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted-2);
+  }
+  .usage-list {
     list-style: none;
     margin: 0;
     padding: 0;
     border-top: 1px solid var(--border);
   }
-  .artist-row {
+  .usage-row {
     display: grid;
-    grid-template-columns: minmax(8rem, 1.2fr) 2fr auto;
+    grid-template-columns: minmax(8rem, 1fr) minmax(6rem, 1.4fr) 9.5rem;
+    grid-template-areas: "name bar size";
     align-items: center;
     gap: 16px;
     min-height: 44px;
     padding: 8px 0;
     border-bottom: 1px solid var(--border-soft);
   }
-  .artist-name {
+  .usage-name {
+    grid-area: name;
     min-width: 0;
+    overflow: hidden;
     font-size: 14px;
-    color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
   }
-  .bar-track {
+  .usage-bar {
+    grid-area: bar;
     height: 4px;
-    background: var(--surface-2);
     overflow: hidden;
+    background: var(--surface-2);
   }
-  .bar-fill {
+  .usage-fill {
     width: 100%;
     height: 100%;
-    background: var(--live);
+    background: var(--muted-2);
     transform-origin: left;
     transition: transform var(--motion-normal) var(--ease-out);
   }
-  .artist-meta {
+  .usage-size {
+    grid-area: size;
     display: flex;
     align-items: baseline;
     justify-content: flex-end;
     gap: 12px;
-    font-size: 12px;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
   }
-  .meta-pct { color: var(--text); }
-  .meta-size {
-    min-width: 5.5rem;
+  .usage-share {
+    min-width: 3rem;
+    font-size: 13px;
     text-align: right;
     color: var(--muted-2);
   }
 
-  /* ── Sync: schedule rows ─────────────────────────────────────────────── */
-  .schedule-list {
+  /* ── Subscriptions ───────────────────────────────────────────────────── */
+  .add-link {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .subs {
     list-style: none;
     margin: 0;
     padding: 0;
     border-top: 1px solid var(--border);
   }
-  .schedule-row {
+  .sub {
     display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px 0;
-    border-bottom: 1px solid var(--border-soft);
-  }
-  .schedule-top {
-    display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-soft);
   }
-  .schedule-info {
+  .sub-main {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
   }
-  .schedule-label {
-    font-size: 15px;
+  .sub-main p { margin: 0; }
+  .sub-title {
+    overflow: hidden;
+    font-size: 14px;
     font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--text-bright);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .schedule-row.paused .schedule-label { color: var(--muted); }
-  .schedule-url {
-    font-size: 12px;
+  .sub.paused .sub-title { color: var(--muted); }
+  .sub-meta {
+    font-size: 13px;
     color: var(--muted-2);
+  }
+  .part + .part::before {
+    content: '·';
+    margin: 0 6px;
+  }
+  .paused-note { color: var(--warning); }
+  .sub-url {
     overflow: hidden;
+    font-size: 12px;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: var(--muted-2);
   }
-  .schedule-data {
+  .sub-actions {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px 28px;
-    margin: 0;
-  }
-  .schedule-data > div {
-    display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
-    min-width: 0;
+    flex-shrink: 0;
   }
-  .schedule-data dd { font-size: 12px; }
-  .schedule-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  .icon-only { padding: 0 8px; border-color: transparent; color: var(--muted); }
+
+  /* The label is the touch target; .switch itself is global. */
+  .switch-target {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    cursor: pointer;
   }
+  .switch-row { cursor: pointer; }
+  .switch-row .switch { justify-self: start; }
 
   /* ── Providers ───────────────────────────────────────────────────────── */
-  .provider-panel {
+  .providers { gap: 0; }
+  .provider {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 20px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
+    padding: 24px 0;
+    border-bottom: 1px solid var(--border-soft);
   }
+  .provider:first-child { padding-top: 0; }
+  .provider:last-child { border-bottom: 0; }
   .provider-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+    flex-wrap: wrap;
   }
-  .provider-name {
+  .provider-id {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .state {
     margin: 0;
-    font-size: 16px;
-    line-height: 1.35;
+    font-size: 14px;
+    color: var(--muted);
   }
+  .state strong {
+    font-weight: 500;
+    color: var(--text);
+  }
+  .state.attention { color: var(--warning); }
   .provider-note {
     margin: 0;
-    max-width: 68ch;
+    max-width: 64ch;
     font-size: 14px;
     line-height: 1.5;
     color: var(--muted);
   }
-  .provider-note strong {
-    font-weight: 600;
-    color: var(--text-bright);
-  }
-  .provider-note a { color: var(--accent); }
-  .provider-note a:hover { color: var(--accent-2); }
-  .provider-loading {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .provider-loading .pxi { font-size: 16px; color: var(--muted-2); }
   .provider-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
   }
-  .scrobble-toggle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 36px;
-    font-size: 14px;
-    color: var(--text);
-    cursor: pointer;
-  }
-  .scrobble-toggle input {
-    width: auto;
-    margin: 0;
-    cursor: pointer;
-  }
 
-  /* ── Skeletons ───────────────────────────────────────────────────────── */
-  .sk {
-    height: 10px;
-    border-radius: 2px;
-    background: var(--surface-2);
-    animation: sk-pulse 1.3s steps(4) infinite;
-  }
-  .sk-name { width: 60%; }
-  .sk-bar { width: 100%; height: 4px; }
-  .sk-meta { width: 4rem; justify-self: end; }
-  .schedule-row.skeleton { gap: 8px; }
-  .schedule-row.skeleton .sk-name { width: 40%; }
-  .schedule-row.skeleton .sk-sub { width: 25%; height: 8px; }
-  @keyframes sk-pulse {
-    50% { opacity: 0.45; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .sk { animation: none; }
-    .bar-fill { transition: none; }
-  }
+  /* ── Skeletons (the global .sk does the pulse) ───────────────────────── */
+  .sk-name { width: 40%; height: 12px; }
+  .sk-meta { width: 4rem; height: 12px; justify-self: end; }
+  .sk-label { width: 7rem; height: 12px; }
+  .sk-control { width: 12rem; height: 12px; }
+  .sk-sub { width: 25%; height: 10px; }
+  .usage-row.skeleton { display: flex; justify-content: space-between; }
+  .sub.skeleton { flex-direction: column; align-items: flex-start; gap: 8px; }
 
   /* ── Phones ──────────────────────────────────────────────────────────── */
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .page-header h1 { font-size: 28px; }
     .tab { flex-shrink: 0; }
-    .create-panel { padding: 12px; }
-    .create-row { flex-direction: column; align-items: stretch; }
-    .create-row .input { flex: 0 0 auto; width: 100%; }
-    .seg { align-self: stretch; }
-    .seg-btn { flex: 1; min-height: 44px; }
-    .interval-group input { width: 7rem; }
-    .provider-panel { padding: 16px; }
-    .provider-head, .schedule-top { flex-wrap: wrap; }
-    .schedule-top { gap: 8px; }
-    .schedule-info { flex: 1 1 12rem; }
-    .schedule-data { flex-direction: column; }
-    .schedule-data dt { min-width: 4.5rem; }
-    .schedule-actions > button { flex: 1 1 auto; }
-    .scrobble-toggle { min-height: 44px; }
-    .provider-note { overflow-wrap: anywhere; }
-    .storage-summary { grid-template-columns: 1fr 1fr; }
-    .summary-item:first-child {
-      grid-column: 1 / -1;
-      border-bottom: 1px solid var(--border-soft);
-    }
-    .summary-item:nth-child(2) { padding-left: 0; border-left: 0; }
-    .artist-row {
+    .row { grid-template-columns: 1fr; gap: 6px; padding: 12px 0; }
+    .control input[type='text'],
+    .control input[type='password'] { width: 100%; }
+    .control.stack input { max-width: none; }
+    .select { width: 100%; }
+    .add-link { grid-template-columns: 1fr; }
+    .add-link .btn-secondary { justify-self: start; }
+    .sub { flex-wrap: wrap; }
+    .sub-main { flex: 1 1 100%; }
+    .sub-actions { width: 100%; justify-content: space-between; }
+    .provider-actions > :global(button) { flex: 1 1 auto; }
+    .usage-row {
       grid-template-columns: minmax(0, 1fr) auto;
       grid-template-areas:
-        "name meta"
+        "name size"
         "bar bar";
-      row-gap: 8px;
+      gap: 8px 12px;
     }
-    .artist-name { grid-area: name; }
-    .bar-track, .sk-bar { grid-area: bar; }
-    .artist-meta, .sk-meta { grid-area: meta; }
-    .sk-name { grid-area: name; }
-  }
-  .enabled-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--text);
-    white-space: nowrap;
-    cursor: pointer;
+    .usage-share { display: none; }
+    .provider-note, .hint { overflow-wrap: anywhere; }
+    .total-figure { font-size: 24px; }
   }
 </style>

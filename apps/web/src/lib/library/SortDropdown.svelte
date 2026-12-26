@@ -42,7 +42,7 @@
     onclick={toggleDirection}
     aria-label={direction === 'asc' ? 'Sort ascending' : 'Sort descending'}
   >
-    <i class="pxi {direction === 'asc' ? 'pxi-arrow-up' : 'pxi-arrow-down'}" aria-hidden="true"></i>
+    <i class="pxi pxi-arrow-up dir" class:desc={direction === 'desc'} aria-hidden="true"></i>
   </button>
 </div>
 
@@ -106,8 +106,13 @@
     cursor: pointer;
     flex-shrink: 0;
   }
+  /* One arrow that turns over, so the change of order reads as the same control flipping. */
+  .dir { transition: transform var(--motion-fast) var(--ease-out); }
+  .dir.desc { transform: rotate(180deg); }
   .sort-direction-btn:hover { background: var(--surface-2); color: var(--text-bright); }
   .sort-direction-btn:active { background: var(--surface-2); border-color: var(--border-heavy); }
+
+  @media (prefers-reduced-motion: reduce) { .dir { transition: none; } }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .sort-controls { min-width: 0; max-width: 100%; }

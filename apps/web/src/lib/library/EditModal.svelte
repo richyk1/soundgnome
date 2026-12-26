@@ -44,8 +44,8 @@
   {#if lib.editState}
     <div class="dialog-header">
       <h3>
-        {lib.editState.type === 'track' ? 'Edit Track'
-          : lib.editState.type === 'album' ? 'Edit Album' : 'Edit Artist'}
+        {lib.editState.type === 'track' ? 'Edit track'
+          : lib.editState.type === 'album' ? 'Edit album' : 'Edit artist'}
       </h3>
       <button class="dialog-close" onclick={() => (lib.editState = null)} aria-label="Close"><i class="pxi pxi-close" aria-hidden="true"></i></button>
     </div>
@@ -66,13 +66,13 @@
             {#if lib.imageUploading}
               <i class="pxi pxi-loader pxi-spin upload-loader" aria-hidden="true"></i>
             {:else if lib.editState.item.cover}
-              <img src={lib.editState.item.cover} alt="cover" class="image-preview" />
+              <img src={lib.editState.item.cover} alt="" class="image-preview" />
               <span class="image-overlay">Change</span>
             {:else}
               <span class="upload-placeholder">
                 <i class="pxi pxi-upload" aria-hidden="true"></i>
                 <span>Upload image</span>
-                <span class="drop-hint">or drop here</span>
+                <span class="drop-hint">or drop it here</span>
               </span>
             {/if}
             <input
@@ -99,24 +99,22 @@
           class="btn-secondary btn-sm ai-clean-btn"
           onclick={() => lib.aiCleanTrack()}
           disabled={lib.aiCleaning}
-          title="Use AI to clean up the title and extract the real artists"
+          title="Tidy the title and work out the real artists"
         >
           {#if lib.aiCleaning}
-            <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Cleaning…
+            <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Cleaning up…
           {:else}
-            Clean title & artists with AI
+            Clean up title and artists
           {/if}
         </button>
         <label class="field-label">Album
           <input type="text" value={lib.trackDraft.album_title ?? ''}
-            oninput={(e) => { lib.trackDraft.album_title = (e.currentTarget as HTMLInputElement).value || undefined; }}
-            placeholder="Album" />
+            oninput={(e) => { lib.trackDraft.album_title = (e.currentTarget as HTMLInputElement).value || undefined; }} />
         </label>
         <div class="field-row">
           <label class="field-label half">Genre
             <input type="text" value={lib.trackDraft.genre ?? ''}
-              oninput={(e) => { lib.trackDraft.genre = (e.currentTarget as HTMLInputElement).value || undefined; }}
-              placeholder="Genre" />
+              oninput={(e) => { lib.trackDraft.genre = (e.currentTarget as HTMLInputElement).value || undefined; }} />
           </label>
           <label class="field-label half">Date
             <input type="text" value={lib.trackDraft.date ?? ''}
@@ -135,8 +133,7 @@
           </label>
           <label class="field-label third">Label
             <input type="text" value={lib.trackDraft.label ?? ''}
-              oninput={(e) => { lib.trackDraft.label = (e.currentTarget as HTMLInputElement).value || undefined; }}
-              placeholder="Label" />
+              oninput={(e) => { lib.trackDraft.label = (e.currentTarget as HTMLInputElement).value || undefined; }} />
           </label>
         </div>
         <ReferencesPanel
@@ -163,7 +160,7 @@
               {#if lib.imageUploading}
                 <i class="pxi pxi-loader pxi-spin upload-loader" aria-hidden="true"></i>
               {:else if lib.albumDraft.cover}
-                <img src={lib.albumDraft.cover} alt="cover" class="image-preview" />
+                <img src={lib.albumDraft.cover} alt="" class="image-preview" />
                 <span class="image-overlay">Change</span>
               {:else}
                 <span class="upload-placeholder">
@@ -194,10 +191,10 @@
                   class="btn-secondary btn-fetch-thumbnail"
                   onclick={() => lib.fetchThumbnailFromReferences()}
                   disabled={lib.imageUploading || lib.thumbnailFetching || lib.editState.item.references.length === 0}
-                  title="Fetch cover from this album's references (Spotify, SoundCloud, YouTube Music)"
+                  title="Use the cover from this album's Spotify, SoundCloud or YouTube Music link"
                 >
-                  {#if lib.thumbnailFetching}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{:else}<i class="pxi pxi-download" aria-hidden="true"></i>{/if}
-                  From references
+                  {#if lib.thumbnailFetching}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}
+                  Get from links
                 </button>
                 <button
                   type="button"
@@ -246,7 +243,7 @@
               {#if lib.imageUploading}
                 <i class="pxi pxi-loader pxi-spin upload-loader" aria-hidden="true"></i>
               {:else if lib.artistDraft.icon}
-                <img src={lib.artistDraft.icon} alt="artist" class="image-preview" />
+                <img src={lib.artistDraft.icon} alt="" class="image-preview" />
                 <span class="image-overlay">Change</span>
               {:else}
                 <span class="upload-placeholder">
@@ -277,10 +274,10 @@
                   class="btn-secondary btn-fetch-thumbnail"
                   onclick={() => lib.fetchThumbnailFromReferences()}
                   disabled={lib.imageUploading || lib.thumbnailFetching || lib.editState.item.references.length === 0}
-                  title="Fetch photo from this artist's references (Spotify, SoundCloud, YouTube Music)"
+                  title="Use the photo from this artist's Spotify, SoundCloud or YouTube Music link"
                 >
-                  {#if lib.thumbnailFetching}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{:else}<i class="pxi pxi-download" aria-hidden="true"></i>{/if}
-                  From references
+                  {#if lib.thumbnailFetching}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}
+                  Get from links
                 </button>
                 <button
                   type="button"
@@ -314,7 +311,6 @@
     {/if}
 
     <div class="dialog-footer">
-      <span class="kbd-hint"><kbd>Enter</kbd> to save · <kbd>Esc</kbd> to cancel</span>
       <button class="btn-cancel" onclick={() => (lib.editState = null)}>Cancel</button>
       <button class="btn-save" onclick={lib.saveEdit} disabled={lib.editSaving}>
         {#if lib.editSaving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}Save
@@ -351,11 +347,7 @@
     display: flex; align-items: center; gap: 8px;
     padding: 14px 24px 16px; border-top: 1px solid var(--border);
   }
-  .kbd-hint { margin-right: auto; font-size: 12px; color: var(--muted-2); }
-  .kbd-hint kbd {
-    padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px;
-    font-family: var(--font-mono); font-size: 11px; color: var(--muted);
-  }
+  .dialog-footer { justify-content: flex-end; }
 
   /* ── Image upload ─────────────────────────────────────────────────────── */
   .image-section { display: flex; flex-direction: column; gap: 8px; }
@@ -397,7 +389,7 @@
     pointer-events: none;
   }
   .upload-placeholder .pxi { font-size: 24px; color: var(--muted-2); margin-bottom: 2px; }
-  .drop-hint { font-size: 11px; color: var(--muted-2); }
+  .drop-hint { font-size: 12px; color: var(--muted-2); }
   .upload-loader { font-size: 24px; color: var(--live); }
 
   .file-input {
@@ -415,7 +407,6 @@
     .field-row { flex-wrap: wrap; }
     .field-label.half, .field-label.third { flex: 1 1 120px; min-width: 0; }
     .dialog-footer { flex-wrap: wrap; }
-    .kbd-hint { flex-basis: 100%; }
     .image-row { flex-wrap: wrap; }
     .url-field { flex-basis: 100%; }
     .url-input-row { flex-wrap: wrap; }

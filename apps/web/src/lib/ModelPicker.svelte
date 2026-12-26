@@ -57,15 +57,18 @@
     });
   }
 
-  function details(m: AiModelDto): string {
-    const parts: string[] = [];
-    if (m.input_price === 0 && m.output_price === 0) parts.push('Free');
-    else if (m.input_price !== null && m.output_price !== null) {
-      parts.push(`${modelPrice(m.input_price)} in, ${modelPrice(m.output_price)} out`);
+  function price(m: AiModelDto): string {
+    if (m.input_price === 0 && m.output_price === 0) return 'Free';
+    if (m.input_price !== null && m.output_price !== null) {
+      return `${modelPrice(m.input_price)} in, ${modelPrice(m.output_price)} out`;
     }
-    if (isLatest(m)) parts.push('moves to new versions automatically');
-    else if (m.created) parts.push(`added ${added(m)}`);
-    return parts.join(' · ');
+    return '';
+  }
+
+  /** How the model changes over time. */
+  function note(m: AiModelDto): string {
+    if (isLatest(m)) return 'updates automatically';
+    return m.created ? `added ${added(m)}` : '';
   }
 
   async function reveal(block: ScrollLogicalPosition = 'nearest') {
@@ -143,7 +146,7 @@
   {#if open}
     <!-- Keep focus in the field, so a press doesn't close the list first. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <ul id="model-options" role="listbox" aria-label="Models" bind:this={list} onmousedown={(e) => e.preventDefault()}>
+    <ul id="model-options" class="menu-pop" role="listbox" aria-label="Models" bind:this={list} onmousedown={(e) => e.preventDefault()}>
       {#each matches as m, i (m.id)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
@@ -153,12 +156,19 @@
           class:active={i === active}
           onclick={() => pick(m)}
         >
-          <span class="name">
-            {m.name ?? m.id}
-            {#if m.id === recommended}<span class="badge">Recommended</span>{/if}
+          <span class="main">
+            <span class="name">
+              {m.name ?? m.id}
+              {#if m.id === recommended}<span class="badge">Recommended</span>{/if}
+            </span>
+            {#if price(m)}<span class="price">{price(m)}</span>{/if}
           </span>
-          {#if m.name}<span class="id">{m.id}</span>{/if}
-          {#if details(m)}<span class="details">{details(m)}</span>{/if}
+          {#if m.name || note(m)}
+            <span class="extra">
+              {#if m.name}<span class="id">{m.id}</span>{/if}
+              {note(m)}
+            </span>
+          {/if}
         </li>
       {:else}
         <li class="empty" role="presentation">
@@ -184,15 +194,16 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     list-style: none;
-    border: 1px solid var(--border-strong);
+    transform-origin: top;
+    border: 1px solid var(--float-border);
     border-radius: var(--radius-control);
-    background: var(--surface);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.3);
+    background: var(--float);
+    box-shadow: var(--float-shadow);
   }
   li {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     padding: 8px 10px;
     border-radius: 4px;
     cursor: pointer;
@@ -203,9 +214,23 @@
   @media (hover: hover) {
     li:not(.empty):hover { background: var(--surface-2); }
   }
+  .main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 12px;
+  }
   .name { font-size: 14px; font-weight: 500; color: var(--text-bright); }
-  .badge { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--accent); }
-  .id { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
-  .details { font-size: 12px; color: var(--muted); }
+  .badge { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--muted); }
+  .price { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .extra {
+    overflow: hidden;
+    font-size: 12px;
+    color: var(--muted-2);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .id { margin-right: 8px; font-family: var(--font-mono); }
   .empty { cursor: default; font-size: 14px; color: var(--muted); }
 </style>

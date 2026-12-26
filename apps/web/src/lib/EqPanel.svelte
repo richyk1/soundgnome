@@ -16,10 +16,15 @@
   let {
     state = $bindable(),
     onUpdate,
+    normalize,
+    onNormalize,
   }: {
     state: EqState;
     /** Called after any change so the parent can push it to the graph + persist. */
     onUpdate: (s: EqState) => void;
+    /** Whether playback normalization (the same loudness for every track) is on. */
+    normalize: boolean;
+    onNormalize: (on: boolean) => void;
   } = $props();
 
   const graphicNames = Object.keys(GRAPHIC_PRESETS);
@@ -106,46 +111,49 @@
 </script>
 
 <fieldset class="eq" aria-label="Equalizer">
+  <label class="switch-row norm">
+    <input
+      class="switch"
+      type="checkbox"
+      role="switch"
+      checked={normalize}
+      onchange={(e) => onNormalize(e.currentTarget.checked)}
+    />
+    <span>Normalize volume</span>
+  </label>
+
   <div class="eq-head">
-    <button
-      class="filter-btn eq-toggle"
-      class:active={state.enabled}
-      onclick={toggle}
-      aria-pressed={state.enabled}
-    >
-      <span class="led" aria-hidden="true"></span>{state.enabled ? 'On' : 'Off'}
-    </button>
+    <label class="switch-row">
+      <input class="switch" type="checkbox" role="switch" checked={state.enabled} onchange={toggle} />
+      <span>Equalizer</span>
+    </label>
     <button class="filter-btn eq-reset" onclick={reset} title="Reset to flat">Reset</button>
   </div>
 
-  <!-- Preset keys: the manual curves, then calibrated device corrections. -->
-  <div class="eq-presets" role="group" aria-label="Preset">
-    <div class="filter-group" role="group" aria-label="Presets">
+  <!-- The manual curves, then calibrated device corrections. -->
+  <div class="filter-group eq-presets" role="group" aria-label="Preset">
+    <button
+      class="filter-btn"
+      class:active={state.preset === 'custom'}
+      aria-pressed={state.preset === 'custom'}
+      onclick={() => choosePreset('custom')}
+    >Custom</button>
+    {#each graphicNames as name}
       <button
         class="filter-btn"
-        class:active={state.preset === 'custom'}
-        aria-pressed={state.preset === 'custom'}
-        onclick={() => choosePreset('custom')}
-      >Custom</button>
-      {#each graphicNames as name}
-        <button
-          class="filter-btn"
-          class:active={state.preset === name}
-          aria-pressed={state.preset === name}
-          onclick={() => choosePreset(name)}
-        >{name}</button>
-      {/each}
-    </div>
-    <div class="filter-group" role="group" aria-label="Device correction">
-      {#each deviceNames as name}
-        <button
-          class="filter-btn"
-          class:active={state.preset === name}
-          aria-pressed={state.preset === name}
-          onclick={() => choosePreset(name)}
-        ><i class="pxi pxi-headphone" aria-hidden="true"></i>{name}</button>
-      {/each}
-    </div>
+        class:active={state.preset === name}
+        aria-pressed={state.preset === name}
+        onclick={() => choosePreset(name)}
+      >{name}</button>
+    {/each}
+    {#each deviceNames as name}
+      <button
+        class="filter-btn"
+        class:active={state.preset === name}
+        aria-pressed={state.preset === name}
+        onclick={() => choosePreset(name)}
+      >{name}</button>
+    {/each}
   </div>
 
   <!-- Live frequency response of the active EQ, on a hairline graph grid. -->
@@ -190,11 +198,8 @@
 
   {#if device}
     <div class="eq-device">
-      <i class="pxi pxi-headphone" aria-hidden="true"></i>
-      <div class="eq-device-text">
-        <strong>{state.preset}</strong>
-        <span>Calibrated correction curve. Choose Custom to shape it by hand.</span>
-      </div>
+      <strong>{state.preset}</strong>
+      <span>Correction curve for this model. Choose Custom to adjust the bands yourself.</span>
     </div>
   {:else}
     <div class="eq-bands" class:muted={!state.enabled}>
@@ -233,29 +238,31 @@
   }
   .eq :disabled { cursor: not-allowed; opacity: 0.65; }
 
-  /* ── Power + reset ───────────────────────────────────────────────────── */
+  /* ── Switches: normalize, equalizer on/off ───────────────────────────── */
+  .switch-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    color: var(--text);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .switch-row.norm {
+    min-height: 44px;
+    margin-bottom: -2px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
   .eq-head {
     display: flex;
     align-items: center;
     gap: 8px;
   }
   .eq-reset { margin-left: auto; }
-  /* A square LED: dark when off, violet when the EQ is on. */
-  .led {
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-    background: var(--muted-2);
-  }
-  .eq-toggle.active .led { background: var(--accent); }
 
   /* ── Preset keys ─────────────────────────────────────────────────────── */
-  .eq-presets {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .eq-presets .pxi { font-size: 16px; }
+  .eq-presets { gap: 6px; }
 
   /* ── Response graph ──────────────────────────────────────────────────── */
   .eq-graph { display: flex; flex-direction: column; gap: 4px; }
@@ -294,17 +301,22 @@
     vector-effect: non-scaling-stroke;
   }
   .eq-scale,
-  .eq-freq-axis span {
-    font-family: var(--font-mono);
-    font-size: 11px;
+  .eq-freq-axis span,
+  .db,
+  .freq,
+  .eq-preamp .val {
+    font-size: 12px;
     line-height: 1;
     font-variant-numeric: tabular-nums;
+  }
+  .eq-scale,
+  .eq-freq-axis span {
     color: var(--muted-2);
     pointer-events: none;
   }
   .eq-scale { position: absolute; right: 6px; }
   .eq-scale.top { top: 4px; }
-  .eq-scale.mid { top: calc(50% - 12px); }
+  .eq-scale.mid { top: calc(50% - 13px); }
   .eq-scale.bot { bottom: 4px; }
   .eq-freq-axis {
     position: relative;
@@ -327,22 +339,16 @@
   .eq-preamp .lbl {
     flex-shrink: 0;
     color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 13px;
   }
   .eq-preamp .val {
     flex-shrink: 0;
     width: 36px;
     color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
     text-align: right;
   }
-  /* Hairline track; the violet fill runs from 0 dB to the value; square cap. */
+  /* Hairline track; the accent fill runs from 0 dB to the value (a hard-stop
+     gradient); square cap. */
   .eq-preamp input {
     flex: 1;
     min-width: 0;
@@ -377,6 +383,7 @@
     border: 0;
     border-radius: 0;
     background: var(--accent);
+    transition: transform var(--motion-fast) var(--ease-out);
   }
   .eq-preamp input::-moz-range-thumb {
     width: 10px;
@@ -384,13 +391,16 @@
     border: 0;
     border-radius: 0;
     background: var(--accent);
+    transition: transform var(--motion-fast) var(--ease-out);
   }
+  .eq-preamp input:active::-webkit-slider-thumb { transform: scale(1.5); }
+  .eq-preamp input:active::-moz-range-thumb { transform: scale(1.5); }
   .eq-preamp input:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
-  /* ── Band faders on a hairline faceplate (±12 rails, 0 dB centre) ────── */
+  /* ── Band faders (±12 rails, 0 dB centre) ────────────────────────────── */
   .eq-bands {
     display: flex;
     justify-content: space-between;
@@ -423,13 +433,8 @@
     pointer-events: none;
   }
   .db,
-  .freq {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    line-height: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-  .db { min-height: 12px; color: var(--muted-2); }
+  .freq { line-height: 14px; }
+  .db { min-height: 14px; color: var(--muted-2); }
   .freq { color: var(--muted); }
   .slider {
     position: relative;
@@ -446,33 +451,20 @@
     outline-offset: 2px;
   }
 
-  /* ── Device-correction line ──────────────────────────────────────────── */
+  /* ── Device-correction note ──────────────────────────────────────────── */
   .eq-device {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-  }
-  .eq-device .pxi {
-    flex-shrink: 0;
-    font-size: 24px;
-    color: var(--accent);
-  }
-  .eq-device-text {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
   }
-  .eq-device-text strong {
+  .eq-device strong {
     font-size: 13px;
     font-weight: 600;
     color: var(--text-bright);
   }
-  .eq-device-text span {
-    font-size: 12px;
+  .eq-device span {
+    font-size: 13px;
     line-height: 1.45;
     color: var(--muted);
   }
@@ -485,6 +477,5 @@
 
   @media (forced-colors: active) {
     .eq-preamp input { -webkit-appearance: auto; appearance: auto; }
-    .led { border: 1px solid CanvasText; }
   }
 </style>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { slideIndicator } from './motion';
+
   interface NavigationItem {
     id: string;
     label: string;
@@ -14,20 +16,19 @@
   let { items }: { items: readonly NavigationItem[] } = $props();
 </script>
 
-<nav class="tab-bar" aria-label="Main navigation">
+<nav class="tab-bar" aria-label="Main navigation" use:slideIndicator={{ active: '.selected', pseudo: '::before' }}>
   {#each items as item (item.id)}
     <button
       type="button"
       class="tab-item"
       class:selected={item.selected}
-      aria-label={item.label}
-      title={item.label}
       aria-current={item.current ? 'page' : undefined}
       aria-expanded={item.expanded}
       aria-controls={item.controls}
       onclick={(event) => item.onSelect(event.currentTarget)}
     >
       <i class="pxi pxi-{item.icon}" aria-hidden="true"></i>
+      <span>{item.label}</span>
     </button>
   {/each}
 </nav>
@@ -39,23 +40,27 @@
     height: var(--nav-height);
   }
 
-  /* Icons only: the label is the button's accessible name and tooltip. */
   .tab-item {
     position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 2px;
     min-width: 0;
     padding: 0;
     border: 0;
     background: transparent;
     color: var(--muted-2);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
     cursor: pointer;
   }
   /* 24px keeps every icon pixel on whole device pixels at 2× and 3×. */
   .tab-item .pxi { font-size: 24px; }
 
-  /* Selection: a short violet bar riding the dock's top hairline. */
+  /* Selection: a short bar on the dock's top hairline that slides between tabs. */
   .tab-item::before {
     content: '';
     position: absolute;
@@ -65,11 +70,10 @@
     height: 2px;
     margin-left: -12px;
     background: var(--accent);
-    transform: scaleX(0);
-    transition: transform var(--motion-fast) var(--ease-out);
+    opacity: 0;
   }
   .tab-item.selected { color: var(--text-bright); }
-  .tab-item.selected::before { transform: scaleX(1); }
+  .tab-item.selected::before { opacity: 1; }
   .tab-item:active { color: var(--text); }
   .tab-item:focus-visible { outline-offset: -4px; }
 

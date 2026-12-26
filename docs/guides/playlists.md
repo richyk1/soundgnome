@@ -28,7 +28,7 @@ For each track in the playlist, Soundome runs the full download workflow:
 4. Enrich via MusicBrainz / Bandcamp / Spotify
 5. Download audio, tag, organise, persist
 
-Tracks that fail enrichment or download are saved to the database with `needs_validation = true` and can be reviewed in the **Validations** tab. They do not abort the rest of the sync.
+Tracks that fail enrichment or download are saved to the database with `needs_validation = true` and can be reviewed in **Review**. They do not abort the rest of the sync.
 
 ## Cancelling a sync
 
@@ -203,7 +203,7 @@ M3U8 files are not deleted automatically when a playlist is removed from Soundom
 → Re-trigger the sync manually or wait for the scheduled run. Soundome does not watch for changes in real time; it syncs when asked.
 
 **The M3U8 file is missing some tracks**
-→ Tracks with `needs_validation = true` are excluded from the export. Approve them in the Validations tab and then re-export.
+→ Tracks with `needs_validation = true` are excluded from the export. Approve them in Review and then re-export.
 
 **Player shows incorrect track order**
 → The order in the M3U8 reflects the order at the time of the last sync from the source. If the source playlist has been reordered since the last sync, re-trigger a sync and then re-export.

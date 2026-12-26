@@ -30,8 +30,9 @@
   import Waveform from './Waveform.svelte';
   import EqPanel from './EqPanel.svelte';
   import PixelCover from './PixelCover.svelte';
-  import ArtGlow from './ArtGlow.svelte';
-  import { pop } from './motion';
+  import { pop, duration as motionMs } from './motion';
+  import { fly, slide, type TransitionConfig } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
   import { haptic } from './haptics';
   import { Equalizer, loadEqState, saveEqState, type EqState } from './equalizer';
   import * as scrobbler from './scrobbler';
@@ -92,6 +93,15 @@
     return { destroy: () => node.remove() };
   }
 
+  /** The EQ popover grows out of its button instead of appearing. */
+  function grow(_node: Element): TransitionConfig {
+    return {
+      duration: motionMs(160),
+      easing: cubicOut,
+      css: (t) => `opacity: ${t}; transform: scale(${0.94 + 0.06 * t}) translateY(${(1 - t) * 6}px);`,
+    };
+  }
+
   /** Anchor the popover just above the EQ button, right-aligned, viewport-fixed. */
   function positionEq() {
     if (!eqBtnEl) return;
@@ -99,7 +109,9 @@
     const viewport = window.visualViewport;
     const right = Math.max(8, window.innerWidth - r.right);
     const bottom = window.innerHeight - Math.min(r.top, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight)) + 12;
-    eqStyle = `right:${right}px; bottom:${bottom}px;`;
+    // The popover grows from the button's centre, 12px below its bottom edge.
+    const originX = window.innerWidth - right - (r.left + r.width / 2);
+    eqStyle = `right:${right}px; bottom:${bottom}px; transform-origin: calc(100% - ${originX}px) calc(100% + 12px);`;
   }
 
   $effect(() => {
@@ -243,6 +255,12 @@
   let restoringId: number | null = null;
   let wantsPlayback = false;
   let destroyed = false;
+  // Waiting on data after play() was accepted (as opposed to simply playing).
+  let buffering = $state(false);
+  // Which way the queue just moved (1 next, -1 previous, 0 neither), so the
+  // outgoing title/cover leaves the way the track is heading.
+  let trackDir = $state(0);
+  let coverDir = $state(0);
 
   // Queue + transport — feature parity with offtop (shuffle, prev/next, repeat).
   let queue: PlayerTrack[] = $state(persisted?.queue ?? []);
@@ -450,7 +468,7 @@
   }
 
   /** Resolve a track's URL and start it. Shared by toggle, transport, and retry. */
-  async function playTrack(track: PlayerTrack) {
+  async function playTrack(track: PlayerTrack, dir = 0) {
     const el = audio;
     if (!el) return;
     const id = ++requestId;
@@ -458,6 +476,8 @@
     resumeOnLoad = false;
     pendingSeek = null;
     el.pause();
+    trackDir = coverDir = dir;
+    buffering = false;
     current = track;
     retriedCurrent = false;
     currentGainDb = 0;
@@ -637,11 +657,11 @@
   }
 
   /** Play the track at position `pos` within the current play order. */
-  function playAt(pos: number) {
+  function playAt(pos: number, dir = 0) {
     if (pos < 0 || pos >= order.length) return;
     orderPos = pos;
     qIndex = order[pos];
-    void playTrack(queue[qIndex]);
+    void playTrack(queue[qIndex], dir);
   }
 
   export async function toggle(track: PlayerTrack, q?: PlayerTrack[]) {
@@ -701,7 +721,7 @@
   function advance(dir: number): boolean {
     const p = stepTarget(dir);
     if (p === null) return false;
-    playAt(p);
+    playAt(p, dir);
     return true;
   }
 
@@ -1020,7 +1040,8 @@
     }
     haptic(e.currentTarget as Element);
     if (reduceMotion) {
-      playAt(target);
+      playAt(target, direction < 0 ? 1 : -1);
+      coverDir = 0; // the swipe already moved the cover
       swipeTransition = 'none';
       swipeX = 0;
       return;
@@ -1028,7 +1049,8 @@
     swipeTransition = `translate ${SWIPE_OUT_MS}ms var(--ease-out)`;
     swipeX = direction * width * 1.2;
     setTimeout(() => {
-      playAt(target);
+      playAt(target, direction < 0 ? 1 : -1);
+      coverDir = 0;
       // Jump to the far side unseen, then glide the new cover into place.
       swipeTransition = 'none';
       swipeX = -direction * width * 1.2;
@@ -1066,6 +1088,23 @@
   let barArt = $derived(coverBase);
   let npArt = $derived(coverBase ? coverAtSize(coverBase, 'large') : null);
   let coverSeed = $derived(current ? (current.coverSeed ?? `track:${current.id}`) : '');
+  // What the play button shows: playing (or about to), and whether to say it is still loading.
+  let showPause = $derived(!paused || resolvingId != null);
+  let loading = $derived(resolvingId != null || (buffering && !paused));
+  // A quick load just plays; the spinner only appears when it takes noticeable time.
+  let spinner = $state(false);
+  $effect(() => {
+    if (!loading) {
+      spinner = false;
+      return;
+    }
+    const id = setTimeout(() => (spinner = true), 250);
+    return () => clearTimeout(id);
+  });
+  let trackKey = $derived(current ? `${current.source}:${current.id}` : '');
+  let progress = $derived(total > 0 ? Math.min(1, currentTime / total) : 0);
+  let scrubbing = $state(false);
+  let npScrubbing = $state(false);
   /** Played/filled share of a native range, for its painted track fill. */
   function fillPct(value: number, max: number): number {
     return max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
@@ -1086,14 +1125,15 @@
 
 <!-- Inline player: fills the shell's bottom dock with a bound native <audio>
   element and custom controls in a three-column CSS grid. -->
-<div class="player" class:idle={!current} class:collapsed={!expanded}>
+<div class="player" class:collapsed={!expanded} class:is-playing={!paused}>
   <audio
     bind:this={audio}
     preload="metadata"
     loop={repeat === 'one'}
     onplay={syncAudioState}
-    onplaying={syncAudioState}
-    onpause={syncAudioState}
+    onplaying={() => { buffering = false; syncAudioState(); }}
+    onpause={() => { buffering = false; syncAudioState(); }}
+    onwaiting={() => (buffering = true)}
     ontimeupdate={syncAudioState}
     ondurationchange={syncAudioState}
     onseeked={syncAudioState}
@@ -1115,11 +1155,27 @@
         onclick={openNP}
       >
         <div class="player-thumb cover-wrap">
-          <PixelCover src={barArt} seed={coverSeed} loading="eager" />
+          {#key trackKey}
+            <div
+              class="cover-cell"
+              in:fly={{ x: coverDir * 14, duration: motionMs(200), easing: cubicOut }}
+              out:fly={{ x: coverDir * -14, duration: motionMs(200), easing: cubicOut }}
+            >
+              <PixelCover src={barArt} seed={coverSeed} loading="eager" />
+            </div>
+          {/key}
         </div>
-        <div class="player-info">
-          <span class="title">{displayTitle}</span>
-          <span class="artist">{displayArtist}</span>
+        <div class="player-info swap">
+          {#key trackKey}
+            <div
+              class="info-cell"
+              in:fly={{ x: trackDir * 12, duration: motionMs(200), easing: cubicOut }}
+              out:fly={{ x: trackDir * -12, duration: motionMs(200), easing: cubicOut }}
+            >
+              <span class="title" title={displayTitle}>{displayTitle}</span>
+              <span class="artist">{displayArtist}</span>
+            </div>
+          {/key}
         </div>
       </button>
       {#if currentLibTrack}
@@ -1132,18 +1188,22 @@
 
     <div class="pl-center">
       <div class="transport">
-        <button class="tbtn shuffle" class:on={shuffle} onclick={toggleShuffle} disabled={!canStep} title="Shuffle" aria-label="Shuffle" aria-pressed={shuffle}><i class="pxi pxi-shuffle" aria-hidden="true" use:pop={shuffle}></i></button>
+        <button class="tbtn sec shuffle" class:on={shuffle} onclick={toggleShuffle} disabled={!canStep} title="Shuffle" aria-label="Shuffle" aria-pressed={shuffle}><i class="pxi pxi-shuffle" aria-hidden="true" use:pop={shuffle}></i></button>
         <button class="tbtn previous" onclick={prev} disabled={!canStep} title="Previous" aria-label="Previous"><i class="pxi pxi-skip-back" aria-hidden="true"></i></button>
-        <button class="play" onclick={togglePlay} aria-label={paused ? 'Play' : 'Pause'}><i class="pxi {paused ? 'pxi-play' : 'pxi-pause'}" aria-hidden="true" use:pop={paused}></i></button>
+        <button class="play" onclick={togglePlay} aria-label={showPause ? 'Pause' : 'Play'} aria-busy={loading}>
+          <i class="pxi pxi-play ic" class:on={!showPause} aria-hidden="true"></i>
+          <i class="pxi pxi-pause ic" class:on={showPause && !spinner} aria-hidden="true"></i>
+          <i class="pxi pxi-loader ic" class:pxi-spin={spinner} class:on={spinner} aria-hidden="true"></i>
+        </button>
         <button class="tbtn" onclick={next} disabled={!canStep} title="Next" aria-label="Next"><i class="pxi pxi-skip-forward" aria-hidden="true"></i></button>
-        <button class="tbtn repeat" class:on={repeat !== 'off'} onclick={cycleRepeat} title={'Repeat: ' + repeat} aria-label="Repeat"><i class="pxi pxi-reload" aria-hidden="true" use:pop={repeat}></i>{#if repeat === 'one'}<span class="rep-one" aria-hidden="true">1</span>{/if}</button>
+        <button class="tbtn sec repeat" class:on={repeat !== 'off'} onclick={cycleRepeat} title={'Repeat: ' + repeat} aria-label="Repeat"><i class="pxi pxi-reload" aria-hidden="true" use:pop={repeat}></i>{#if repeat === 'one'}<span class="rep-one" aria-hidden="true">1</span>{/if}</button>
       </div>
 
-      <div class="progress-row">
+      <div class="progress-row" class:scrubbing>
         <span class="time">{formatTime(currentTime)}</span>
         {#if waveUrl || srcUrl}
           <div class="wave-slot" class:ready={waveReady}>
-            <Waveform waveformUrl={waveUrl} srcUrl={srcUrl} currentTime={currentTime} duration={total} onSeek={seekTo} bind:available={waveReady} />
+            <Waveform waveformUrl={waveUrl} srcUrl={srcUrl} currentTime={currentTime} duration={total} onSeek={seekTo} bind:available={waveReady} bind:dragging={scrubbing} />
           </div>
         {/if}
         {#if !waveReady}
@@ -1174,36 +1234,27 @@
               onclick={() => (eqOpen = false)}
               use:portal
             ></button>
-            <div class="eq-pop" style={eqStyle} use:portal>
-              <label class="norm-toggle">
-                <input
-                  type="checkbox"
-                  checked={normalizeEnabled}
-                  onchange={(e) => setNormalize(e.currentTarget.checked)}
-                />
-                <span>Normalize volume</span>
-              </label>
-              <EqPanel bind:state={eqState} onUpdate={handleEqUpdate} />
+            <div class="eq-pop" style={eqStyle} use:portal transition:grow>
+              <EqPanel bind:state={eqState} onUpdate={handleEqUpdate} normalize={normalizeEnabled} onNormalize={setNormalize} />
             </div>
           {/if}
         </div>
       {/if}
       {#if !nativeAudio}
         <button class="mute" onclick={() => (muted = !muted)} aria-label={muted ? 'Unmute' : 'Mute'}>
-          <i class="pxi {muted || volume === 0 ? 'pxi-volume-x' : volume < 0.5 ? 'pxi-volume-1' : 'pxi-volume-3'}" aria-hidden="true"></i>
+          <i class="pxi {muted || volume === 0 ? 'pxi-volume-x' : volume < 0.5 ? 'pxi-volume-1' : 'pxi-volume-3'}" aria-hidden="true" use:pop={muted}></i>
         </button>
       {/if}
       {#if nativeAudio}
         <span class="device-volume">Use device volume</span>
       {:else}
-        <input class="volume" type="range" min="0" max="1" step="0.01" bind:value={volume} style="--fill: {fillPct(volume, 1)}%" aria-label="Volume" />
+        <div class="vol" style="--fill: {fillPct(volume, 1)}%; --fill-n: {fillPct(volume, 1) / 100}">
+          <span class="vol-readout" aria-hidden="true">{Math.round(volume * 100)}</span>
+          <input class="volume" type="range" min="0" max="1" step="0.01" bind:value={volume} aria-label="Volume" />
+        </div>
       {/if}
     </div>
-  {:else}
-    <div class="pl-idle">
-      <i class="pxi pxi-music" aria-hidden="true"></i>
-      <span>Nothing playing</span>
-    </div>
+    <div class="mini-progress" aria-hidden="true"><span style="transform: scaleX({progress})"></span></div>
   {/if}
 </div>
 
@@ -1236,7 +1287,6 @@
     </div>
 
     <div class="np-stage">
-      <ArtGlow src={npArt} seed={coverSeed} />
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="np-art cover-wrap"
@@ -1248,13 +1298,37 @@
         onpointercancel={onArtPointerUp}
         ondragstart={(e) => e.preventDefault()}
       >
-        <PixelCover src={npArt} seed={coverSeed} loading="eager" />
+        {#key trackKey}
+          <div
+            class="cover-cell"
+            in:fly={{ x: coverDir * 36, duration: motionMs(220), easing: cubicOut }}
+            out:fly={{ x: coverDir * -36, duration: motionMs(220), easing: cubicOut }}
+          >
+            <PixelCover src={npArt} seed={coverSeed} loading="eager" />
+          </div>
+        {/key}
       </div>
     </div>
 
     <div class="np-meta">
-      <div class="np-title">{displayTitle}</div>
-      <div class="np-artist">{displayArtist}</div>
+      <div class="np-text swap">
+        {#key trackKey}
+          <div
+            class="info-cell"
+            in:fly={{ x: trackDir * 16, duration: motionMs(220), easing: cubicOut }}
+            out:fly={{ x: trackDir * -16, duration: motionMs(220), easing: cubicOut }}
+          >
+            <div class="np-title">{displayTitle}</div>
+            <div class="np-artist">{displayArtist}</div>
+          </div>
+        {/key}
+      </div>
+      {#if currentLibTrack}
+        <div class="np-rate">
+          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} aria-label="Like"><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
+          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} aria-label="Dislike"><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+        </div>
+      {/if}
     </div>
     {#if playbackError}
       <div class="callout callout-error playback-error" role="status">
@@ -1263,10 +1337,10 @@
       </div>
     {/if}
 
-    <div class="np-scrub">
+    <div class="np-scrub" class:scrubbing={npScrubbing}>
       {#if waveUrl || srcUrl}
         <div class="wave-slot" class:ready={waveReady}>
-          <Waveform waveformUrl={waveUrl} srcUrl={srcUrl} currentTime={currentTime} duration={total} onSeek={seekTo} bind:available={waveReady} />
+          <Waveform waveformUrl={waveUrl} srcUrl={srcUrl} currentTime={currentTime} duration={total} onSeek={seekTo} bind:available={waveReady} bind:dragging={npScrubbing} />
         </div>
       {/if}
       {#if !waveReady}
@@ -1276,42 +1350,34 @@
     </div>
 
     <div class="np-transport">
-      <button class="tbtn shuffle" class:on={shuffle} onclick={toggleShuffle} disabled={!canStep} aria-label="Shuffle"><i class="pxi pxi-shuffle" aria-hidden="true" use:pop={shuffle}></i></button>
+      <button class="tbtn sec shuffle" class:on={shuffle} onclick={toggleShuffle} disabled={!canStep} aria-label="Shuffle" aria-pressed={shuffle}><i class="pxi pxi-shuffle" aria-hidden="true" use:pop={shuffle}></i></button>
       <button class="tbtn" onclick={prev} disabled={!canStep} aria-label="Previous"><i class="pxi pxi-skip-back" aria-hidden="true"></i></button>
-      <button class="np-play" onclick={togglePlay} aria-label={paused ? 'Play' : 'Pause'}><i class="pxi {paused ? 'pxi-play' : 'pxi-pause'}" aria-hidden="true" use:pop={paused}></i></button>
+      <button class="np-play" onclick={togglePlay} aria-label={showPause ? 'Pause' : 'Play'} aria-busy={loading}>
+        <i class="pxi pxi-play ic" class:on={!showPause} aria-hidden="true"></i>
+        <i class="pxi pxi-pause ic" class:on={showPause && !spinner} aria-hidden="true"></i>
+        <i class="pxi pxi-loader ic" class:pxi-spin={spinner} class:on={spinner} aria-hidden="true"></i>
+      </button>
       <button class="tbtn" onclick={next} disabled={!canStep} aria-label="Next"><i class="pxi pxi-skip-forward" aria-hidden="true"></i></button>
-      <button class="tbtn repeat" class:on={repeat !== 'off'} onclick={cycleRepeat} aria-label="Repeat"><i class="pxi pxi-reload" aria-hidden="true" use:pop={repeat}></i>{#if repeat === 'one'}<span class="rep-one" aria-hidden="true">1</span>{/if}</button>
+      <button class="tbtn sec repeat" class:on={repeat !== 'off'} onclick={cycleRepeat} aria-label="Repeat"><i class="pxi pxi-reload" aria-hidden="true" use:pop={repeat}></i>{#if repeat === 'one'}<span class="rep-one" aria-hidden="true">1</span>{/if}</button>
     </div>
 
-    <div class="np-secondary">
-      {#if currentLibTrack}
-        <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} aria-label="Like"><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
-        <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} aria-label="Dislike"><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
-      {/if}
-      {#if !nativeAudio}
-        <button class="eq-btn" class:on={eqState.enabled} onclick={() => (eqOpen = !eqOpen)} aria-label="Equalizer" aria-expanded={eqOpen}><i class="pxi pxi-sliders-vertical" aria-hidden="true" use:pop={eqOpen}></i></button>
-      {/if}
-      {#if !nativeAudio}
-        <button class="mute" onclick={() => (muted = !muted)} aria-label={muted ? 'Unmute' : 'Mute'}><i class="pxi {muted || volume === 0 ? 'pxi-volume-x' : volume < 0.5 ? 'pxi-volume-1' : 'pxi-volume-3'}" aria-hidden="true"></i></button>
-      {/if}
-    </div>
     {#if nativeAudio}
-      <p class="device-volume">Use your device's volume buttons or Control Center.</p>
+      <p class="device-volume">Use your device's volume buttons.</p>
     {:else}
-      <input class="volume np-vol" type="range" min="0" max="1" step="0.01" bind:value={volume} style="--fill: {fillPct(volume, 1)}%" aria-label="Volume" />
+      <div class="np-secondary">
+        <button class="mute" onclick={() => (muted = !muted)} aria-label={muted ? 'Unmute' : 'Mute'}><i class="pxi {muted || volume === 0 ? 'pxi-volume-x' : volume < 0.5 ? 'pxi-volume-1' : 'pxi-volume-3'}" aria-hidden="true" use:pop={muted}></i></button>
+        <input class="volume np-vol" type="range" min="0" max="1" step="0.01" bind:value={volume} style="--fill: {fillPct(volume, 1)}%" aria-label="Volume" />
+        <button class="eq-btn" class:on={eqState.enabled} onclick={() => (eqOpen = !eqOpen)} aria-label="Equalizer" aria-expanded={eqOpen}><i class="pxi pxi-sliders-vertical" aria-hidden="true" use:pop={eqOpen}></i></button>
+      </div>
     {/if}
 
     {#if eqOpen && expanded && !nativeAudio}
-      <div class="np-eq">
-        <label class="norm-toggle">
-          <input
-            type="checkbox"
-            checked={normalizeEnabled}
-            onchange={(e) => setNormalize(e.currentTarget.checked)}
-          />
-          <span>Normalize volume</span>
-        </label>
-        <EqPanel bind:state={eqState} onUpdate={handleEqUpdate} />
+      <div
+        class="np-eq"
+        transition:slide={{ duration: motionMs(220), easing: cubicOut }}
+        onintroend={(e) => e.currentTarget.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' })}
+      >
+        <EqPanel bind:state={eqState} onUpdate={handleEqUpdate} normalize={normalizeEnabled} onNormalize={setNormalize} />
       </div>
     {/if}
   </div>
@@ -1320,25 +1386,29 @@
 <style>
   /* Fills the shell's bottom dock; App.svelte owns its ground and top hairline. */
   .player {
+    position: relative;
     width: 100%;
     height: 100%;
+    /* The dock grows under the bar when a track loads; keeping the full height
+       here makes the controls slide up with it instead of being squeezed. */
+    min-height: var(--mini-player-height);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(320px, min(560px, 44vw)) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(320px, min(520px, 44vw)) minmax(0, 1fr);
     align-items: center;
     gap: 24px;
     padding: 0 24px;
   }
-  .player.idle { display: flex; align-items: center; justify-content: center; }
 
-  .pl-idle {
+  /* Old and new track details share one cell while they hand over, so the
+     layout never moves. */
+  .swap { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .info-cell {
+    grid-area: 1 / 1;
     display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--muted-2);
-    font-size: 13px;
-    font-weight: 500;
+    flex-direction: column;
+    min-width: 0;
   }
-  .pl-idle .pxi { font-size: 16px; }
+  .cover-cell { position: absolute; inset: 0; }
 
   /* ── Left: track identity ────────────────────────────────────────────── */
   .pl-left {
@@ -1351,6 +1421,8 @@
     display: flex;
     align-items: center;
     gap: 12px;
+    flex: 1 1 0;
+    max-width: 256px;
     min-width: 0;
     padding: 0;
     border: 0;
@@ -1365,10 +1437,11 @@
     flex-shrink: 0;
     border-radius: var(--radius-chip);
   }
-  .player-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .player-info { flex: 1; min-width: 0; }
+  .info-cell { gap: 2px; }
   .title {
     font-size: 14px;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1.35;
     color: var(--text-bright);
     white-space: nowrap;
@@ -1389,7 +1462,10 @@
     gap: 2px;
     flex-shrink: 0;
   }
-  .pl-rate .btn-rate { width: 32px; height: 32px; }
+  .pl-rate .btn-rate { width: 32px; height: 32px; color: var(--muted-2); }
+  .pl-rate .btn-rate:hover { color: var(--text-bright); }
+  .pl-rate .btn-rate.active-like { color: var(--accent); }
+  .pl-rate .btn-rate.active-dislike { color: var(--text-bright); }
 
   /* ── Center: transport (40px) over progress (28px) ───────────────────── */
   .pl-center {
@@ -1412,35 +1488,52 @@
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
-    color: var(--muted);
+    color: var(--text);
     cursor: pointer;
   }
   .tbtn .pxi { font-size: 24px; }
   .tbtn:hover:not(:disabled) { color: var(--text-bright); background: var(--surface-2); }
   .tbtn:disabled { color: var(--text-disabled); cursor: default; }
+  /* Shuffle and repeat stay quiet until they are on. */
+  .tbtn.sec { width: 36px; height: 36px; color: var(--muted-2); }
+  .tbtn.sec:hover:not(:disabled) { color: var(--text-bright); }
   .tbtn.on, .tbtn.on:hover:not(:disabled) { color: var(--accent); }
-  /* Repeat-one: a tiny mono key cap on the repeat glyph's corner. */
+  /* A toggled-on key also carries a small mark, so it never relies on colour alone. */
+  .tbtn.sec::after,
+  .eq-btn::after {
+    content: '';
+    position: absolute;
+    left: calc(50% - 2px);
+    bottom: 3px;
+    width: 4px;
+    height: 4px;
+    background: currentColor;
+    scale: 0;
+    transition: scale var(--motion-fast) var(--ease-out);
+  }
+  .tbtn.sec.on::after,
+  .eq-btn.on::after { scale: 1; }
+  /* Repeat-one: a small count on the repeat glyph's corner. */
   .rep-one {
     position: absolute;
     top: 4px;
     right: 4px;
-    padding: 0 2px;
+    padding: 0 3px;
     background: var(--accent);
     color: var(--on-accent);
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
-    line-height: 11px;
+    line-height: 12px;
     font-variant-numeric: tabular-nums;
     pointer-events: none;
   }
 
-  /* Play/pause: the ink key. */
+  /* Play/pause: the ink key. Its glyphs share one cell and swap by fading and
+     scaling, so the key itself never changes size. */
   .play,
   .np-play {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display: inline-grid;
+    place-items: center;
     flex-shrink: 0;
     padding: 0;
     border: 0;
@@ -1454,6 +1547,13 @@
     border-radius: var(--radius-control);
   }
   .play .pxi, .np-play .pxi { font-size: 24px; }
+  .ic {
+    grid-area: 1 / 1;
+    opacity: 0;
+    scale: 0.5;
+    transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out);
+  }
+  .ic.on { opacity: 1; scale: 1; }
   .play:hover, .np-play:hover { background: color-mix(in srgb, var(--text-bright) 86%, var(--bg)); }
   .play:active, .np-play:active { background: color-mix(in srgb, var(--text-bright) 78%, var(--bg)); }
 
@@ -1468,13 +1568,16 @@
     flex-shrink: 0;
     min-width: 40px;
     color: var(--muted-2);
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     text-align: right;
+    transition: color var(--motion-fast) var(--ease-out);
   }
   .time.dur { text-align: left; }
+  /* While dragging the position, the elapsed time is the thing to read. */
+  .progress-row.scrubbing .time:not(.dur),
+  .progress-row:has(.range:active) .time:not(.dur) { color: var(--text-bright); }
   .wave-slot {
     flex: 1;
     min-width: 0;
@@ -1494,6 +1597,7 @@
   .eq-wrap { position: relative; display: flex; align-items: center; }
   .eq-btn,
   .mute {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1503,14 +1607,30 @@
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
-    color: var(--muted);
+    color: var(--muted-2);
     cursor: pointer;
   }
   .eq-btn .pxi, .mute .pxi { font-size: 16px; }
   .eq-btn:hover, .mute:hover { color: var(--text-bright); background: var(--surface-2); }
   .eq-btn.on, .eq-btn.on:hover { color: var(--accent); }
-  .pl-right .volume { margin-left: 6px; }
   .device-volume { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+  /* The volume reads out above its thumb while it is being moved. */
+  .vol { position: relative; display: flex; align-items: center; margin-left: 6px; }
+  .vol-readout {
+    position: absolute;
+    left: calc(5px + (100% - 10px) * var(--fill-n, 0));
+    bottom: calc(100% - 4px);
+    color: var(--text-bright);
+    font-size: 12px;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    translate: -50% 4px;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--ease-out), translate var(--motion-fast) var(--ease-out);
+  }
+  .vol:has(.volume:active, .volume:focus-visible) .vol-readout { opacity: 1; translate: -50% 0; }
 
   /* Portalled to <body>, so positioned via viewport-fixed inline coords that
      escape the dock's stacking. A floating layer: float ground and shadow. */
@@ -1537,28 +1657,10 @@
     color: var(--text);
     box-shadow: var(--float-shadow);
   }
-  .norm-toggle {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 44px;
-    margin-bottom: 12px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--border);
-    color: var(--text);
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .norm-toggle input {
-    flex-shrink: 0;
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--accent);
-  }
 
   /* Native range inputs (seek + volume): a hairline track, a painted fill
-     (live for playback, neutral for volume), and a small square thumb. */
+     (live for playback, neutral for volume), and a small square thumb that
+     grows while it is held. */
   .range,
   .volume {
     --fill-color: var(--live);
@@ -1597,6 +1699,7 @@
     border: 0;
     border-radius: 0;
     background: var(--fill-color);
+    transition: transform var(--motion-fast) var(--ease-out);
   }
   .range::-moz-range-thumb,
   .volume::-moz-range-thumb {
@@ -1605,38 +1708,63 @@
     border: 0;
     border-radius: 0;
     background: var(--fill-color);
+    transition: transform var(--motion-fast) var(--ease-out);
   }
+  .range:active::-webkit-slider-thumb,
+  .volume:active::-webkit-slider-thumb { transform: scale(1.5); }
+  .range:active::-moz-range-thumb,
+  .volume:active::-moz-range-thumb { transform: scale(1.5); }
   .range:focus-visible,
   .volume:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
+  /* The mini card's thin progress line only exists on phones. */
+  .mini-progress { display: none; }
+
   /* ── Phones: a 64px floating card above the tabs ──────────────────────── */
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .player {
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 8px;
+      min-height: 0;
       padding: 0 8px 0 12px;
       border: 1px solid var(--float-border);
       border-radius: var(--radius-card);
       background: var(--float);
       box-shadow: var(--float-shadow);
+      overflow: clip;
     }
     .pl-center { display: flex; width: auto; }
     .transport { gap: 0; }
-    .pl-identity { gap: 12px; width: 100%; min-height: 44px; cursor: pointer; }
-    .player-info { flex: 1; }
+    .pl-identity { gap: 12px; width: 100%; max-width: none; min-height: 44px; cursor: pointer; }
     .progress-row, .pl-right, .pl-rate { display: none; }
     .player .shuffle, .player .repeat, .player .previous { display: none; }
     .player-thumb { width: 40px; }
     .player .tbtn { width: 44px; height: 44px; }
     .player .play { width: 44px; height: 44px; background: transparent; color: var(--text-bright); }
     .player .play:hover, .player .play:active { background: var(--surface-2); }
+    .mini-progress {
+      display: block;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+    }
+    .mini-progress span {
+      display: block;
+      height: 100%;
+      background: var(--muted-2);
+      transform-origin: left;
+      transition: transform var(--motion-normal) linear;
+    }
+    .player.is-playing .mini-progress span { background: var(--live); }
 
     /* Named only while opening or closing, so page transitions leave them alone:
        the card becomes the sheet, the thumbnail becomes the big cover. */
-    :global(:root.np-morph) .player.collapsed:not(.idle) { view-transition-name: np-surface; }
+    :global(:root.np-morph) .player.collapsed { view-transition-name: np-surface; }
     :global(:root.np-morph) .player.collapsed .player-thumb { view-transition-name: np-cover; }
     :global(:root.np-morph) .np.open { view-transition-name: np-surface; }
     :global(:root.np-morph) .np.open .np-art { view-transition-name: np-cover; }
@@ -1677,20 +1805,6 @@
     touch-action: none;
     cursor: grab;
   }
-  /* By day the art halo rises past the sheet's top edge; fade it into the page
-     colour (which the white status bar also uses) instead of cutting it off. */
-  :global([data-theme='light']) .np-head::before,
-  :global([data-theme='github-legacy']) .np-head::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    top: calc(-1 * (var(--safe-top) + 4px));
-    bottom: -12px;
-    left: calc(-1 * (var(--space-page) + var(--safe-left)));
-    right: calc(-1 * (var(--space-page) + var(--safe-right)));
-    background: linear-gradient(var(--bg) 20%, transparent);
-    pointer-events: none;
-  }
   .np-grabber { width: 36px; height: 4px; background: var(--border-heavy); }
   .np-close {
     position: absolute;
@@ -1710,24 +1824,15 @@
   }
   .np-close .pxi { font-size: 24px; }
   .np-close:hover { color: var(--text-bright); background: var(--surface-2); }
-  /* The art sits on its own glow; everything after the stage stacks above it. */
   .np-stage {
-    /* The art takes whatever height the controls leave, so the sheet never needs to scroll. */
-    --np-art-size: min(100%, 360px, calc(var(--app-height, 100dvh) - 440px));
-    /* The glow rises from the cover: larger than it and centered a little above. */
-    --glow-size: calc(var(--np-art-size) * 1.55);
-    --glow-y: 44%;
-    position: relative;
-    z-index: 0;
+    /* The cover takes whatever height the controls leave, so the sheet never needs to scroll. */
+    --np-art-size: min(100%, 420px, calc(var(--app-height, 100dvh) - 440px - var(--safe-top) - var(--safe-bottom)));
     display: flex;
     justify-content: center;
     width: 100%;
     margin-top: 16px;
   }
-  .np-stage ~ * { position: relative; z-index: 1; }
   .np-art {
-    position: relative;
-    z-index: 1;
     width: var(--np-art-size);
     border-radius: var(--radius-card);
     /* Horizontal drags change track; vertical ones stay with the page. */
@@ -1740,7 +1845,15 @@
   @media (prefers-reduced-motion: reduce) {
     .np-art { transition: none; }
   }
-  .np-meta { width: 100%; margin-top: 24px; text-align: center; }
+  .np-meta {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    margin-top: 28px;
+  }
+  /* Room for a two-line title, so a longer one never pushes the controls down. */
+  .np-text { flex: 1; min-width: 0; min-height: 80px; }
   .np-title {
     font-family: var(--font-display);
     font-size: 22px;
@@ -1753,10 +1866,25 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    overflow-wrap: anywhere;
   }
-  .np-artist { margin-top: 4px; color: var(--muted); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+  .np-artist {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .np-rate { display: flex; flex-shrink: 0; margin-right: -10px; }
+  .np-rate .btn-rate { width: 44px; height: 44px; color: var(--muted-2); }
+  .np-rate .btn-rate:hover { color: var(--text-bright); }
+  .np-rate .btn-rate.active-like { color: var(--accent); }
+  .np-rate .btn-rate.active-dislike { color: var(--text-bright); }
+  .np-rate .pxi { font-size: 24px; }
   .playback-error { width: 100%; margin-top: 16px; }
-  .np-scrub { width: 100%; margin-top: 20px; }
+  .np-scrub { width: 100%; margin-top: 12px; }
   .np-scrub .wave-slot { width: 100%; height: 48px; }
   .np-scrub .range { display: block; width: 100%; height: 44px; }
   .np-times {
@@ -1764,10 +1892,12 @@
     justify-content: space-between;
     margin-top: 4px;
     color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
+  .np-times span:first-child { transition: color var(--motion-fast) var(--ease-out); }
+  .np-scrub.scrubbing .np-times span:first-child,
+  .np-scrub:has(.range:active) .np-times span:first-child { color: var(--text-bright); }
   .np-transport {
     display: flex;
     align-items: center;
@@ -1777,6 +1907,7 @@
     margin-top: 20px;
   }
   .np-transport .tbtn { width: 48px; height: 48px; color: var(--text); }
+  .np-transport .tbtn.sec { color: var(--muted-2); }
   .np-transport .tbtn:disabled { color: var(--text-disabled); }
   .np-transport .tbtn.on { color: var(--accent); }
   .np-play {
@@ -1784,20 +1915,19 @@
     height: 64px;
     border-radius: var(--radius-card);
   }
+  /* Mute, volume and equalizer share one quiet row. */
   .np-secondary {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: center;
     gap: 8px;
-    margin-top: 16px;
+    width: 100%;
+    margin-top: 20px;
   }
   .np-secondary .pxi { font-size: 24px; }
-  .np-secondary .btn-rate,
   .np-secondary .eq-btn,
-  .np-secondary .mute { width: 48px; height: 48px; }
-  .np-vol { width: min(100%, 320px); height: 44px; margin-top: 8px; }
-  .np .device-volume { margin: 8px 0 0; text-align: center; }
+  .np-secondary .mute { width: 44px; height: 44px; flex-shrink: 0; }
+  .np-vol { flex: 1; width: auto; min-width: 0; height: 44px; }
+  .np .device-volume { margin: 16px 0 0; text-align: center; }
   .np-eq { width: 100%; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {

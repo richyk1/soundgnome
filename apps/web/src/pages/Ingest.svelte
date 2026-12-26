@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { fly, slide } from 'svelte/transition';
   import {
     listIngestFiles,
     ingestFile,
@@ -11,6 +12,15 @@
   } from '../lib/api';
   import type { TaskDto } from '../lib/types';
   import { uploadManager } from '../lib/uploadStore.svelte';
+  import { collapse, duration, roll } from '../lib/motion';
+  import { failure } from '../lib/reasons';
+  import { flip } from 'svelte/animate';
+
+  interface Props {
+    /** When given, "needs review" results link to the review queue. */
+    onNavigateValidations?: () => void;
+  }
+  let { onNavigateValidations }: Props = $props();
 
   // ── State ──────────────────────────────────────────────────────────────────
 
@@ -49,7 +59,7 @@
     try {
       response = await listIngestFiles();
     } catch (e: unknown) {
-      filesError = e instanceof Error ? e.message : String(e);
+      filesError = failure('read the server folder', e, false);
     } finally {
       loadingFiles = false;
     }
@@ -78,17 +88,19 @@
         [file.path]: {
           ok: true,
           message: result.needs_validation
-            ? `Staged for validation — "${result.title}"`
-            : `Ingested — "${result.title}"`,
+            ? 'Needs review'
+            : 'Added',
         },
       };
+      // Let "Added" show before the row closes up.
+      await new Promise((resolve) => setTimeout(resolve, 600));
       await loadFiles();
     } catch (err: unknown) {
       fileResults = {
         ...fileResults,
         [file.path]: {
           ok: false,
-          message: err instanceof Error ? err.message : String(err),
+          message: failure('add this file', err, false),
         },
       };
     } finally {
@@ -112,7 +124,7 @@
       startTaskPoll();
       await loadFiles();
     } catch (e: unknown) {
-      batchError = e instanceof Error ? e.message : String(e);
+      batchError = failure('start adding files', e);
       batchIngesting = false;
     }
   }
@@ -146,21 +158,21 @@
 
   function applyPollSchedule() {
     stopSchedule();
+    pollMsg = null;
     const ms = (pollHours * 3600 + pollMinutes * 60) * 1000;
     if (!pollEnabled || ms <= 0) return;
     pollTimerId = setInterval(async () => {
       try {
         const res = await ingestAll();
-        pollMsg = `Auto-ingest started (task #${res.task_id}) at ${new Date().toLocaleTimeString()}`;
+        pollMsg = `Started adding server files at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
         batchTaskId = res.task_id;
         batchIngesting = true;
         startTaskPoll();
         await loadFiles();
       } catch (e: unknown) {
-        pollMsg = `Auto-ingest failed: ${e instanceof Error ? e.message : String(e)}`;
+        pollMsg = failure('add the server files', e, false);
       }
     }, ms);
-    pollMsg = `Auto-ingest scheduled every ${formatDuration(ms)}.`;
   }
 
   function stopSchedule() {
@@ -184,23 +196,31 @@
     return `${(n / 1024 ** 3).toFixed(2)} GB`;
   }
 
-  function formatDuration(ms: number): string {
-    const s = ms / 1000;
-    if (s < 60) return `${s}s`;
-    if (s < 3600) return `${Math.floor(s / 60)}m`;
-    return `${(s / 3600).toFixed(1)}h`;
-  }
-
   function formatSeconds(s: number): string {
     const m = Math.floor(s / 60);
     const sec = s % 60;
     return `${m}:${sec.toString().padStart(2, '0')}`;
   }
 
-  function taskProgress(t: TaskDto): number {
-    if (!t.total || t.total === 0) return 0;
-    return Math.round((t.progress / t.total) * 100);
+  function fraction(done: number, total: number | null | undefined): number {
+    return total ? Math.min(1, done / total) : 0;
   }
+
+  function plural(n: number, one: string, many = `${one}s`): string {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+
+  // Uploads land in `_uploads/<id>/...`; people only care about the folders they chose.
+  function shownDir(relativePath: string): string {
+    const dir = relativePath.slice(0, relativePath.lastIndexOf('/') + 1);
+    return dir.replace(/^_uploads\/[0-9a-f-]{36}\//i, '');
+  }
+
+  function dateOnly(d: string): string {
+    return d.split('T')[0];
+  }
+
+  const taskEnded = (t: TaskDto) => t.status === 'Completed' || t.status === 'Failed' || t.status === 'Cancelled';
 
   // ── Browser upload ──────────────────────────────────────────────────────────
   type DropEntry = { file: File; relativePath: string };
@@ -209,6 +229,8 @@
   let fileInput: HTMLInputElement;
   let folderInput: HTMLInputElement;
   let dragOver = $state(false);
+  // Animate rows in only while the list is short; hundreds of them at once would just stutter.
+  let animateRows = $derived(up.total <= 60);
   let pickNote: string | null = $state(null);
 
   function summarizePick(r: { added: number; skippedNonAudio: number; skippedDuplicate: number }) {
@@ -217,11 +239,11 @@
       return;
     }
     const parts: string[] = [];
-    if (r.added > 0) parts.push(`Added ${r.added} song${r.added === 1 ? '' : 's'}`);
+    if (r.added > 0) parts.push(`Added ${plural(r.added, 'track')}.`);
     if (r.skippedNonAudio > 0)
-      parts.push(`skipped ${r.skippedNonAudio} non-audio file${r.skippedNonAudio === 1 ? '' : 's'}`);
-    if (r.skippedDuplicate > 0) parts.push(`${r.skippedDuplicate} already queued`);
-    pickNote = r.added === 0 ? `No songs added — ${parts.join(', ')}.` : `${parts.join(' · ')}.`;
+      parts.push(`Skipped ${plural(r.skippedNonAudio, 'file')} that ${r.skippedNonAudio === 1 ? "isn't" : "aren't"} audio.`);
+    if (r.skippedDuplicate > 0) parts.push(`${plural(r.skippedDuplicate, 'file')} already in the list.`);
+    pickNote = parts.join(' ');
   }
 
   function pickedFiles(e: Event) {
@@ -289,42 +311,57 @@
   }
 </script>
 
-<div class="ingest-page">
-  <header class="page-header">
-    <div class="header-text">
-      <h1>Ingest</h1>
-      {#if response}
-        <p class="header-sub">{response.files.length} file{response.files.length === 1 ? '' : 's'} in ingest directory{#if up.total > 0} · {up.total} queued for upload{/if}</p>
-      {/if}
-      <p class="lede">
-        Upload songs or whole folders from your device, or ingest files already in the server's
-        ingest directory. Duplicates are detected and sorted from new tracks automatically.
-      </p>
-    </div>
-    <div class="header-actions">
-      <button class="btn-secondary" onclick={loadFiles} disabled={loadingFiles}>
-        <i class="pxi {loadingFiles ? 'pxi-loader pxi-spin' : 'pxi-refresh'}" aria-hidden="true"></i>Refresh
-      </button>
-      <button class="btn-primary" disabled={batchIngesting || loadingFiles} onclick={handleIngestAll}>
-        {#if batchIngesting}
-          <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Ingesting
-        {:else}
-          <i class="pxi pxi-upload" aria-hidden="true"></i>Ingest all
-        {/if}
-      </button>
-    </div>
-  </header>
+{#snippet bar(value: number)}
+  <div class="bar"><i style:transform="scaleX({value})"></i></div>
+{/snippet}
 
-  <!-- ── Browser upload ─────────────────────────────────────────────────────── -->
-  <section class="upload">
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- What happened to the tracks that were added: one line per outcome. -->
+{#snippet outcome(task: TaskDto)}
+  {@const st = task.stats}
+  <ul class="outcome" transition:slide={{ duration: duration(200) }}>
+    {#if st}
+      <li><span use:roll={st.downloaded}>{plural(st.downloaded, 'track')}</span> added to your library</li>
+      {#if st.skipped > 0}
+        <li class="quiet">{plural(st.skipped, 'track')} {st.skipped === 1 ? 'was' : 'were'} already in your library</li>
+      {/if}
+      {#if st.to_validate > 0}
+        <li class="warn">
+          {plural(st.to_validate, 'track')} {st.to_validate === 1 ? 'needs' : 'need'} your review
+          {#if onNavigateValidations}
+            <button type="button" class="link" onclick={onNavigateValidations}>Review</button>
+          {/if}
+        </li>
+      {/if}
+      {#if st.errors.length > 0}
+        <li class="err">
+          {plural(st.errors.length, 'track')} couldn't be added
+          <ul class="reasons">
+            {#each st.errors.slice(0, 5) as e}
+              <li><span class="reason-track">{e.track}</span> {e.reason}</li>
+            {/each}
+            {#if st.errors.length > 5}<li>and {st.errors.length - 5} more</li>{/if}
+          </ul>
+        </li>
+      {/if}
+    {/if}
+    {#if task.status === 'Failed'}
+      <li class="err">Adding stopped early.</li>
+    {:else if task.status === 'Cancelled'}
+      <li class="err">Adding was cancelled before it finished.</li>
+    {/if}
+  </ul>
+{/snippet}
+
+<div class="ingest-page">
+  <h1>Add music</h1>
+
+  <!-- ── From this device ─────────────────────────────────────────────────── -->
+  <section class="upload" aria-label="Add from this device">
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
       class="dropzone"
       class:drag={dragOver}
-      role="button"
-      tabindex="0"
       onclick={() => fileInput.click()}
-      onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), fileInput.click())}
       ondragover={(e) => {
         e.preventDefault();
         dragOver = true;
@@ -332,16 +369,13 @@
       ondragleave={() => (dragOver = false)}
       ondrop={droppedFiles}
     >
-      <i class="pxi pxi-upload dz-icon" aria-hidden="true"></i>
-      <p class="dz-title">Drop songs or folders here</p>
-      <p class="dz-hint">MP3, FLAC, M4A, OGG, WAV and more. Duplicates are sorted out on ingest.</p>
+      <p class="dz-title">
+        {#if dragOver}Release to add them{:else}<span class="dz-drop">Drop tracks or folders here</span><span class="dz-touch">Add tracks or folders</span>{/if}
+      </p>
+      <p class="dz-hint">MP3, FLAC, M4A, OGG, WAV and more</p>
       <div class="dz-actions">
-        <button class="btn-secondary" onclick={(e) => { e.stopPropagation(); fileInput.click(); }}>
-          <i class="pxi pxi-file" aria-hidden="true"></i>Choose files
-        </button>
-        <button class="btn-secondary" onclick={(e) => { e.stopPropagation(); folderInput.click(); }}>
-          <i class="pxi pxi-folder" aria-hidden="true"></i>Choose folder
-        </button>
+        <button class="btn-secondary" onclick={(e) => { e.stopPropagation(); fileInput.click(); }}>Choose files</button>
+        <button class="btn-secondary" onclick={(e) => { e.stopPropagation(); folderInput.click(); }}>Choose folder</button>
       </div>
     </div>
     <input
@@ -362,223 +396,196 @@
       onchange={pickedFiles}
     />
     {#if pickNote}
-      <p class="pick-note" role="status">{pickNote}</p>
+      <p class="pick-note" role="status" transition:slide={{ duration: duration(160) }}>{pickNote}</p>
     {/if}
 
     {#if up.total > 0}
-      <div class="upload-panel">
-        <div class="up-head">
-          <div class="up-status">
+      <div class="queue" transition:slide={{ duration: duration(200) }}>
+        <div class="q-head">
+          <div class="q-status" role="status">
             {#if up.phase === 'uploading'}
-              <span class="status-tag running"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Uploading</span>
-              <span class="up-count">{up.uploadedCount}/{up.total}</span>
+              <p class="q-title">Uploading <span use:roll={up.uploadedCount}>{up.uploadedCount}</span> of {up.total}</p>
+              <p class="q-sub">{formatBytes(up.uploadedBytes)} of {formatBytes(up.totalBytes)}</p>
             {:else if up.phase === 'ingesting'}
-              <span class="status-tag running"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Ingesting…</span>
+              <p class="q-title">Adding to your library</p>
+              {#if up.ingestTask?.total}
+                <p class="q-sub">{up.ingestTask.progress} of {up.ingestTask.total}</p>
+              {/if}
             {:else if up.phase === 'done'}
-              <span class="status-tag completed"><i class="pxi pxi-check" aria-hidden="true"></i>Upload complete</span>
+              <p class="q-title">{plural(up.uploadedCount, 'track')} uploaded</p>
             {:else}
-              <span class="up-ready">{up.total} file{up.total === 1 ? '' : 's'} ready · {formatBytes(up.totalBytes)}</span>
+              <p class="q-title">{plural(up.total, 'track')}</p>
+              <p class="q-sub">{formatBytes(up.totalBytes)}</p>
             {/if}
           </div>
-          <div class="up-actions">
+          <div class="q-actions">
             {#if up.phase === 'idle'}
-              <button class="btn-secondary btn-sm" onclick={() => up.reset()}>Clear</button>
-              <button class="btn-primary btn-sm" onclick={() => up.start()}>
-                <i class="pxi pxi-upload" aria-hidden="true"></i>Upload {up.total}
-              </button>
+              <button class="quiet" onclick={() => up.reset()}>Clear</button>
+              <button class="btn-primary" onclick={() => up.start()}>Upload</button>
             {:else if up.phase === 'uploading'}
-              <button class="btn-ghost btn-sm" onclick={() => up.cancel()}>
-                <i class="pxi pxi-close" aria-hidden="true"></i>Cancel
-              </button>
+              <button class="quiet" onclick={() => up.cancel()}>Cancel</button>
             {:else if up.phase === 'done'}
-              {#if up.errorCount > 0}
-                <button class="btn-secondary btn-sm" onclick={() => up.retryFailed()}>
-                  <i class="pxi pxi-redo" aria-hidden="true"></i>Retry {up.errorCount} failed
-                </button>
-              {/if}
-              <button class="btn-secondary btn-sm" onclick={() => up.reset()}>Clear</button>
+              <button class="btn-secondary" onclick={() => up.reset()}>Clear</button>
             {/if}
           </div>
         </div>
 
         {#if up.phase === 'uploading'}
-          <div class="progress-track"><div class="progress-fill" style="transform: scaleX({up.bytePct / 100})"></div></div>
-          <span class="up-sub">{formatBytes(up.uploadedBytes)} / {formatBytes(up.totalBytes)} · {up.bytePct}%{#if up.errorCount > 0} · {up.errorCount} failed{/if}</span>
+          <div transition:slide={{ duration: duration(160) }}>{@render bar(up.totalBytes ? up.uploadedBytes / up.totalBytes : 0)}</div>
+        {:else if up.phase === 'ingesting' && up.ingestTask?.total}
+          <div transition:slide={{ duration: duration(160) }}>{@render bar(fraction(up.ingestTask.progress, up.ingestTask.total))}</div>
         {/if}
 
-        {#if up.phase === 'ingesting' || up.phase === 'done'}
-          {@const t = up.ingestTask}
-          {#if t && t.total}
-            <div class="progress-track"><div class="progress-fill" style="transform: scaleX({t.progress / t.total})"></div></div>
-            <span class="up-sub">Ingesting {t.progress} / {t.total}</span>
-          {/if}
-          {#if t?.stats}
-            <div class="stats-row">
-              <span class="stat stat-ok"><i class="pxi pxi-check" aria-hidden="true"></i>{t.stats.downloaded} added</span>
-              <span class="stat stat-neutral"><i class="pxi pxi-copy" aria-hidden="true"></i>{t.stats.skipped} duplicate{t.stats.skipped === 1 ? '' : 's'}</span>
-              <span class="stat stat-warn"><i class="pxi pxi-flag" aria-hidden="true"></i>{t.stats.to_validate} to review</span>
-              {#if t.stats.errors.length > 0}<span class="stat stat-err"><i class="pxi pxi-square-alert" aria-hidden="true"></i>{t.stats.errors.length} errors</span>{/if}
-            </div>
-          {/if}
+        {#if up.phase === 'done'}
           {#if up.ingestError}
-            <div class="callout callout-error" role="alert">
-              <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-              <div class="callout-body"><strong>Ingest failed to start.</strong><span>{up.ingestError}</span></div>
-            </div>
+            <p class="err-line" role="alert" transition:slide={{ duration: duration(160) }}>
+              Uploaded, but adding them to your library didn't start.
+            </p>
+          {/if}
+          {#if up.ingestTask && taskEnded(up.ingestTask)}
+            {@render outcome(up.ingestTask)}
+          {/if}
+          {#if up.errorCount > 0}
+            <p class="err-line" role="alert" transition:slide={{ duration: duration(160) }}>
+              {plural(up.errorCount, 'file')} didn't upload.
+              <button type="button" class="link" onclick={() => up.retryFailed()}>Try again</button>
+            </p>
           {/if}
         {/if}
 
-        {#if up.uploading.length > 0 || up.errored.length > 0}
-          <ul class="up-list">
-            {#each up.uploading as it (it.id)}
-              <li class="up-row">
-                <i class="pxi pxi-file up-ic" aria-hidden="true"></i>
-                <div class="up-file">
-                  <span class="up-name">{it.relativePath}</span>
-                  <div class="mini-track"><div class="mini-fill" style="transform: scaleX({it.size ? it.loaded / it.size : 0})"></div></div>
-                </div>
-                <span class="up-pct">{it.size ? Math.round((it.loaded / it.size) * 100) : 0}%</span>
-              </li>
-            {/each}
-            {#each up.errored as it (it.id)}
-              <li class="up-row err">
-                <i class="pxi pxi-square-alert up-ic" aria-hidden="true"></i>
-                <div class="up-file">
-                  <span class="up-name">{it.relativePath}</span>
-                  <span class="up-err">{it.error}</span>
-                </div>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-
-        {#if up.phase === 'idle' && up.total > 8}
-          <p class="up-more">{up.total} files queued — only uploads and errors are listed while running.</p>
-        {/if}
+        <ul class="q-list">
+          {#each up.items as it (it.id)}
+            <li
+              class="q-row"
+              class:err={it.state === 'error'}
+              transition:slide={{ duration: animateRows ? duration(180) : 0 }}
+            >
+              <span class="q-name" title={shownDir(it.relativePath) + it.file.name}>
+                {#if shownDir(it.relativePath)}<span class="q-dir">{shownDir(it.relativePath)}</span>{/if}{it.file.name}
+              </span>
+              <span class="q-state">
+                {#if it.state === 'uploading'}
+                  <span class="mini"><i style:transform="scaleX({it.size ? it.loaded / it.size : 0})"></i></span>
+                  <span class="q-pct">{it.size ? Math.round((it.loaded / it.size) * 100) : 0}%</span>
+                {:else if it.state === 'uploaded'}
+                  <i class="pxi pxi-check" aria-hidden="true"></i>Uploaded
+                {:else if it.state === 'queued'}
+                  {formatBytes(it.size)}
+                {/if}
+              </span>
+              {#if it.state === 'error'}
+                <span class="q-err">{failure('upload this file', it.error, false)}</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
       </div>
     {/if}
   </section>
 
-  {#if batchError}
-    <div class="callout callout-error" role="alert">
-      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-      <div class="callout-body"><strong>Batch ingest failed.</strong><span>{batchError}</span></div>
-    </div>
-  {/if}
-
-  {#if batchTask}
-    <div class="task-panel">
-      <div class="task-head">
-        <span class="task-label">Task #{batchTask.id}</span>
-        <span
-          class="status-tag"
-          class:completed={batchTask.status === 'Completed'}
-          class:running={batchTask.status === 'Running' || batchTask.status === 'Pending'}
-          class:failed={batchTask.status === 'Failed'}
-        >
-          {#if batchTask.status === 'Running' || batchTask.status === 'Pending'}
-            <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>
-          {:else if batchTask.status === 'Completed'}
-            <i class="pxi pxi-check" aria-hidden="true"></i>
-          {:else if batchTask.status === 'Failed'}
-            <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-          {/if}
-          {batchTask.status}
-        </span>
+  <!-- ── Already on the server ───────────────────────────────────────────── -->
+  <section class="server" aria-label="Server folder">
+    <div class="sec-head">
+      <div class="sec-title">
+        <h2>Server folder</h2>
+        {#if response && !loadingFiles && !filesError}
+          <span class="sec-count">{plural(response.files.length, 'file')}</span>
+        {/if}
       </div>
+      <div class="sec-actions">
+        <button class="btn-secondary btn-sm" onclick={loadFiles} disabled={loadingFiles}>Refresh</button>
+        <button
+          class="btn-secondary"
+          disabled={batchIngesting || loadingFiles || !response || response.files.length === 0}
+          aria-busy={batchIngesting}
+          onclick={handleIngestAll}
+        >
+          {#key batchIngesting}
+            <span class="act-in" in:fly={{ y: 4, duration: duration(150) }}>
+              {#if batchIngesting}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}Add all{/if}
+            </span>
+          {/key}
+        </button>
+      </div>
+    </div>
+    {#if response}
+      <p class="dir-path">{response.ingest_dir}</p>
+    {/if}
 
-      {#if batchTask.total !== null && batchTask.total > 0}
-        <div class="progress-row">
-          <div class="progress-track">
-            <div class="progress-fill" style="transform: scaleX({taskProgress(batchTask) / 100})"></div>
-          </div>
-          <span class="progress-label">{batchTask.progress} / {batchTask.total}</span>
-        </div>
-      {/if}
-
-      {#if batchTask.stats}
-        <div class="stats-row">
-          <span class="stat stat-ok"><i class="pxi pxi-check" aria-hidden="true"></i>{batchTask.stats.downloaded} ingested</span>
-          <span class="stat stat-warn"><i class="pxi pxi-flag" aria-hidden="true"></i>{batchTask.stats.to_validate} to validate</span>
-          {#if batchTask.stats.errors.length > 0}
-            <span class="stat stat-err"><i class="pxi pxi-square-alert" aria-hidden="true"></i>{batchTask.stats.errors.length} errors</span>
-          {/if}
-        </div>
-      {/if}
-
-      {#if batchTask.error}
-        <p class="task-error">{batchTask.error}</p>
+    <div class="auto">
+      <label class="auto-check">
+        <input type="checkbox" role="switch" class="switch" bind:checked={pollEnabled} onchange={applyPollSchedule} />
+        <span>Add files from here automatically every</span>
+      </label>
+      <span class="interval" class:off={!pollEnabled}>
+        <input
+          type="number"
+          min="0"
+          max="23"
+          bind:value={pollHours}
+          disabled={!pollEnabled}
+          onchange={applyPollSchedule}
+          aria-label="Hours"
+        /><span class="unit">h</span>
+        <input
+          type="number"
+          min="0"
+          max="59"
+          step="5"
+          bind:value={pollMinutes}
+          disabled={!pollEnabled}
+          onchange={applyPollSchedule}
+          aria-label="Minutes"
+        /><span class="unit">min</span>
+      </span>
+      {#if pollEnabled}
+        <span class="auto-note" transition:slide={{ axis: 'x', duration: duration(160) }}>Only while this page is open.</span>
       {/if}
     </div>
-  {/if}
+    {#if pollMsg}<p class="auto-msg" role="status">{pollMsg}</p>{/if}
 
-  <section class="schedule">
-    <i class="pxi pxi-clock schedule-ic" aria-hidden="true"></i>
-    <label class="switch-label">
-      <input type="checkbox" bind:checked={pollEnabled} onchange={applyPollSchedule} />
-      <span>Auto-ingest every</span>
-    </label>
-    <div class="interval" class:disabled={!pollEnabled}>
-      <input
-        type="number"
-        min="0"
-        max="23"
-        bind:value={pollHours}
-        disabled={!pollEnabled}
-        onchange={applyPollSchedule}
-        aria-label="Hours"
-      /><span class="unit">h</span>
-      <input
-        type="number"
-        min="0"
-        max="59"
-        step="5"
-        bind:value={pollMinutes}
-        disabled={!pollEnabled}
-        onchange={applyPollSchedule}
-        aria-label="Minutes"
-      /><span class="unit">m</span>
-    </div>
-    <span class="schedule-note">Runs in your browser; resets on reload.</span>
-    {#if pollMsg}<span class="schedule-msg" role="status">{pollMsg}</span>{/if}
-  </section>
+    {#if batchError}
+      <p class="err-line" role="alert" transition:slide={{ duration: duration(160) }}>{batchError}</p>
+    {/if}
 
-  <section class="files">
-    <div class="files-head">
-      <h2>Ingest directory{#if response}<span class="count-num">{response.files.length}</span>{/if}</h2>
-      {#if response}
-        <span class="dir-path"><i class="pxi pxi-folder" aria-hidden="true"></i><span class="dir-text">{response.ingest_dir}</span></span>
-      {/if}
-    </div>
+    {#if batchIngesting || batchTask}
+      <div class="batch" transition:slide={{ duration: duration(200) }}>
+        {#if batchTask && taskEnded(batchTask)}
+          {@render outcome(batchTask)}
+        {:else}
+          <p class="q-title">
+            Adding to your library{#if batchTask?.total}: <span use:roll={batchTask.progress}>{batchTask.progress}</span> of {batchTask.total}{/if}
+          </p>
+          {#if batchTask?.total}{@render bar(fraction(batchTask.progress, batchTask.total))}{/if}
+        {/if}
+      </div>
+    {/if}
 
     {#if filesError}
       <div class="callout callout-error" role="alert">
         <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-        <div class="callout-body"><strong>Couldn't read the ingest directory.</strong><span>{filesError}</span></div>
+        <div class="callout-body"><strong>{filesError}</strong></div>
       </div>
-    {:else if loadingFiles}
+    {:else if loadingFiles && !response}
       <ul class="file-list" aria-hidden="true">
-        {#each { length: 4 } as _}
-          <li class="file-row skeleton">
-            <div class="file-header">
-              <span class="sk sk-name"></span>
-            </div>
-          </li>
+        {#each { length: 3 } as _}
+          <li class="file-row"><span class="sk sk-name"></span></li>
         {/each}
       </ul>
     {:else if !response || response.files.length === 0}
-      <div class="empty">
-        <i class="pxi pxi-folder" aria-hidden="true"></i>
-        <p class="empty-title">Nothing to ingest</p>
-        <p class="empty-hint">Drop audio files into the ingest directory, then refresh.</p>
-      </div>
+      <p class="folder-empty">No files in the server folder.</p>
     {:else}
       <ul class="file-list">
         {#each response.files as file (file.path)}
           {@const result = fileResults[file.path]}
           {@const expanded = expandedPath === file.path}
 
-          <li class="file-row" class:expanded class:done={result?.ok} class:failed={result && !result.ok}>
+          <li
+            class="file-row"
+            class:expanded
+            animate:flip={{ duration: duration(220) }}
+            out:collapse={{ ms: 200 }}
+          >
             <div class="file-header">
               <button
                 type="button"
@@ -587,72 +594,65 @@
                 onclick={() => toggleExpand(file.path)}
               >
                 <i class="pxi {expanded ? 'pxi-chevron-down' : 'pxi-chevron-right'} chevron" aria-hidden="true"></i>
-                {#if result?.ok}
-                  <i class="pxi pxi-check file-ic ok" aria-hidden="true"></i>
-                {:else if result}
-                  <i class="pxi pxi-square-alert file-ic error" aria-hidden="true"></i>
-                {:else}
-                  <i class="pxi pxi-file file-ic" aria-hidden="true"></i>
-                {/if}
                 <span class="file-text">
                   <span class="file-name">
-                    {#if file.relative_path !== file.name}
-                      <span class="file-subdir">{file.relative_path.slice(0, file.relative_path.lastIndexOf('/') + 1)}</span>
+                    {#if shownDir(file.relative_path)}
+                      <span class="file-subdir">{shownDir(file.relative_path)}</span>
                     {/if}{file.name}
                   </span>
                   <span class="file-meta">
-                    <span class="file-size">{formatBytes(file.size_bytes)}</span>
                     {#if file.tags?.title}
-                      <span class="file-tag">{file.tags.artists.length > 0 ? `${file.tags.artists[0]} — ` : ''}{file.tags.title}</span>
+                      <span>{file.tags.artists.length > 0 ? `${file.tags.artists[0]} - ` : ''}{file.tags.title}</span>
                     {/if}
-                    {#if file.tags?.duration_secs}
-                      <span class="file-dur">{formatSeconds(file.tags.duration_secs)}</span>
-                    {/if}
+                    {#if file.tags?.duration_secs}<span>{formatSeconds(file.tags.duration_secs)}</span>{/if}
+                    <span>{formatBytes(file.size_bytes)}</span>
                   </span>
                 </span>
               </button>
 
               <div class="file-actions">
-                {#if result}
-                  <span class="result-msg" class:ok={result.ok} class:error={!result.ok}>{result.message}</span>
+                {#if result?.ok}
+                  <span class="added" class:review={result.message !== 'Added'}>
+                    <i class="pxi pxi-check" aria-hidden="true"></i>{result.message}
+                  </span>
+                {:else}
+                  <button
+                    class="btn-secondary btn-sm"
+                    disabled={!!ingestingFile}
+                    aria-busy={ingestingFile === file.path}
+                    onclick={(e) => handleIngestFile(e, file)}
+                  >
+                    {#key ingestingFile === file.path}
+                      <span class="act-in" in:fly={{ y: 4, duration: duration(150) }}>
+                        {#if ingestingFile === file.path}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}Add{/if}
+                      </span>
+                    {/key}
+                  </button>
                 {/if}
-                <button
-                  class="btn-secondary btn-sm"
-                  disabled={!!ingestingFile || !!result?.ok}
-                  aria-busy={ingestingFile === file.path}
-                  onclick={(e) => handleIngestFile(e, file)}
-                >
-                  {#if ingestingFile === file.path}
-                    <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Ingest
-                  {:else if result?.ok}
-                    <i class="pxi pxi-check" aria-hidden="true"></i>Done
-                  {:else}
-                    <i class="pxi pxi-upload" aria-hidden="true"></i>Ingest
-                  {/if}
-                </button>
               </div>
             </div>
 
+            {#if result && !result.ok}
+              <p class="file-note" role="alert" transition:slide={{ duration: duration(160) }}>{result.message}</p>
+            {/if}
+
             {#if expanded}
-              <div class="file-detail">
+              <div class="file-detail" transition:slide={{ duration: duration(200) }}>
                 {#if file.tags}
                   {@const t = file.tags}
                   <dl class="tags-grid">
                     {#if t.title}<dt>Title</dt><dd>{t.title}</dd>{/if}
                     {#if t.artists.length > 0}<dt>Artists</dt><dd>{t.artists.join(', ')}</dd>{/if}
                     {#if t.album}<dt>Album</dt><dd>{t.album}</dd>{/if}
-                    {#if t.date}<dt>Date</dt><dd class="num">{t.date}</dd>{/if}
+                    {#if t.date}<dt>Released</dt><dd>{dateOnly(t.date)}</dd>{/if}
                     {#if t.genre}<dt>Genre</dt><dd>{t.genre}</dd>{/if}
-                    {#if t.track_number}<dt>Track #</dt><dd class="num">{t.track_number}</dd>{/if}
-                    {#if t.duration_secs}<dt>Duration</dt><dd class="num">{formatSeconds(t.duration_secs)}</dd>{/if}
+                    {#if t.track_number}<dt>Track</dt><dd>{t.track_number}</dd>{/if}
+                    {#if t.duration_secs}<dt>Length</dt><dd>{formatSeconds(t.duration_secs)}</dd>{/if}
                   </dl>
                 {:else}
                   <p class="no-tags">No readable tags found in this file.</p>
                 {/if}
-                <div class="detail-path">
-                  <span class="detail-path-label">Path</span>
-                  <span class="detail-path-text">{file.path}</span>
-                </div>
+                <p class="detail-path">{file.path}</p>
               </div>
             {/if}
           </li>
@@ -671,647 +671,337 @@
     box-sizing: border-box;
     padding: var(--space-page);
   }
-
-  /* ── Header ──────────────────────────────────────────────────────────── */
-  .page-header {
-    margin: 0;
-    justify-content: space-between;
-  }
-  @media (min-width: 640px) {
-    .page-header { align-items: flex-start; }
-  }
-  .header-text {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-width: 60ch;
-  }
   h1 {
     margin: 0;
-    font-size: 32px;
-    line-height: 1.05;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.035em;
   }
-  .header-sub {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
-  }
-  .lede {
-    margin: 4px 0 0;
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--muted);
-  }
-  .header-actions {
-    display: flex;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  /* ── Mono status tag (shared look with Activity) ─────────────────────── */
-  .status-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-    border-radius: var(--radius-chip);
-    background: color-mix(in srgb, currentColor 10%, transparent);
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-  .status-tag .pxi { font-size: 16px; }
-  .status-tag.running { color: var(--live); }
-  .status-tag.completed { color: var(--success); }
-  .status-tag.failed { color: var(--error); }
-
-  /* ── Progress: thin hairline track, live fill ────────────────────────── */
-  .progress-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .progress-track {
-    flex: 1;
-    height: 4px;
-    overflow: hidden;
-    background: var(--border);
-  }
-  .progress-fill,
-  .mini-fill {
-    width: 100%;
-    height: 100%;
-    background: var(--live);
-    transform-origin: left;
-    transition: transform var(--motion-normal) var(--ease-out);
-  }
-  .progress-label {
-    flex-shrink: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-
-  /* ── Stats: pixel icon + mono tabular figure ─────────────────────────── */
-  .stats-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 16px;
-  }
-  .stat {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--text);
-  }
-  .stat .pxi {
-    font-size: 16px;
-    color: var(--muted-2);
-  }
-  .stat-ok .pxi { color: var(--success); }
-  .stat-warn .pxi { color: var(--warning); }
-  .stat-neutral { color: var(--muted); }
-  .stat-err,
-  .stat-err .pxi { color: var(--error); }
-
-  /* ── Batch task panel ────────────────────────────────────────────────── */
-  .task-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-  }
-  .task-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .task-label {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-  .task-error {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.45;
-    color: var(--error);
-  }
-
-  /* ── Schedule strip ──────────────────────────────────────────────────── */
-  .schedule {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px 16px;
-    padding: 12px 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-  }
-  .schedule-ic {
-    font-size: 16px;
-    color: var(--muted);
-  }
-  .switch-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-    color: var(--text);
-    cursor: pointer;
-  }
-  .switch-label input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    cursor: pointer;
-  }
-  .interval {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    transition: opacity var(--motion-fast) var(--ease-out);
-  }
-  .interval.disabled {
-    opacity: 0.5;
-  }
-  .interval input {
-    width: 56px;
-    padding: 6px 8px;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-  }
-  .unit {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .schedule-note {
-    font-size: 13px;
-    color: var(--muted-2);
-  }
-  .schedule-msg {
-    margin-left: auto;
-    font-size: 13px;
-    color: var(--muted);
-  }
-
-  /* ── Ingest directory: hairline tree rows ────────────────────────────── */
-  .files {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .files-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 16px;
+  @media (min-width: 768px) {
+    h1 { font-size: 32px; }
   }
   h2 {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
     margin: 0;
-    font-size: 18px;
+    font-size: 16px;
+    font-weight: 600;
     line-height: 1.3;
   }
-  .count-num {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: 0;
-    color: var(--muted-2);
-  }
-  .dir-path {
+  .hidden-input { display: none; }
+
+  .quiet {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 55%;
-    color: var(--muted);
-  }
-  .dir-path .pxi {
-    flex-shrink: 0;
-    font-size: 16px;
-    color: var(--muted-2);
-  }
-  .dir-text {
-    overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .file-list {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    border-top: 1px solid var(--border);
-  }
-  .file-row {
-    border-bottom: 1px solid var(--border-soft);
-    transition: background-color var(--motion-fast) var(--ease-out);
-  }
-  .file-row:hover,
-  .file-row.expanded {
-    background: var(--surface);
-  }
-  .file-header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 56px;
-    padding: 8px 8px 8px 4px;
-  }
-  .file-expand {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    padding: 4px;
-    border: none;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 0;
     border-radius: var(--radius-chip);
     background: none;
-    color: inherit;
-    font-family: inherit;
-    text-align: left;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
     cursor: pointer;
   }
-  .chevron {
-    flex-shrink: 0;
-    font-size: 16px;
-    color: var(--muted-2);
-    transition: color var(--motion-fast) var(--ease-out);
-  }
-  .file-expand:hover .chevron,
-  .file-row.expanded .chevron {
+  .quiet:hover:not(:disabled) { color: var(--text-bright); background: var(--surface-2); }
+  .quiet:disabled { opacity: 0.45; cursor: default; }
+  .link {
+    margin-left: 8px;
+    padding: 0;
+    border: 0;
+    background: none;
     color: var(--text-bright);
+    font: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--border-heavy);
+    text-underline-offset: 3px;
+    cursor: pointer;
   }
-  .file-ic {
-    flex-shrink: 0;
-    font-size: 16px;
-    color: var(--muted-2);
-  }
-  .file-ic.ok { color: var(--success); }
-  .file-ic.error { color: var(--error); }
-  .file-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .file-name {
-    overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--text-bright);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .file-subdir {
-    color: var(--muted-2);
-  }
-  .file-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 12px;
-    min-width: 0;
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .file-size,
-  .file-dur {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
-  }
-  .file-tag {
-    max-width: 40ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .file-actions {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 10px;
-  }
-  .result-msg {
-    max-width: 26ch;
-    overflow: hidden;
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .result-msg.ok { color: var(--success); }
-  .result-msg.error { color: var(--error); }
+  .act-in { display: inline-flex; align-items: center; gap: 8px; }
 
-  .file-detail {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 4px 16px 16px 56px;
-  }
-  .tags-grid {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
-    margin: 0;
-  }
-  .tags-grid dt,
-  .detail-path-label {
-    align-self: baseline;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted-2);
-  }
-  .tags-grid dd {
-    margin: 0;
-    font-size: 14px;
-    color: var(--text);
-  }
-  .num {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-  .no-tags {
-    margin: 0;
-    font-size: 14px;
-    color: var(--muted);
-  }
-  .detail-path {
-    display: flex;
-    align-items: baseline;
-    gap: 16px;
-    min-width: 0;
-  }
-  .detail-path-label {
-    flex-shrink: 0;
-  }
-  .detail-path-text {
-    min-width: 0;
-    overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--muted);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .file-row.skeleton .file-header {
-    min-height: 56px;
-    padding: 0 8px;
-  }
-  .sk {
-    height: 12px;
-    border-radius: 4px;
-    background: var(--surface-2);
-    animation: sk-pulse 1.3s ease-in-out infinite;
-  }
-  .sk-name {
-    width: 45%;
-  }
-  @keyframes sk-pulse {
-    50% { opacity: 0.45; }
-  }
-
-  /* ── Browser upload ──────────────────────────────────────────────────── */
-  .upload {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .hidden-input {
-    display: none;
-  }
+  /* ── Drop zone: the main thing on the page ───────────────────────────── */
+  .upload { display: flex; flex-direction: column; gap: 16px; }
   .dropzone {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 6px;
-    padding: 40px 24px;
-    border: 1px dashed var(--border-strong);
+    padding: 56px 24px;
+    border: 1px dashed var(--border-heavy);
     border-radius: var(--radius-card);
-    background: transparent;
-    text-align: center;
     cursor: pointer;
     transition:
       border-color var(--motion-fast) var(--ease-out),
       background-color var(--motion-fast) var(--ease-out);
   }
-  .dropzone:hover {
-    border-color: var(--border-heavy);
-    background: var(--surface);
-  }
+  .dropzone:hover { border-color: var(--muted-2); }
   .dropzone.drag {
+    border-style: solid;
     border-color: var(--accent);
     background: var(--accent-muted);
   }
-  .dz-icon {
-    margin-bottom: 10px;
-    font-size: 48px;
-    color: var(--muted-2);
-    transition: color var(--motion-fast) var(--ease-out);
-  }
-  .dropzone:hover .dz-icon {
-    color: var(--text);
-  }
-  .dropzone.drag .dz-icon {
-    color: var(--accent);
-  }
+  /* Children must not steal dragover/dragleave from the zone. */
+  .dropzone.drag > * { pointer-events: none; }
   .dz-title {
     margin: 0;
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 600;
     color: var(--text-bright);
   }
+  .dz-touch { display: none; }
   .dz-hint {
     margin: 0;
-    max-width: 48ch;
-    font-size: 14px;
-    line-height: 1.45;
+    font-size: 13px;
     color: var(--muted);
   }
   .dz-actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 8px;
     margin-top: 12px;
   }
-
-  .upload-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
+  .pick-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
   }
-  .up-head {
+
+  /* ── Queue of picked files ───────────────────────────────────────────── */
+  .queue { display: flex; flex-direction: column; gap: 12px; }
+  .q-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
+    gap: 16px;
   }
-  .up-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
+  .q-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; min-width: 0; }
+  .q-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-bright); font-variant-numeric: tabular-nums; }
+  .q-sub { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .q-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .bar {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+    overflow: hidden;
   }
-  .up-count,
-  .up-ready {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
+  .bar i {
+    display: block;
+    height: 100%;
+    background: var(--live);
+    transform-origin: left;
+    transition: transform var(--motion-normal) var(--ease-out);
   }
-  .up-ready {
-    color: var(--text);
-  }
-  .up-actions {
-    display: flex;
-    gap: 8px;
-  }
-  .up-sub {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-  .up-list {
-    display: flex;
-    flex-direction: column;
-    max-height: 320px;
+
+  .outcome {
+    list-style: none;
     margin: 0;
     padding: 0;
-    overflow-y: auto;
-    list-style: none;
-    border-top: 1px solid var(--border);
-  }
-  .up-row {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 2px;
-    border-bottom: 1px solid var(--border-soft);
-  }
-  .up-ic {
-    flex-shrink: 0;
-    font-size: 16px;
-    color: var(--muted-2);
-  }
-  .up-row.err .up-ic {
-    color: var(--error);
-  }
-  .up-file {
-    display: flex;
-    flex: 1;
     flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-  }
-  .up-name {
-    overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--text);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .up-err {
-    overflow: hidden;
-    font-size: 12px;
-    color: var(--error);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .mini-track {
-    height: 2px;
-    overflow: hidden;
-    background: var(--border);
-  }
-  .mini-fill {
-    transition-duration: var(--motion-fast);
-  }
-  .up-pct {
-    flex-shrink: 0;
-    min-width: 40px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-    color: var(--muted-2);
-  }
-  .up-more {
-    margin: 0;
-    font-size: 13px;
-    color: var(--muted-2);
-  }
-  .pick-note {
-    margin: 0;
+    gap: 4px;
     font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+  .outcome .quiet { margin: 0; padding: 0; min-height: 0; color: var(--muted); }
+  li.quiet { color: var(--muted); }
+  .outcome .warn { color: var(--warning); }
+  .outcome .err { color: var(--error); }
+  .reasons {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    font-size: 13px;
     color: var(--muted);
   }
+  .reason-track { color: var(--text); }
+  .err-line {
+    margin: 0;
+    font-size: 14px;
+    color: var(--error);
+    overflow-wrap: anywhere;
+  }
+  .err-line .link { color: inherit; }
 
-  @media (prefers-reduced-motion: reduce) {
-    .sk { animation: none; }
+  .q-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 320px;
+    overflow-y: auto;
+    border-top: 1px solid var(--border-soft);
+  }
+  .q-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 16px;
+    align-items: center;
+    min-height: 40px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 13px;
+  }
+  .q-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+  }
+  .q-dir { color: var(--muted-2); }
+  .q-state {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 120px;
+    color: var(--muted-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .q-state .pxi { font-size: 16px; }
+  .q-pct { min-width: 3ch; text-align: right; color: var(--muted); }
+  .mini {
+    width: 64px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .mini i {
+    display: block;
+    height: 100%;
+    background: var(--live);
+    transform-origin: left;
+    transition: transform var(--motion-normal) var(--ease-out);
+  }
+  .q-err {
+    grid-column: 1 / -1;
+    color: var(--error);
+    overflow-wrap: anywhere;
   }
 
-  @media (max-width: 640px) {
-    .header-actions {
-      width: 100%;
-    }
-    .header-actions .btn-primary {
-      flex: 1;
-    }
-    .result-msg {
-      display: none;
-    }
+  /* ── Server folder: compact and secondary ────────────────────────────── */
+  .server { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .sec-title { display: flex; align-items: baseline; gap: 12px; }
+  .sec-count { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted-2); }
+  .sec-actions { display: flex; align-items: center; gap: 8px; }
+  .dir-path {
+    margin: -6px 0 0;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted-2);
+    overflow-wrap: anywhere;
+  }
+
+  .auto {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    font-size: 14px;
+  }
+  .auto-check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+  .interval { display: inline-flex; align-items: center; gap: 4px; }
+  .interval.off { opacity: 0.5; }
+  .interval input {
+    width: 60px;
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .unit { margin-right: 6px; font-size: 13px; color: var(--muted); }
+  .auto-note { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .auto-msg { margin: 0; font-size: 13px; color: var(--muted); }
+
+  .batch { display: flex; flex-direction: column; gap: 8px; }
+
+  .folder-empty { margin: 0; padding: 8px 0; font-size: 14px; color: var(--muted); }
+
+  .file-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border-soft); }
+  .file-row { border-bottom: 1px solid var(--border-soft); }
+  .file-row:has(.sk) { padding: 14px 0; }
+  .sk-name { display: block; width: 45%; height: 12px; }
+  .file-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .file-expand {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 52px;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .chevron { flex-shrink: 0; font-size: 16px; color: var(--muted-2); }
+  .file-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .file-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    color: var(--text-bright);
+  }
+  .file-subdir { color: var(--muted-2); }
+  .file-meta { display: flex; flex-wrap: wrap; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .file-meta > :global(span + span)::before { content: '·'; margin: 0 8px; color: var(--muted-2); }
+  .file-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; min-width: 0; }
+  .file-note {
+    margin: 0 0 12px 24px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--error);
+    overflow-wrap: anywhere;
+  }
+  .added.review { color: var(--warning); }
+  .added { display: inline-flex; align-items: center; gap: 6px; min-width: 64px; justify-content: flex-end; font-size: 13px; color: var(--muted); }
+  .added .pxi { font-size: 16px; }
+  .file-actions .btn-secondary { min-width: 64px; overflow: hidden; }
+
+  .file-detail { padding: 0 0 16px 24px; }
+  .tags-grid {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 16px;
+    margin: 0;
+    font-size: 13px;
+  }
+  .tags-grid dt { color: var(--muted-2); }
+  .tags-grid dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+  .no-tags { margin: 0; font-size: 13px; color: var(--muted); }
+  .detail-path {
+    margin: 10px 0 0;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted-2);
+    overflow-wrap: anywhere;
   }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
-    h1 { font-size: 28px; }
+    .dropzone { padding: 36px 16px; }
+    .dz-drop { display: none; }
+    .dz-touch { display: inline; }
+    .dz-actions { width: 100%; }
+    .dz-actions :global(.btn-secondary) { flex: 1; min-height: 44px; }
+    .quiet { min-height: 44px; }
+    .q-head :global(.btn-primary), .q-head :global(.btn-secondary) { min-height: 44px; }
+    .q-row { min-height: 44px; }
+    .q-state { min-width: 0; }
+    .sec-head { flex-wrap: wrap; }
+    .sec-actions :global(.btn-secondary) { min-height: 44px; }
     .interval input { min-height: 44px; }
-    .dropzone { padding: 32px 16px; }
-    .header-actions, .dz-actions, .up-actions { flex-wrap: wrap; }
-    .file-header { flex-wrap: wrap; padding: 8px 4px; }
-    .file-expand { flex-basis: 100%; min-height: 44px; }
-    .file-actions { flex-wrap: wrap; width: 100%; justify-content: flex-end; }
-    .file-detail { padding: 0 8px 16px 36px; }
-    .tags-grid { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
-    .tags-grid dd, .callout-body { overflow-wrap: anywhere; }
-    .files-head { flex-wrap: wrap; }
-    .dir-path { max-width: 100%; }
-    .switch-label { min-height: 44px; }
-    .result-msg { display: block; white-space: normal; overflow-wrap: anywhere; }
+    .file-actions :global(.btn-sm) { min-height: 44px; }
+    .file-expand { min-height: 44px; }
   }
 </style>

@@ -11,7 +11,7 @@
 >
 > **@barthofu:** thanks for bringing my work into Soundome! Take anything you find useful from here. These are the differences worth a look:
 >
-> - **Validations:** tracks flagged `audio_duration_mismatch` don't appear in any tab on `develop`. They do here.
+> - **Review (Validations):** tracks flagged `audio_duration_mismatch` don't appear in any tab on `develop`. They do here.
 > - **Downloads:** a shortened file no longer replaces a complete one, and SoundCloud downloads keep their original metadata when no AI backend is available.
 > - **Speed:** track lists load their albums, artists, and references in bulk instead of one track at a time.
 > - **Web app:** it works behind a login proxy such as Cloudflare Access, and buttons no longer stay highlighted after a tap on iOS.

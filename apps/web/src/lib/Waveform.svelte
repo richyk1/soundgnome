@@ -87,6 +87,7 @@
     duration,
     onSeek,
     available = $bindable(false),
+    dragging = $bindable(false),
   }: {
     waveformUrl: string | null | undefined;
     srcUrl?: string | null;
@@ -96,13 +97,14 @@
     onSeek: (secs: number) => void;
     /** Whether usable peaks are loaded, so the caller can fall back. Bindable. */
     available?: boolean;
+    /** True while the user is dragging to seek. Bindable. */
+    dragging?: boolean;
   } = $props();
 
   let canvas: HTMLCanvasElement | null = $state(null);
   let peaks: number[] | null = $state(null);
   let loading = $state(false);
   let sizeTick = $state(0);
-  let dragging = $state(false);
   // Reveal progress 0->1 when peaks resolve from the skeleton; 1 = no animation.
   let reveal = $state(1);
   let revealRaf = 0;

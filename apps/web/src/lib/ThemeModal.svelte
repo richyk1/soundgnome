@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { THEMES, setThemePreference, theme, type ThemePreference } from './theme.svelte';
+  import Dialog from './Dialog.svelte';
+  import { THEMES, setThemePreference, theme, type Theme, type ThemePreference } from './theme.svelte';
 
   interface Props {
     open: boolean;
@@ -7,242 +8,151 @@
   }
   let { open, onClose }: Props = $props();
 
-  let dialogEl: HTMLDialogElement | undefined = $state(undefined);
+  /** What each theme looks like: its page, raised surface, text and accent colours. */
+  const LOOK: Record<Theme, { bg: string; surface: string; text: string; accent: string }> = {
+    dark: { bg: '#000000', surface: '#19191b', text: '#ededed', accent: '#a86af4' },
+    light: { bg: '#ffffff', surface: '#ebebeb', text: '#171717', accent: '#7438dc' },
+    nord: { bg: '#2e3440', surface: '#434c5e', text: '#e5e9f0', accent: '#88c0d0' },
+    poimandres: { bg: '#1b1e28', surface: '#303340', text: '#e4f0fb', accent: '#5de4c7' },
+    'github-legacy': { bg: '#ffffff', surface: '#e1e4e8', text: '#24292e', accent: '#0366d6' },
+    discord: { bg: '#313338', surface: '#404249', text: '#dbdee1', accent: '#949cf7' },
+    spotify: { bg: '#121212', surface: '#282828', text: '#f0f0f0', accent: '#1db954' },
+    'soundcloud-dark': { bg: '#111111', surface: '#2b2b2b', text: '#f2f2f2', accent: '#ff5500' },
+  };
 
-  $effect(() => {
-    if (!dialogEl) return;
-    if (open) {
-      if (!dialogEl.open) dialogEl.showModal();
-    } else {
-      if (dialogEl.open) dialogEl.close();
-    }
-  });
+  let fading: number | undefined;
 
+  /** Colours change through a short crossfade instead of one hard swap. */
   function pick(pref: ThemePreference) {
+    if (pref === theme.preference) return;
+    const root = document.documentElement;
+    window.clearTimeout(fading);
+    root.classList.add('theme-fading');
     setThemePreference(pref);
+    fading = window.setTimeout(() => root.classList.remove('theme-fading'), 260);
   }
 </script>
 
-<dialog
-  bind:this={dialogEl}
-  onclose={onClose}
-  onclick={(e) => { if (e.target === dialogEl) onClose(); }}
-  onkeydown={(e) => { if (e.key === 'Escape') onClose(); }}
-  class="theme-dialog"
-  aria-labelledby="theme-dialog-title"
->
-  <div class="dialog-header">
-    <h2 id="theme-dialog-title">Theme</h2>
-    <button class="dialog-close" onclick={onClose} aria-label="Close">
-      <i class="pxi pxi-close" aria-hidden="true"></i>
-    </button>
-  </div>
+{#snippet preview(look: { bg: string; surface: string; text: string; accent: string })}
+  <span class="preview" style:background={look.bg} aria-hidden="true">
+    <span class="line" style:background={look.text}></span>
+    <span class="line short" style:background={look.accent}></span>
+    <span class="block" style:background={look.surface}></span>
+  </span>
+{/snippet}
 
-  <div class="dialog-body">
+<Dialog {open} {onClose} title="Theme" width={520}>
+  <div class="tiles" role="group" aria-label="Theme">
     <button
-      class="theme-row auto-row"
+      type="button"
+      class="tile"
       class:active={theme.preference === 'auto'}
       aria-pressed={theme.preference === 'auto'}
       onclick={() => pick('auto')}
     >
-      <span class="swatch-pair" aria-hidden="true">
-        <span class="swatch" style="background: #ffffff"></span>
-        <span class="swatch" style="background: #000000"></span>
-        <span class="swatch" style="background: #a86af4"></span>
+      <span class="preview split" aria-hidden="true">
+        <span class="half" style:background={LOOK.light.bg}>
+          <span class="line" style:background={LOOK.light.text}></span>
+          <span class="line short" style:background={LOOK.light.accent}></span>
+          <span class="block" style:background={LOOK.light.surface}></span>
+        </span>
+        <span class="half" style:background={LOOK.dark.bg}>
+          <span class="line" style:background={LOOK.dark.text}></span>
+          <span class="line short" style:background={LOOK.dark.accent}></span>
+          <span class="block" style:background={LOOK.dark.surface}></span>
+        </span>
       </span>
-      <span class="theme-meta">
-        <span class="theme-name">Auto</span>
-        <span class="theme-desc">Light 07:00–19:00, Dark at night</span>
-      </span>
-      {#if theme.preference === 'auto'}
-        <i class="pxi pxi-check check-icon" aria-hidden="true"></i>
-      {/if}
+      <span class="name">Auto</span>
+      <span class="sub">Light 7am to 7pm</span>
     </button>
 
-    <div class="theme-grid" role="group" aria-label="Color themes">
-      {#each THEMES as item}
-        {@const selected = theme.preference === item.id}
-        <button
-          class="theme-row"
-          class:active={selected}
-          aria-pressed={selected}
-          onclick={() => pick(item.id)}
-        >
-          <span class="swatch-pair" aria-hidden="true">
-            {#each item.swatches as color}
-              <span class="swatch" style="background: {color}"></span>
-            {/each}
-          </span>
-          <span class="theme-meta">
-            <span class="theme-name">{item.label}</span>
-            <span class="theme-scheme">{item.scheme}</span>
-          </span>
-          {#if selected}
-            <i class="pxi pxi-check check-icon" aria-hidden="true"></i>
-          {/if}
-        </button>
-      {/each}
-    </div>
+    {#each THEMES as item}
+      <button
+        type="button"
+        class="tile"
+        class:active={theme.preference === item.id}
+        aria-pressed={theme.preference === item.id}
+        onclick={() => pick(item.id)}
+      >
+        {@render preview(LOOK[item.id])}
+        <span class="name">{item.label}</span>
+      </button>
+    {/each}
   </div>
-</dialog>
+</Dialog>
 
 <style>
-  .theme-dialog {
-    position: fixed;
-    top: calc(var(--app-top, 0px) + 16px);
-    bottom: auto;
-    margin: 0 auto;
-    width: min(520px, calc(100vw - 32px));
-    max-height: calc(var(--app-height, 100dvh) - 32px);
-    padding: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    box-sizing: border-box;
-    background: var(--float);
-    border: 1px solid var(--float-border);
-    border-radius: var(--radius-panel);
-    box-shadow: var(--float-shadow);
-    color: var(--text);
-    font-family: var(--font-body);
-  }
-  .theme-dialog::backdrop { background: var(--overlay); }
-  .theme-dialog[open] { animation: theme-in var(--motion-normal) var(--ease-out); }
-  .theme-dialog[open]::backdrop { animation: theme-backdrop-in var(--motion-fast) var(--ease-out); }
-  @keyframes theme-in {
-    from { opacity: 0; translate: 0 8px; }
-    to { opacity: 1; translate: 0 0; }
-  }
-  @keyframes theme-backdrop-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .theme-dialog[open],
-    .theme-dialog[open]::backdrop { animation: none; }
-  }
-
-  .dialog-header {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 16px 16px 14px 20px;
-    background: var(--float);
-    border-bottom: 1px solid var(--border);
-  }
-  .dialog-header h2 {
-    margin: 0;
-    font-size: 18px;
-    line-height: 1.3;
-  }
-  .dialog-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    background: none;
-    color: var(--muted);
-    font-size: 16px;
-    cursor: pointer;
-  }
-  .dialog-close:hover { background: var(--surface-2); color: var(--text-bright); }
-  .dialog-close:active { border-color: var(--border-heavy); }
-
-  .dialog-body {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px 20px 20px;
-  }
-
-  .theme-grid {
+  .tiles {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 20px 16px;
+    padding-top: 12px;
   }
-  @media (max-width: 480px) {
-    .theme-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
+  @media (min-width: 480px) {
+    .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 
-  .theme-row {
+  .tile {
     display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    min-height: 48px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--surface);
-    color: var(--text);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-bright);
     font-family: inherit;
     text-align: left;
     cursor: pointer;
-    transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
   }
-  .theme-row:hover {
-    background: var(--surface-2);
-    border-color: var(--border-strong);
-  }
-  .theme-row.active {
-    border-color: var(--accent);
-    background: var(--accent-muted);
-  }
+  .name { margin-top: 6px; font-size: 14px; font-weight: 500; line-height: 1.3; }
+  .sub { font-size: 13px; line-height: 1.3; color: var(--muted); }
 
-  .swatch-pair {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-  }
-  .swatch {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    border: 1px solid var(--border-heavy);
-  }
-  .swatch + .swatch {
-    margin-left: -4px;
-  }
-
-  .theme-meta {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    flex: 1;
-  }
-  .theme-name {
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--text-bright);
+  .preview {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 56px;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    border: 1px solid var(--border-heavy);
+    border-radius: var(--radius-control);
+    transition: box-shadow var(--motion-fast) var(--ease-out);
   }
-  .theme-desc,
-  .theme-scheme {
-    font-size: 12px;
-    color: var(--muted-2);
+  .tile:hover .preview { border-color: var(--muted-2); }
+  .tile.active .preview {
+    box-shadow: 0 0 0 2px var(--float), 0 0 0 4px var(--accent);
   }
-  .theme-scheme {
-    font-family: var(--font-mono);
-    text-transform: uppercase;
-    font-size: 10px;
-    letter-spacing: 0.06em;
+  .tile:focus-visible { outline: none; }
+  .tile:focus-visible .preview { outline: 2px solid var(--accent); outline-offset: 4px; }
+  @media (forced-colors: active) {
+    .tile.active .preview { outline: 2px solid Highlight; outline-offset: 2px; }
   }
 
-  .check-icon {
-    flex-shrink: 0;
-    font-size: 16px;
-    color: var(--accent);
+  /* A miniature page: a line of text, a line of accent, a raised block. */
+  .split { display: flex; }
+  .half { position: relative; flex: 1; }
+  .line,
+  .block { position: absolute; display: block; border-radius: 2px; }
+  .line { top: 10px; left: 10px; width: 45%; height: 4px; }
+  .line.short { top: 19px; width: 25%; }
+  .block { right: 10px; bottom: 8px; left: 10px; height: 14px; }
+  .half .line,
+  .half .block { left: 8px; }
+  .half .line { width: 55%; }
+  .half .line.short { width: 30%; }
+  .half .block { right: 0; left: 8px; }
+  .half:last-child .block { right: 8px; }
+
+  /* Theme change: colours cross-fade rather than snap. */
+  :global(:root.theme-fading),
+  :global(:root.theme-fading *),
+  :global(:root.theme-fading *::before),
+  :global(:root.theme-fading *::after) {
+    transition:
+      background-color var(--motion-normal) var(--ease-out),
+      border-color var(--motion-normal) var(--ease-out),
+      color var(--motion-normal) var(--ease-out),
+      fill var(--motion-normal) var(--ease-out),
+      stroke var(--motion-normal) var(--ease-out) !important;
   }
 </style>

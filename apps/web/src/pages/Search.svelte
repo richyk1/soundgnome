@@ -5,6 +5,7 @@
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import { getTracksPage } from '../lib/api';
   import TrackTable from '../lib/library/TrackTable.svelte';
+  import { roll } from '../lib/motion';
   import type { LibraryTrackDto } from '../lib/types';
 
   let q = $state('');
@@ -67,18 +68,15 @@
 <div class="search-page">
   <header class="page-head">
     <h1>Search</h1>
-    {#if lib.counts.tracks_finalized > 0}
-      <p class="page-meta">{lib.counts.tracks_finalized} tracks in library</p>
-    {/if}
   </header>
 
   <div class="search-head">
     <i class="pxi pxi-search field-icon" aria-hidden="true"></i>
     <input
-      type="text"
-      class="search-input"
-      placeholder="Search your library"
-      aria-label="Search your library"
+      type="search"
+      class="search search-input"
+      placeholder="Search tracks"
+      aria-label="Search tracks"
       autocomplete="off"
       spellcheck="false"
       value={q}
@@ -92,10 +90,7 @@
   </div>
 
   {#if !q.trim()}
-    <div class="empty">
-      <i class="pxi pxi-search" aria-hidden="true"></i>
-      <p class="empty-hint">Search across your tracks, artists, and albums.</p>
-    </div>
+    <!-- Nothing to show until there is a query. -->
   {:else if searching && results.length === 0}
     <div class="empty">
       <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>
@@ -104,11 +99,11 @@
   {:else if results.length === 0}
     <div class="empty">
       <i class="pxi pxi-search" aria-hidden="true"></i>
-      <p class="empty-title">No matches for "{q}".</p>
+      <p class="empty-title">Nothing found for "{q.trim()}".</p>
     </div>
   {:else}
-    <section class="group" aria-labelledby="search-tracks">
-      <h2 class="group-title" id="search-tracks">Tracks <span class="group-count">{total}</span></h2>
+    <section class="group" aria-label="Search results">
+      <p class="result-count" aria-live="polite"><span use:roll={total}>{total}</span> {total === 1 ? 'track' : 'tracks'}</p>
       <TrackTable tracks={results} showAlbumCol={true} />
     </section>
   {/if}
@@ -137,14 +132,6 @@
   @media (min-width: 768px) {
     h1 { font-size: 32px; }
   }
-  .page-meta {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
-  }
-
   /* The input carries the global field look; icon and clear sit inside it. */
   .search-head {
     position: relative;
@@ -162,11 +149,16 @@
     transition: color var(--motion-fast) var(--ease-out);
   }
   .search-head:focus-within .field-icon { color: var(--accent); }
-  .search-input {
+  .search-head .search-input.search {
+    flex: none;
+    width: 100%;
+    max-width: none;
     min-height: 48px;
     padding-left: 40px;
     padding-right: 48px;
   }
+  /* The page draws its own clear button. */
+  .search-input::-webkit-search-cancel-button { appearance: none; display: none; }
   .clear {
     position: absolute;
     top: 50%;
@@ -194,26 +186,15 @@
     flex-direction: column;
     min-width: 0;
   }
-  .group-title {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
+  .result-count {
     margin: 0 0 4px;
     padding-bottom: 8px;
     border-bottom: 1px solid var(--border);
-    font-size: 15px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    color: var(--text-bright);
-  }
-  .group-count {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 400;
-    letter-spacing: 0;
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
+    color: var(--muted);
   }
+  .result-count span { display: inline-block; }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .search-input { min-height: 48px; }

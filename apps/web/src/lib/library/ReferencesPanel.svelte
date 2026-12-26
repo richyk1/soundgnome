@@ -1,5 +1,8 @@
 <script lang="ts">
   import type { ReferenceDto, AddReferenceBody } from '../types';
+  import { platformLabel } from './platform';
+  import { slide } from 'svelte/transition';
+  import { duration } from '../motion';
 
   interface Props {
     references: ReferenceDto[];
@@ -25,28 +28,8 @@
   const REF_TYPES = ['Source', 'Provider', 'Metadata', 'Reference'] as const;
   const PLATFORM_OVERRIDES = ['Auto', 'Spotify', 'SoundCloud', 'MusicBrainz', 'YoutubeMusic', 'Youtube', 'Bandcamp', 'Unknown'] as const;
 
-  function platformLabel(p: string): string {
-    const map: Record<string, string> = {
-      soundcloud: 'SoundCloud',
-      musicbrainz: 'MusicBrainz',
-      youtubemusic: 'YT Music',
-      youtube: 'YouTube',
-      bandcamp: 'Bandcamp',
-      spotify: 'Spotify',
-      unknown: 'Unknown',
-      auto: 'Auto (from link)',
-    };
-    return map[p.toLowerCase()] ?? p;
-  }
-
   function refTypeLabel(t: string): string {
-    const map: Record<string, string> = {
-      Source: 'Source',
-      Provider: 'Provider',
-      Metadata: 'Metadata',
-      Reference: 'Reference',
-    };
-    return map[t] ?? t;
+    return t;
   }
 
   function resetForm() {
@@ -82,7 +65,7 @@
   }
 
   async function handleDelete(ref: ReferenceDto) {
-    if (!confirm('Remove this reference?')) return;
+    if (!confirm('Remove this link?')) return;
     try {
       await onDelete(ref);
     } catch (err) {
@@ -93,15 +76,19 @@
 
 <section class="refs-panel">
   <div class="refs-header">
-    <h4 class="refs-title">References <span class="refs-count">{references.length}</span></h4>
+    <h4 class="refs-title">Links</h4>
     <button class="btn-ghost btn-sm" onclick={() => (formOpen = !formOpen)} aria-expanded={formOpen}>
-      {#if formOpen}<i class="pxi pxi-close" aria-hidden="true"></i>Close{:else}<i class="pxi pxi-plus" aria-hidden="true"></i>Add{/if}
+      {formOpen ? 'Cancel' : 'Add link'}
     </button>
   </div>
 
   {#if formOpen}
-    <div class="ref-form">
+    <div class="ref-form" transition:slide={{ duration: duration(200) }}>
       <div class="ref-form-row">
+        <label class="ref-field ref-field-link">
+          Link
+          <input bind:value={link} type="url" placeholder="Paste a link" />
+        </label>
         <label class="ref-field ref-field-type">
           Type
           <select bind:value={refType}>
@@ -110,63 +97,50 @@
             {/each}
           </select>
         </label>
-        <label class="ref-field ref-field-link">
-          Link
-          <input
-            bind:value={link}
-            type="url"
-            placeholder="https://… (platform & id are inferred automatically)"
-          />
-        </label>
       </div>
 
       <button type="button" class="btn-toggle-advanced" aria-expanded={advancedOpen} onclick={() => (advancedOpen = !advancedOpen)}>
-        <i class="pxi {advancedOpen ? 'pxi-chevron-down' : 'pxi-chevron-right'}" aria-hidden="true"></i>
-        Advanced (override platform or set an id without a link)
+        More options
+        <i class="pxi {advancedOpen ? 'pxi-chevron-up' : 'pxi-chevron-down'}" aria-hidden="true"></i>
       </button>
 
       {#if advancedOpen}
-        <div class="ref-form-row">
+        <div class="ref-form-row" transition:slide={{ duration: duration(200) }}>
           <label class="ref-field">
             Platform
             <select bind:value={platformOverride}>
               {#each PLATFORM_OVERRIDES as p}
-                <option value={p}>{platformLabel(p)}</option>
+                <option value={p}>{p === 'Auto' ? 'Detect from link' : platformLabel(p)}</option>
               {/each}
             </select>
           </label>
           <label class="ref-field">
-            External ID
-            <input
-              bind:value={externalId}
-              type="text"
-              placeholder="e.g. spotify track id"
-            />
+            ID on that platform
+            <input bind:value={externalId} type="text" />
           </label>
         </div>
       {/if}
 
       <div class="ref-form-actions">
-        <button class="btn-cancel btn-sm" onclick={resetForm} disabled={saving}>Cancel</button>
         <button
           class="btn-save btn-sm"
           onclick={handleAdd}
           disabled={saving || (!link.trim() && !externalId.trim())}
         >
-          {#if saving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}Save
+          {#if saving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}Add link
         </button>
       </div>
     </div>
   {/if}
 
-  {#if references.length === 0 && !formOpen}
-    <p class="refs-empty">No references.</p>
+  {#if references.length === 0}
+    {#if !formOpen}<p class="refs-empty">No links yet.</p>{/if}
   {:else}
     <ul class="refs-list">
       {#each references as ref (ref.id ?? `${ref.platform}-${ref.external_id}-${ref.external_url}`)}
         <li class="ref-item">
-          <span class="ref-tag ref-type">{refTypeLabel(ref.ref_type)}</span>
-          <span class="ref-tag ref-platform">{platformLabel(ref.platform)}</span>
+          <span class="ref-name">{platformLabel(ref.platform)}</span>
+          <span class="ref-type">{refTypeLabel(ref.ref_type)}</span>
           <span class="ref-target">
             {#if ref.external_url}
               <a href={ref.external_url} target="_blank" rel="noopener noreferrer" class="ref-link">
@@ -180,8 +154,8 @@
           <button
             class="btn-delete-ref"
             onclick={() => handleDelete(ref)}
-            title="Remove reference"
-            aria-label="Remove reference"
+            title="Remove link"
+            aria-label="Remove link"
           ><i class="pxi pxi-close" aria-hidden="true"></i></button>
         </li>
       {/each}
@@ -207,21 +181,11 @@
   }
 
   .refs-title {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
     margin: 0;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--text-bright);
-  }
-  .refs-count {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
   }
 
   /* ── Form ─────────────────────────────────────────────────────────────── */
@@ -229,10 +193,6 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--surface);
   }
 
   .ref-form-row { display: flex; gap: 8px; }
@@ -254,12 +214,11 @@
   /* Selects have no global skin; match the global text inputs. */
   .ref-field select {
     padding: 10px 12px;
-    background: var(--bg);
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
     color: var(--text);
   }
-  .ref-field input { background: var(--bg); }
 
   .btn-toggle-advanced {
     display: inline-flex;
@@ -271,7 +230,7 @@
     background: none;
     color: var(--muted);
     font-family: inherit;
-    font-size: 12px;
+    font-size: 13px;
     text-align: left;
     cursor: pointer;
   }
@@ -311,20 +270,8 @@
   }
   .ref-item:last-child { border-bottom: 1px solid var(--border-soft); }
 
-  .ref-tag {
-    flex: 0 0 auto;
-    padding: 1px 5px;
-    border-radius: 4px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.06em;
-    line-height: 1.5;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-  .ref-type { border: 1px solid var(--border-strong); color: var(--muted); }
-  .ref-platform { border: 1px solid transparent; background: var(--surface-2); color: var(--text); }
+  .ref-name { flex: 0 0 auto; font-weight: 500; color: var(--text-bright); }
+  .ref-type { flex: 0 0 auto; color: var(--muted-2); }
 
   .ref-target { flex: 1; min-width: 0; display: flex; }
 

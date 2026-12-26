@@ -1,94 +1,66 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-
-  // `beforeinstallprompt` isn't in the DOM lib; minimal shape for what we use.
-  interface BeforeInstallPromptEvent extends Event {
-    prompt: () => Promise<void>;
-    userChoice: Promise<{ outcome: string }>;
-  }
-
-  let deferred: BeforeInstallPromptEvent | null = $state(null);
-  let installed = $state(false);
-  let isIOS = $state(false);
-  let showIosHint = $state(false);
-
-  function isStandalone(): boolean {
-    // navigator.standalone is iOS-only and not in the TS lib.
-    const nav = navigator as Navigator & { standalone?: boolean };
-    return (
-      window.matchMedia?.('(display-mode: standalone)').matches === true || nav.standalone === true
-    );
-  }
-
-  onMount(() => {
-    if (isStandalone()) {
-      installed = true;
-      return;
-    }
-    isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-
-    const onPrompt = (e: Event) => {
-      e.preventDefault();
-      // Browser install event; no standard TS type for it.
-      deferred = e as BeforeInstallPromptEvent;
-    };
-    const onInstalled = () => {
-      installed = true;
-      deferred = null;
-    };
-    window.addEventListener('beforeinstallprompt', onPrompt);
-    window.addEventListener('appinstalled', onInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onPrompt);
-      window.removeEventListener('appinstalled', onInstalled);
-    };
-  });
-
-  async function install() {
-    if (deferred) {
-      await deferred.prompt();
-      try {
-        await deferred.userChoice;
-      } catch {
-        /* dismissed */
-      }
-      deferred = null;
-    } else if (isIOS) {
-      showIosHint = !showIosHint;
-    }
-  }
+  import { canInstall, dismissInstall, install, startInstall } from '../lib/install.svelte';
 </script>
 
-{#if !installed && (deferred || isIOS)}
-  <button class="btn-ghost install-btn" onclick={install}>
-    <i class="pxi pxi-download" aria-hidden="true"></i>Install app
-  </button>
-  {#if showIosHint}
-    <p class="ios-hint">
-      Tap the <strong>Share</strong> icon in Safari, then <strong>Add to Home Screen</strong>.
-    </p>
+{#if canInstall() && !install.dismissed}
+  <div class="install">
+    <button type="button" class="install-btn" onclick={startInstall}>
+      <i class="pxi pxi-download" aria-hidden="true"></i>Install app
+    </button>
+    <button type="button" class="install-close" onclick={dismissInstall} aria-label="Hide install button">
+      <i class="pxi pxi-close" aria-hidden="true"></i>
+    </button>
+  </div>
+  {#if install.iosHint}
+    <p class="ios-hint">In Safari, tap Share, then Add to Home Screen.</p>
   {/if}
 {/if}
 
 <style>
-  /* Secondary hairline control, left-aligned like the sidebar nav rows. */
+  /* Sits with the sidebar rows. */
+  .install {
+    display: flex;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+  .install-btn,
+  .install-close {
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--muted);
+    font-family: var(--font-body);
+    cursor: pointer;
+  }
   .install-btn {
-    justify-content: flex-start;
+    display: flex;
+    flex: 1;
+    align-items: center;
     gap: 10px;
-    width: 100%;
+    min-height: 36px;
     padding: 0 10px;
-    margin-bottom: 8px;
+    font-size: 14px;
+    font-weight: 500;
     text-align: left;
   }
+  .install-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+  .install-btn .pxi { font-size: 16px; color: var(--muted-2); }
+  .install-close .pxi { font-size: 14px; }
+  .install-btn:hover,
+  .install-close:hover { background: var(--surface); color: var(--text-bright); }
   .ios-hint {
     margin: 0 0 8px;
     padding: 0 10px;
-    font-size: 12px;
-    line-height: 1.5;
+    font-size: 13px;
+    line-height: 1.45;
     color: var(--muted);
-  }
-  .ios-hint strong {
-    font-weight: 600;
-    color: var(--text);
   }
 </style>

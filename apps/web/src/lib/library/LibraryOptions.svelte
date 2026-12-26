@@ -32,7 +32,11 @@
 </script>
 
 <div class="collection-toolbar">
-  <div class="search-slot">{@render search()}</div>
+  <div class="search-slot">
+    {@render search()}
+    <!-- Shown while the field is empty; the same key works on every library tab. -->
+    <kbd class="search-kbd">S</kbd>
+  </div>
   <details bind:this={detailsEl} bind:open={expanded}>
     <summary aria-label="Sort and view options" title="Sort and view options">
       <i class="pxi pxi-sliders-vertical" aria-hidden="true"></i>
@@ -42,11 +46,39 @@
 </div>
 
 <style>
-  .collection-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; min-width: 0; }
+  /* One toolbar for all four tabs, pinned under the header while the collection scrolls. */
+  .collection-toolbar {
+    position: sticky;
+    top: var(--library-header-height, 0px);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    margin-bottom: 8px;
+    padding: 4px 0 12px;
+    background: var(--bg);
+    box-shadow: 0 1px 0 var(--border);
+  }
 
   /* Search: one field with a 16px pixel glyph; tabs render `.pxi-search` + `input.search`. */
   .search-slot { position: relative; flex: 1 1 240px; max-width: 360px; min-width: 0; }
-  .search-slot :global(.search) { width: 100%; max-width: none; box-sizing: border-box; padding-left: 36px; }
+  .search-slot :global(.search) { width: 100%; max-width: none; box-sizing: border-box; padding-left: 36px; padding-right: 36px; }
+  .search-kbd {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    translate: 0 -50%;
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted-2);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  .search-slot :global(.search:not(:placeholder-shown) ~ .search-kbd) { display: none; }
   .search-slot :global(.pxi-search) {
     position: absolute;
     left: 12px;
@@ -63,11 +95,13 @@
   .options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; min-width: 0; }
   .options :global(.opt-row) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
   .options :global(.view-toggle button) { justify-content: center; min-width: 36px; min-height: 34px; font-size: 16px; }
+  .options :global(.filter-btn) { min-height: 36px; }
   .options :global(.count) { margin-left: 4px; white-space: nowrap; }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
-    .collection-toolbar { display: block; position: relative; margin-bottom: 12px; }
-    .search-slot { position: absolute; top: 0; left: 0; right: 52px; max-width: none; }
+    .collection-toolbar { display: block; margin-bottom: 4px; padding-bottom: 8px; }
+    .search-kbd { display: none; }
+    .search-slot { position: absolute; top: 4px; left: 0; right: 52px; max-width: none; }
     .search-slot :global(.search) { min-width: 0; min-height: 44px; font-size: 16px; }
     details { display: block; width: 100%; min-width: 0; }
     summary {
@@ -96,30 +130,30 @@
       background: var(--accent-muted);
     }
 
-    /* Floating panel with hairline rows, like the shell's More sheet. */
+    /* The panel is a page-width band in the page's own ground, with hairline rows:
+       it reads as the next part of the page rather than a floating card. */
     .options {
       position: absolute;
-      top: 52px;
-      left: 0;
-      right: 0;
+      top: 56px;
+      left: calc(-1 * var(--space-page));
+      right: calc(-1 * var(--space-page));
       z-index: 30;
       display: flex;
       flex-direction: column;
       align-items: stretch;
       gap: 0;
-      padding: 4px 16px;
-      border: 1px solid var(--float-border);
-      border-radius: var(--radius-panel);
-      background: var(--float);
-      box-shadow: var(--float-shadow);
+      padding: 0 var(--space-page);
+      border-block: 1px solid var(--border);
+      background: var(--bg);
+      transform-origin: top;
     }
     .options :global(.opt-row) { min-height: 56px; padding: 6px 0; }
     .options :global(.opt-row + .opt-row) { border-top: 1px solid var(--border-soft); }
     .options :global(.sort-controls) { flex: 1 1 auto; }
-    .options :global(.view-toggle button) { min-width: 44px; min-height: 42px; }
+    .options :global(.view-toggle button) { min-width: 44px; min-height: 44px; }
+    .options :global(.filter-btn) { min-height: 44px; }
     .options :global(.count) { display: none; }
-    details[open] .options { animation: options-open var(--motion-fast) var(--ease-out); }
+    details[open] .options { animation: menu-pop var(--motion-fast) var(--ease-out); }
   }
-  @keyframes options-open { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { summary { transition: none; } details[open] .options { animation: none; } }
 </style>

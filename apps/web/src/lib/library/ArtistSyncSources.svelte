@@ -2,6 +2,7 @@
   import { getSyncSchedules, createSyncSchedule, deleteSyncSchedule } from '../api';
   import type { SyncScheduleDto } from '../api';
   import type { ReferenceDto } from '../types';
+  import { platformLabel } from './platform';
 
   let { artistId, artistName, references }: {
     artistId: number;
@@ -78,43 +79,39 @@
 </script>
 
 <div class="sync-panel">
-  <div class="sync-panel-title">Scheduled sync</div>
-  {#if syncError}
-    <p class="sync-error">{syncError}</p>
-  {/if}
+  <span class="sync-title">Automatic sync</span>
   {#if !syncSchedulesLoaded}
-    <p class="sync-empty">Loading…</p>
+    <span class="sync-note">Loading…</span>
   {:else if sources.length === 0}
-    <p class="sync-empty">No source reference yet — add one above to enable scheduled sync.</p>
+    <span class="sync-note">Add a Spotify, SoundCloud or YouTube Music link to sync this artist automatically.</span>
   {:else}
-    <div class="sync-sources">
-      {#each sources as ref (ref.id)}
-        {@const subscribed = ref.id != null && !!findSubscription(ref.id)}
-        <label class="sync-source" class:active={subscribed}>
-          <input
-            type="checkbox"
-            checked={subscribed}
-            disabled={ref.id == null || syncTogglingRefId === ref.id}
-            onchange={() => ref.id != null && toggleSourceSync(ref.id)}
-          />
-          {ref.platform}
-        </label>
-      {/each}
-    </div>
+    {#each sources as ref (ref.id)}
+      {@const subscribed = ref.id != null && !!findSubscription(ref.id)}
+      <label class="sync-source" class:active={subscribed}>
+        <input
+          type="checkbox"
+          checked={subscribed}
+          disabled={ref.id == null || syncTogglingRefId === ref.id}
+          onchange={() => ref.id != null && toggleSourceSync(ref.id)}
+        />
+        <span>{platformLabel(ref.platform)}</span>
+      </label>
+    {/each}
+  {/if}
+  {#if syncError}
+    <span class="sync-error" role="alert">{syncError}</span>
   {/if}
 </div>
 
 <style>
-  .sync-panel { margin-top: 0.4rem; }
-  .sync-panel-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 0.4rem; font-weight: 500; }
-  .sync-sources { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .sync-source {
-    display: inline-flex; align-items: center; gap: 0.4rem;
-    padding: 0.28rem 0.65rem; border-radius: 999px; border: 1px solid var(--border);
-    background: var(--surface-2); color: var(--muted); cursor: pointer; font-size: 0.8rem;
+  .sync-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 4px; font-size: 13px; }
+  .sync-title { color: var(--muted); font-weight: 500; }
+  .sync-source { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--muted); cursor: pointer; }
+  .sync-source.active { color: var(--text-bright); }
+  .sync-source input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-width: 0; min-height: 0; margin: 0; cursor: pointer; }
+  .sync-note { color: var(--muted); }
+  .sync-error { color: var(--error); }
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    .sync-source { min-height: 44px; }
   }
-  .sync-source.active { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-  .sync-source input[type="checkbox"] { cursor: pointer; }
-  .sync-empty { font-size: 0.8rem; color: var(--muted); margin: 0; }
-  .sync-error { font-size: 0.8rem; color: var(--error); margin: 0 0 0.4rem; }
 </style>

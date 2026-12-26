@@ -59,11 +59,6 @@ html {
   --rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --focus-ring: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
 
-  /* 2px ordered-dither checker; set background-size: 4px 4px. */
-  --dither-live: conic-gradient(var(--live) 90deg, transparent 90deg 180deg, var(--live) 180deg 270deg, transparent 270deg);
-  --dither-accent: conic-gradient(var(--accent) 90deg, transparent 90deg 180deg, var(--accent) 180deg 270deg, transparent 270deg);
-  --dither-muted: conic-gradient(var(--border-heavy) 90deg, transparent 90deg 180deg, var(--border-heavy) 180deg 270deg, transparent 270deg);
-
   --font-display: 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-body: 'Geist', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -89,7 +84,8 @@ html {
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --space-page: 32px;
-  --mini-player-height: 96px;
+  /* The player bar takes no room until something is loaded. */
+  --mini-player-height: 0px;
   --nav-height: 0px;
   --app-bottom-clearance: calc(var(--mini-player-height) + var(--nav-height) + var(--safe-bottom) + 16px);
 
@@ -158,14 +154,14 @@ html {
   --text-bright: #eceff4;
   --text: #e5e9f0;
   --muted: #b8c2d1;
-  --muted-2: #9aa5b8;
+  --muted-2: #a5afc0;
   --text-disabled: #616e88;
 
   --accent: #88c0d0;
   --accent-2: #8fbcbb;
   --accent-strong: #88c0d0;
   --on-accent: #2e3440;
-  --live: #81a1c1;
+  --live: #96b1cc;
   --live-2: #5e81ac;
   --on-live: #2e3440;
   --brand-warm: #d08770;
@@ -174,8 +170,8 @@ html {
   --on-success: #2e3440;
   --warning: #ebcb8b;
   --on-warning: #2e3440;
-  --error: #bf616a;
-  --on-error: #eceff4;
+  --error: #d89fa4;
+  --on-error: #0a0a0a;
 
   --overlay: rgba(25, 29, 36, 0.72);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -200,7 +196,7 @@ html {
   --text-bright: #ffffff;
   --text: #e4f0fb;
   --muted: #a6accd;
-  --muted-2: #767c9d;
+  --muted-2: #8b90ac;
   --text-disabled: #506477;
 
   --accent: #5de4c7;
@@ -216,7 +212,7 @@ html {
   --on-success: #1b1e28;
   --warning: #fffac2;
   --on-warning: #1b1e28;
-  --error: #d0679d;
+  --error: #d372a4;
   --on-error: #1b1e28;
 
   --overlay: rgba(13, 15, 20, 0.74);
@@ -242,21 +238,21 @@ html {
   --text-bright: #1b1f23;
   --text: #24292e;
   --muted: #586069;
-  --muted-2: #6a737d;
+  --muted-2: #677079;
   --text-disabled: #959da5;
 
   --accent: #0366d6;
   --accent-2: #005cc5;
   --accent-strong: #0366d6;
   --on-accent: #ffffff;
-  --live: #2188ff;
+  --live: #1b6ecf;
   --live-2: #6f42c1;
   --on-live: #ffffff;
   --brand-warm: #e36209;
 
-  --success: #22863a;
+  --success: #207f37;
   --on-success: #ffffff;
-  --warning: #b08800;
+  --warning: #896a00;
   --on-warning: #ffffff;
   --error: #cb2431;
   --on-error: #ffffff;
@@ -284,24 +280,24 @@ html {
   --text-bright: #ffffff;
   --text: #dbdee1;
   --muted: #b5bac1;
-  --muted-2: #949ba4;
+  --muted-2: #9ea4ac;
   --text-disabled: #5c6069;
 
-  --accent: #5865f2;
+  --accent: #949cf7;
   --accent-2: #7983f5;
   --accent-strong: #5865f2;
-  --on-accent: #ffffff;
-  --live: #00a8fc;
+  --on-accent: #0a0a0a;
+  --live: #0dacfc;
   --live-2: #5865f2;
-  --on-live: #ffffff;
+  --on-live: #0a0a0a;
   --brand-warm: #f23f43;
 
-  --success: #23a55a;
-  --on-success: #ffffff;
+  --success: #4fb77b;
+  --on-success: #0a0a0a;
   --warning: #f0b232;
   --on-warning: #1e1f22;
-  --error: #f23f43;
-  --on-error: #ffffff;
+  --error: #f68083;
+  --on-error: #0a0a0a;
 
   --overlay: rgba(15, 16, 18, 0.72);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -396,10 +392,11 @@ html {
   --rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
+:root[data-player-loaded] { --mini-player-height: 96px; }
+
 @media (max-width: 860px), (hover: none) and (pointer: coarse) {
   :root {
     --space-page: 16px;
-    --mini-player-height: 0px;
     --nav-height: 56px;
   }
   /* The floating player card: 64px plus the 8px gap above the tabs. */
@@ -585,11 +582,11 @@ button,
 :is(.btn-delete, .btn-danger):active:not(:disabled) { background: color-mix(in srgb, var(--error) 20%, transparent); }
 
 /* Native dialogs keep focus/Escape semantics and their existing positioning. */
-dialog[open]:not(.help-dialog),
+dialog[open],
 .modal-content {
   animation: dialog-enter var(--motion-normal) var(--ease-out);
 }
-dialog[open]:not(.help-dialog)::backdrop {
+dialog[open]::backdrop {
   animation: dialog-backdrop-enter var(--motion-fast) var(--ease-out);
 }
 @keyframes dialog-enter {
@@ -613,8 +610,8 @@ dialog[open]:not(.help-dialog)::backdrop {
   ::view-transition-new(*),
   .content-panel.navigation-enter-a,
   .content-panel.navigation-enter-b,
-  dialog[open]:not(.help-dialog),
-  dialog[open]:not(.help-dialog)::backdrop,
+  dialog[open],
+  dialog[open]::backdrop,
   .modal-content {
     animation: none;
   }
@@ -626,6 +623,28 @@ dialog[open]:not(.help-dialog)::backdrop {
 @keyframes pxi-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .pxi-spin { animation-duration: 2.4s; }
+}
+
+/* Loading placeholder for content whose shape is known. The delay keeps fast
+   responses from flashing it. */
+.sk {
+  border-radius: var(--radius-chip);
+  background: var(--surface-2);
+  animation: sk-appear 240ms 160ms var(--ease-out) backwards, sk-pulse 1.6s 400ms ease-in-out infinite;
+}
+@keyframes sk-appear { from { opacity: 0; } }
+@keyframes sk-pulse { 50% { opacity: 0.5; } }
+
+/* Menus and popovers grow out of what opened them; set transform-origin. */
+.menu-pop { animation: menu-pop var(--motion-fast) var(--ease-out); }
+@keyframes menu-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+
+/* A notice that arrives after an action settles in rather than jumping. */
+.callout { animation: notice-in var(--motion-normal) var(--ease-out); }
+@keyframes notice-in { from { opacity: 0; transform: translateY(-4px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sk, .menu-pop, .callout { animation: none; }
 }
 
 code {
@@ -743,7 +762,8 @@ code {
 }
 .btn-rate:hover { color: var(--text-bright); background: var(--surface-2); }
 .btn-rate.active-like { color: var(--accent); }
-.btn-rate.active-dislike { color: var(--error); }
+/* A dislike is a choice, not a fault, so it stays ink rather than error red. */
+.btn-rate.active-dislike { color: var(--text-bright); }
 
 .actions { white-space: nowrap; }
 /* Zero specificity: role classes (.btn-primary, .btn-danger, …) on these buttons win. */
@@ -768,10 +788,11 @@ code {
   margin-bottom: 16px;
   flex-wrap: wrap;
 }
-.search {
+/* One search field everywhere; the type selector outranks the generic input rule. */
+input.search[type] {
   flex: 1;
   min-width: 160px;
-  max-width: 320px;
+  max-width: 360px;
   min-height: 36px;
   padding: 0 12px;
   background: var(--surface);
@@ -783,11 +804,11 @@ code {
 }
 .search::placeholder { color: var(--muted-2); }
 
-/* Counts and other measurements are data: mono, tabular. */
+/* Counts and other measurements: body face, tabular figures. Mono is kept for
+   text a machine reads (ids, paths, commands, keys). */
 .count {
   margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--muted-2);
   display: none;
@@ -796,7 +817,7 @@ code {
   .count { display: block; }
 }
 
-/* Filter chips: small mono controls, like a tape deck's function keys. */
+/* Filter chips. */
 .filter-group { display: flex; gap: 4px; flex-wrap: wrap; }
 .filter-btn {
   display: inline-flex;
@@ -808,11 +829,9 @@ code {
   border-radius: var(--radius-chip);
   background: transparent;
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-family: inherit;
+  font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -827,10 +846,9 @@ code {
   border-radius: 4px;
   background: var(--warning-bg);
   color: var(--warning);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .view-toggle { display: flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
@@ -847,7 +865,7 @@ code {
 .view-toggle button:hover { background: var(--surface-2); color: var(--text); }
 .view-toggle button.active { background: var(--surface-2); color: var(--text-bright); }
 
-/* Tables: mono column heads, hairline rows. */
+/* Tables: quiet column heads, hairline rows. */
 .table-wrap {
   overflow-x: auto;
   max-width: 100%;
@@ -864,11 +882,8 @@ code {
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--muted-2);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   text-align: left;
   white-space: nowrap;
 }
@@ -929,7 +944,8 @@ code {
   pointer-events: none;
   transition: box-shadow var(--motion-fast) var(--ease-out);
 }
-.card.clickable:hover .cover-wrap::after { box-shadow: inset 0 0 0 1px var(--border-heavy); }
+/* Low specificity, so a selection ring wins over hover. */
+:where(.card.clickable:hover) .cover-wrap::after { box-shadow: inset 0 0 0 1px var(--border-heavy); }
 .card.warn-border .cover-wrap::after { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 60%, transparent); }
 .cover-wrap.artist-avatar { border-radius: 50%; }
 .cover-img { width: 100%; height: 100%; object-fit: cover; }
@@ -955,8 +971,7 @@ code {
 }
 .card-meta {
   margin-top: 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--muted-2);
 }
@@ -971,8 +986,7 @@ code {
   border-radius: 4px;
   background: var(--warning);
   color: var(--on-warning);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -981,7 +995,7 @@ code {
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
   font-family: var(--font-display);
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-bright);
@@ -1030,7 +1044,8 @@ code {
 .empty-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-bright); }
 .empty-hint { margin: 0; max-width: 40ch; font-size: 14px; line-height: 1.45; color: var(--muted); }
 
-/* Section tabs: mono labels over a hairline, violet underline on the active one. */
+/* Section tabs over a hairline. Add use:slideIndicator (lib/motion.ts) so the
+   underline travels from the old tab to the new one. */
 .tabs {
   display: flex;
   gap: 24px;
@@ -1049,11 +1064,9 @@ code {
   border: 0;
   background: none;
   color: var(--muted-2);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-family: inherit;
+  font-size: 14px;
   font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1066,12 +1079,11 @@ code {
   bottom: -1px;
   height: 2px;
   background: var(--accent);
-  transform: scaleX(0);
-  transition: transform var(--motion-fast) var(--ease-out);
+  opacity: 0;
 }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text-bright); }
-.tab.active::after { transform: scaleX(1); }
+.tab.active::after { opacity: 1; }
 
 /* ── Page frame ───────────────────────────────────────────────────────────── */
 .page-container {
@@ -1200,6 +1212,43 @@ canvas:focus-visible {
   outline-offset: 2px;
 }
 
+/* On/off setting: <input type="checkbox" role="switch" class="switch"> inside a
+   label or row that is itself the touch target. */
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--border-heavy);
+  border-radius: 10px;
+  background: var(--surface-2);
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+}
+.switch:checked { border-color: var(--accent); background: var(--accent); }
+.switch:checked::after { transform: translateX(16px); background: var(--on-accent); }
+.switch:disabled { opacity: 0.5; cursor: default; }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .switch::after { background: CanvasText; }
+  .switch:checked { background: Highlight; }
+  .switch:checked::after { background: Canvas; }
+}
+
 /* ── Browser surfaces ───────────────────────────────────────────────────── */
 ::selection {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
@@ -1240,7 +1289,10 @@ canvas:focus-visible {
   :root[data-editing] .merge-fab {
     display: none;
   }
-  button, a[role="button"], [role="button"], summary {
+  button, a[role="button"], [role="button"], summary,
+  :is(.btn-header, .btn-edit, .btn-cancel, .btn-ghost, .btn-secondary, .btn-save, .btn-accent,
+    .btn-primary, .btn-delete, .btn-danger, .btn-sm, .filter-btn),
+  .actions button {
     min-height: 44px;
   }
   button, a[role="button"] {
@@ -1255,7 +1307,7 @@ canvas:focus-visible {
     font-size: max(1rem, 16px) !important;
     min-height: 44px;
   }
-  .toolbar .search {
+  .toolbar input.search[type] {
     flex-basis: 100%;
     max-width: none;
   }

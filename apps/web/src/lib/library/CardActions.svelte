@@ -1,6 +1,6 @@
 <script lang="ts">
   type Action = { label: string; onSelect: () => unknown; pressed?: boolean; danger?: boolean };
-  let { title, actions, inline = false }: { title: string; actions: Action[]; inline?: boolean } = $props();
+  let { title, actions }: { title: string; actions: Action[] } = $props();
   const id = $props.id();
   const headingId = `${id}-title`;
   let dialog = $state<HTMLDialogElement>();
@@ -25,7 +25,7 @@
   }
 </script>
 
-<div class="card-actions" class:inline onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
+<div class="card-actions" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} role="presentation">
   <button class="actions-trigger" aria-label={`Actions for ${title}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? `${headingId}-dialog` : undefined} onclick={() => (open = true)}>
     <i class="pxi pxi-more-horizontal" aria-hidden="true"></i>
   </button>
@@ -48,33 +48,42 @@
 </div>
 
 <style>
-  .card-actions { position: absolute; top: 6px; right: 6px; z-index: 3; }
-  .card-actions.inline { position: static; }
-  /* A tinted ground chip, readable on art and sprites without a blur layer. */
+  .card-actions { position: relative; flex: 0 0 auto; }
   .actions-trigger, .close {
     display: grid;
     place-items: center;
     width: 32px;
     height: 32px;
     padding: 0;
-    border: 1px solid var(--border-strong);
+    border: 0;
     border-radius: var(--radius-chip);
-    background: color-mix(in srgb, var(--bg) 78%, transparent);
-    color: var(--text-bright);
+    background: none;
+    color: var(--muted);
     font: inherit;
-    font-size: 24px;
+    font-size: 16px;
     cursor: pointer;
     flex: 0 0 auto;
   }
-  .actions-trigger:hover, .close:hover { background: var(--surface-2); }
-  .close { background: transparent; border-color: transparent; color: var(--muted); }
-  /* Mouse and trackpad: the chip appears with hover or keyboard focus, so a grid
-     of covers is not stamped with a thousand buttons. Touch keeps it visible. */
+  .actions-trigger:hover, .close:hover { background: var(--surface-2); color: var(--text-bright); }
+
+  /* On a card the trigger sits at the end of the title row, never on the artwork. */
+  :global(.card-head) { position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; }
+  :global(.card-head > .card-title) { flex: 1 1 auto; min-width: 0; }
+  :global(.card-head) .card-actions { margin-right: -6px; }
   @media (hover: hover) and (pointer: fine) {
-    .card-actions:not(.inline) {
+    /* Mouse and trackpad: it shows with hover or focus, floating over the end of
+       the title on an opaque patch, so titles keep their full width. */
+    :global(.card-head) .card-actions {
+      position: absolute;
+      right: -4px;
+      top: 50%;
+      translate: 0 -50%;
+      margin: 0;
       opacity: 0;
       transition: opacity var(--motion-fast) var(--ease-out);
     }
+    :global(.card-head) .actions-trigger { background: var(--bg); }
+    :global(.card-head) .actions-trigger:hover { background: var(--surface-2); }
     :global(.card:hover) .card-actions,
     :global(.card:focus-within) .card-actions,
     .card-actions:has([aria-expanded="true"]) {
@@ -132,27 +141,8 @@
       transform: translate(-50%, -100%);
       width: calc(100vw - var(--safe-left, 0px) - var(--safe-right, 0px) - 16px);
     }
-    /* A quiet 28px chip inside the full 44px touch target, tucked into the corner. */
-    .card-actions:not(.inline) { top: 0; right: 0; }
-    .actions-trigger {
-      position: relative;
-      isolation: isolate;
-      width: 44px;
-      height: 44px;
-      border: 0;
-      background: transparent;
-      font-size: 16px;
-    }
-    .actions-trigger::before {
-      content: '';
-      position: absolute;
-      inset: 8px;
-      z-index: -1;
-      border-radius: var(--radius-chip);
-      /* Opaque, so sprite pixels under the corner never show through. */
-      background: var(--surface);
-      box-shadow: inset 0 0 0 1px var(--border-strong);
-    }
-    .actions-trigger:hover { background: transparent; }
+    /* A 16px glyph in a full 44px touch target; the negative margin keeps the title row compact. */
+    .actions-trigger { width: 44px; height: 44px; margin: -12px 0; }
+    :global(.card-head) .card-actions { margin-right: -12px; }
   }
 </style>

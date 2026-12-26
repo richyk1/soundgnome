@@ -1,15 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
+  import { fly, slide } from 'svelte/transition';
   import { getMissingTracks, resyncTrack, type MissingTrackDto } from './api';
-  import StatefulButton from './StatefulButton.svelte';
+  import { collapse, duration, roll } from './motion';
+  import { failure } from './reasons';
 
   let tracks = $state<MissingTrackDto[]>([]);
   let loading = $state(true);
   let error: string | null = $state(null);
 
-  const reduce =
-    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Each row works on its own, so several can download at once.
+  let phases: Record<number, 'working' | 'done'> = $state({});
+  let rowErrors: Record<number, string> = $state({});
 
   async function load() {
     loading = true;
@@ -17,7 +20,7 @@
     try {
       tracks = await getMissingTracks();
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : String(e);
+      error = failure('check your library', e);
     } finally {
       loading = false;
     }
@@ -28,58 +31,102 @@
   function meta(t: MissingTrackDto): string {
     return [t.artists.join(', '), t.album].filter(Boolean).join(' · ');
   }
+
+  // The path inside the library folder, not where that folder sits on the server.
+  function inLibrary(path: string): string {
+    const clean = path.replace(/\/\.\//g, '/');
+    const at = clean.indexOf('/library/');
+    return at >= 0 ? clean.slice(at + '/library/'.length) : clean;
+  }
+
+  // Working, then done, then the row closes up.
+  async function download(id: number) {
+    if (phases[id]) return;
+    phases[id] = 'working';
+    delete rowErrors[id];
+    try {
+      await resyncTrack(id);
+    } catch (e: unknown) {
+      delete phases[id];
+      rowErrors[id] = failure('download this track again', e);
+      return;
+    }
+    phases[id] = 'done';
+    await new Promise((resolve) => setTimeout(resolve, 420));
+    tracks = tracks.filter((x) => x.id !== id);
+    delete phases[id];
+  }
 </script>
 
 <section class="mf">
   <header class="mf-head">
-    <div class="mf-heading">
-      <h2><i class="pxi pxi-file" aria-hidden="true"></i>Missing files</h2>
-      <p class="mf-desc">
-        Library tracks whose audio file is gone from disk. Re-sync re-downloads it from the
-        original source and re-files it in place, keeping the track's identity.
-      </p>
-    </div>
-    <button class="btn-secondary btn-sm mf-refresh" onclick={load} disabled={loading}>
-      <i class="pxi {loading ? 'pxi-loader pxi-spin' : 'pxi-refresh'}" aria-hidden="true"></i>Refresh
-    </button>
+    <p class="mf-summary">
+      {#if loading && tracks.length === 0}
+        Checking your library
+      {:else if error}
+        Couldn't check your library
+      {:else if tracks.length === 0}
+        No files are missing
+      {:else}
+        <span use:roll={tracks.length}>{tracks.length}</span>
+        {tracks.length === 1 ? 'track is' : 'tracks are'} missing their file
+      {/if}
+    </p>
+    <button class="btn-secondary btn-sm" onclick={load} disabled={loading}>Refresh</button>
   </header>
 
   {#if loading && tracks.length === 0}
-    <p class="mf-status" role="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Checking library…</p>
+    <ul class="mf-list" aria-hidden="true">
+      {#each { length: 3 } as _}
+        <li class="mf-row">
+          <div class="mf-main">
+            <span class="sk sk-title"></span>
+            <span class="sk sk-meta"></span>
+          </div>
+        </li>
+      {/each}
+    </ul>
   {:else if error}
     <div class="callout callout-error" role="alert">
       <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-      <div class="callout-body"><strong>Couldn't check the library.</strong><span>{error}</span></div>
+      <div class="callout-body"><strong>{error}</strong></div>
     </div>
-  {:else if tracks.length === 0}
-    <div class="empty">
-      <i class="pxi pxi-check" aria-hidden="true"></i>
-      <p class="empty-title">No missing files</p>
-      <p class="empty-hint">Every library file is present. Nothing to re-sync.</p>
-    </div>
-  {:else}
-    <p class="mf-count">{tracks.length} missing file{tracks.length > 1 ? 's' : ''}</p>
+  {:else if tracks.length > 0}
     <ul class="mf-list">
       {#each tracks as t (t.id)}
-        <li class="mf-row" animate:flip={{ duration: reduce ? 0 : 220 }}>
-          <div class="mf-main">
-            <span class="mf-title">{t.title}</span>
-            {#if meta(t)}<span class="mf-meta">{meta(t)}</span>{/if}
-            {#if t.file_path}<span class="mf-path">{t.file_path}</span>{/if}
+        {@const phase = phases[t.id!] ?? 'idle'}
+        <li class="mf-row" animate:flip={{ duration: duration(220) }} out:collapse={{ ms: 200 }}>
+          <div class="mf-line">
+            <div class="mf-main">
+              <span class="mf-title">{t.title}</span>
+              {#if meta(t)}<span class="mf-meta">{meta(t)}</span>{/if}
+              {#if t.file_path}<span class="mf-path">{inLibrary(t.file_path)}</span>{/if}
+            </div>
+            {#if t.id != null && t.source_url}
+              <button
+                type="button"
+                class="btn-secondary btn-sm mf-act"
+                aria-busy={phase === 'working'}
+                onclick={() => download(t.id!)}
+              >
+                {#key phase}
+                  <span class="act-in" in:fly={{ y: 4, duration: duration(150) }}>
+                    {#if phase === 'working'}
+                      <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Downloading
+                    {:else if phase === 'done'}
+                      <i class="pxi pxi-check" aria-hidden="true"></i>Done
+                    {:else}
+                      Download again
+                    {/if}
+                  </span>
+                {/key}
+              </button>
+            {:else}
+              <span class="mf-nosrc">No source to download from</span>
+            {/if}
           </div>
-          {#if t.id != null && t.source_url}
-            <StatefulButton
-              variant="primary"
-              size="sm"
-              icon="refresh"
-              label="Re-sync"
-              action={async () => {
-                await resyncTrack(t.id!);
-              }}
-              onSuccess={() => (tracks = tracks.filter((x) => x.id !== t.id))}
-            />
-          {:else}
-            <span class="mf-nosrc" title="No source URL to re-download from">No source</span>
+          {#if rowErrors[t.id!]}
+            <p class="mf-error" role="alert" transition:slide={{ duration: duration(160) }}>{rowErrors[t.id!]}</p>
           {/if}
         </li>
       {/each}
@@ -91,76 +138,39 @@
   .mf {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
   }
   .mf-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 16px;
   }
-  .mf-heading h2 {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0 0 6px;
-    font-size: 18px;
+  .mf-summary {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
     line-height: 1.3;
-  }
-  .mf-heading h2 .pxi {
-    font-size: 16px;
-    color: var(--muted);
-  }
-  .mf-desc {
-    margin: 0;
-    max-width: 72ch;
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--muted);
-  }
-  .mf-refresh {
-    flex-shrink: 0;
-  }
-
-  .mf-status {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    font-size: 14px;
-    color: var(--muted);
-  }
-  .mf-status .pxi {
-    font-size: 16px;
-    color: var(--live);
-  }
-  .mf-count {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
     font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
+    color: var(--text-bright);
   }
-
   .mf-list {
     display: flex;
     flex-direction: column;
     margin: 0;
     padding: 0;
     list-style: none;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-soft);
   }
   .mf-row {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .mf-line {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 12px 4px;
-    border-bottom: 1px solid var(--border-soft);
-    transition: background-color var(--motion-fast) var(--ease-out);
-  }
-  .mf-row:hover {
-    background: var(--surface);
   }
   .mf-main {
     display: flex;
@@ -168,11 +178,14 @@
     gap: 2px;
     min-width: 0;
   }
+  .sk-title { display: block; width: 38%; height: 14px; }
+  .sk-meta { display: block; width: 24%; height: 12px; margin-top: 4px; }
   .mf-title {
     font-size: 14px;
     font-weight: 500;
     line-height: 1.35;
     color: var(--text-bright);
+    overflow-wrap: anywhere;
   }
   .mf-meta {
     font-size: 13px;
@@ -190,16 +203,23 @@
   }
   .mf-nosrc {
     flex-shrink: 0;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 13px;
     color: var(--muted-2);
+  }
+  .mf-act { flex-shrink: 0; min-width: 120px; overflow: hidden; }
+  .act-in { display: inline-flex; align-items: center; gap: 6px; }
+  .mf-error {
+    margin: 8px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--error);
+    overflow-wrap: anywhere;
   }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
-    .mf-head, .mf-row { flex-wrap: wrap; }
+    .mf-line { flex-wrap: wrap; }
     .mf-main { flex: 1 1 100%; }
     .mf-title, .mf-meta { overflow-wrap: anywhere; }
+    .mf-act { min-height: 44px; margin-left: auto; }
   }
 </style>

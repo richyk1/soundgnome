@@ -27,6 +27,9 @@
   import { returningFromOpenRouter } from './lib/ai';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
+  import { duration, roll } from './lib/motion';
+  import { flip } from 'svelte/animate';
+  import { fly } from 'svelte/transition';
   import {
     GLOBAL_PLAYER,
     type GlobalPlayer,
@@ -37,6 +40,7 @@
   type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
 
   let page: Page = $state(returningFromOpenRouter() ? 'ai' : 'library');
+  let qualitySection: 'duplicates' | 'cleanup' = $state('duplicates');
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
   let themeOpen = $state(false);
@@ -52,6 +56,16 @@
   let playError: string | null = $state(null);
   let hasTrack = $state(false);
   let upNext: PlayerTrack[] = $state([]);
+  // The same song can be queued twice, so its place among equals is part of the key.
+  const queue = $derived.by(() => {
+    const seen = new Map<string, number>();
+    return upNext.slice(0, 8).map((track) => {
+      const id = `${track.source}:${track.id}`;
+      const nth = seen.get(id) ?? 0;
+      seen.set(id, nth + 1);
+      return { track, key: `${id}:${nth}` };
+    });
+  });
 
   $effect(() => {
     document.documentElement.toggleAttribute('data-player-loaded', hasTrack);
@@ -120,8 +134,9 @@
     };
   });
 
-  function navigate(to: Page) {
+  function navigate(to: Page, section: 'duplicates' | 'cleanup' = 'duplicates') {
     void runNavigation(() => {
+      qualitySection = section;
       page = to;
       contentPanel?.scrollTo({ top: 0 });
       if (to === 'validations') refreshCounts();
@@ -132,6 +147,14 @@
   function goLibraryTab(tab: LibraryTab) {
     void runNavigation(() => {
       lib.switchTab(tab);
+      page = 'library';
+      contentPanel?.scrollTo({ top: 0 });
+    });
+  }
+
+  function openInLibrary(tab: 'artists' | 'albums', id: number) {
+    void runNavigation(() => {
+      lib.navigate(tab, tab === 'artists' ? id : undefined, tab === 'albums' ? id : undefined);
       page = 'library';
       contentPanel?.scrollTo({ top: 0 });
     });
@@ -152,21 +175,19 @@
       || event.clientY < bounds.top || event.clientY > bounds.bottom) moreOpen = false;
   }
 
-  const primaryNav: { id: Page; label: string; icon: string }[] = [
-    { id: 'library', label: 'Library', icon: 'library' },
+  const musicNav: { id: Page; label: string; icon: string }[] = [
     { id: 'download', label: 'Download', icon: 'download' },
-    { id: 'ingest', label: 'Ingest', icon: 'upload' },
-    { id: 'validations', label: 'Validations', icon: 'checkbox-on' },
-  ];
-  const secondaryNav: { id: Page; label: string; icon: string }[] = [
-    { id: 'likes', label: 'Liked', icon: 'heart' },
-    { id: 'data-quality', label: 'Data Quality', icon: 'checkbox-on' },
+    { id: 'ingest', label: 'Add music', icon: 'upload' },
+    { id: 'validations', label: 'Review', icon: 'checkbox-on' },
+    { id: 'data-quality', label: 'Data quality', icon: 'database' },
     { id: 'tasks', label: 'Activity', icon: 'bell' },
+  ];
+  const settingsNav: { id: Page; label: string; icon: string }[] = [
     { id: 'ai', label: 'AI', icon: 'sparkles' },
     { id: 'tools', label: 'Tools', icon: 'gear' },
   ];
   const mobileTabs: { id: Page; label: string; icon: string }[] = [
-    { id: 'download', label: 'Home', icon: 'home' },
+    { id: 'download', label: 'Download', icon: 'download' },
     { id: 'search', label: 'Search', icon: 'search' },
     { id: 'library', label: 'Library', icon: 'library' },
   ];
@@ -201,59 +222,47 @@
   const themeLabel = $derived(getThemeLabel(theme.preference));
 </script>
 
+{#snippet navItem(item: { id: Page; label: string; icon: string })}
+  <button class="nav-item" class:active={page === item.id} aria-current={page === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
+    <i class="pxi pxi-{item.icon}" aria-hidden="true"></i>
+    <span class="nav-text">{item.label}</span>
+    {#if item.id === 'validations' && lib.needsReviewCount > 0}
+      <span class="side-count" aria-label="{lib.needsReviewCount} to review" use:roll={lib.needsReviewCount}>{lib.needsReviewCount}</span>
+    {:else if item.id === 'tasks' && activeTasksCount > 0}
+      <span class="badge-live" aria-label="{activeTasksCount} running" use:roll={activeTasksCount}>{activeTasksCount}</span>
+    {/if}
+  </button>
+{/snippet}
+
 <div class="app-shell">
   <aside class="sidebar">
     <button class="brand" onclick={() => navigate('library')} aria-label="Soundgnome: open the library">
       <BrandMark scale={2} />
       <span class="brand-name">Soundgnome</span>
-      {#if version}<span class="brand-ver">v{version}</span>{/if}
     </button>
 
-    <nav class="nav" aria-label="Main">
-      {#each primaryNav as item}
-        <button class="nav-item" class:active={page === item.id} aria-current={page === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
-          <i class="pxi pxi-{item.icon}" aria-hidden="true"></i>
-          <span class="nav-text">{item.label}</span>
-          {#if item.id === 'validations' && lib.needsReviewCount > 0}
-            <span class="badge badge-amber" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>
-          {/if}
-        </button>
-      {/each}
-    </nav>
-
-    <section class="side-group" aria-labelledby="side-library">
-      <h2 class="side-head" id="side-library">
-        <span>Your library</span>
-        <span class="side-count">{lib.counts.tracks} tracks</span>
-      </h2>
+    <nav class="nav" aria-label="Library">
       {#each libraryTabs as t}
-        <button
-          class="nav-item"
-          class:active={page === 'library' && lib.tab === t.id}
-          aria-current={page === 'library' && lib.tab === t.id ? 'page' : undefined}
-          onclick={() => goLibraryTab(t.id)}
-        >
+        {@const active = page === 'library' && lib.tab === t.id}
+        <button class="nav-item" class:active aria-current={active ? 'page' : undefined} onclick={() => goLibraryTab(t.id)}>
           <i class="pxi pxi-{t.icon}" aria-hidden="true"></i>
           <span class="nav-text">{t.label}</span>
-          {#if t.id === 'tracks' && lib.needsReviewCount > 0}
-            <span class="badge badge-amber" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>
-          {/if}
-          <span class="side-count">{t.count()}</span>
+          <span class="side-count" use:roll={t.count()}>{t.count()}</span>
         </button>
       {/each}
-    </section>
+      {@render navItem({ id: 'likes', label: 'Liked', icon: 'heart' })}
+    </nav>
 
-    <section class="side-group queue-group" aria-labelledby="side-queue">
-      <h2 class="side-head" id="side-queue">
-        <span>Up next</span>
-        {#if upNext.length}<span class="side-count">{upNext.length}</span>{/if}
-      </h2>
-      <div class="queue">
-        {#if upNext.length === 0}
-          <p class="queue-empty">Nothing queued. Play an album or a list of tracks to fill it.</p>
-        {:else}
-          {#each upNext.slice(0, 8) as q}
-            <div class="queue-row">
+    <nav class="nav" aria-label="Add and tidy music">
+      {#each musicNav as item}{@render navItem(item)}{/each}
+    </nav>
+
+    {#if upNext.length > 0}
+      <section class="queue-group" aria-labelledby="side-queue">
+        <h2 class="side-head" id="side-queue">Up next</h2>
+        <div class="queue">
+          {#each queue as { track: q, key } (key)}
+            <div class="queue-row" animate:flip={{ duration: duration(220) }}>
               <div class="queue-art">
                 <PixelCover src={q.artwork} seed={q.coverSeed ?? `track:${q.id}`} />
               </div>
@@ -263,26 +272,17 @@
               </div>
             </div>
           {/each}
-        {/if}
-      </div>
-    </section>
+        </div>
+      </section>
+    {/if}
 
     <div class="side-foot">
       <InstallPrompt />
-      {#each secondaryNav as item}
-        <button class="nav-item" class:active={page === item.id} aria-current={page === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
-          <i class="pxi pxi-{item.icon}" aria-hidden="true"></i>
-          <span class="nav-text">{item.label}</span>
-          {#if item.id === 'tasks' && activeTasksCount > 0}
-            <span class="badge badge-live" aria-label="{activeTasksCount} running">{activeTasksCount}</span>
-          {/if}
-        </button>
-      {/each}
+      {#each settingsNav as item}{@render navItem(item)}{/each}
       <button
         class="nav-item"
         onclick={() => (themeOpen = true)}
-        aria-label="Theme: {themeLabel} (click to choose)"
-        title="Choose theme"
+        aria-label="Theme: {themeLabel}"
       >
         <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>
         <span class="nav-text">Theme</span>
@@ -317,15 +317,15 @@
     {:else if page === 'validations'}
       <Validations onDownloaded={refreshCounts} />
     {:else if page === 'ingest'}
-      <Ingest />
+      <Ingest onNavigateValidations={() => navigate('validations')} />
     {:else if page === 'likes'}
       <Likes />
     {:else if page === 'search'}
       <Search />
     {:else if page === 'data-quality'}
-      <DataQuality />
+      <DataQuality initialSection={qualitySection} onOpenInLibrary={openInLibrary} />
     {:else if page === 'ai'}
-      <Ai onNavigateLog={() => navigate('data-quality')} />
+      <Ai onNavigateLog={() => navigate('data-quality', 'cleanup')} />
     {:else}
       <Tasks onNavigateValidations={() => navigate('validations')} />
     {/if}
@@ -347,7 +347,7 @@
   </footer>
 
   {#if playError}
-    <div class="play-error" role="alert">
+    <div class="play-error" role="alert" transition:fly={{ y: 12, duration: duration(200) }}>
       <i class="pxi pxi-square-alert" aria-hidden="true"></i>
       <span>{playError}</span>
       <button class="play-error-x" onclick={() => (playError = null)} aria-label="Dismiss">
@@ -357,7 +357,7 @@
   {/if}
 </div>
 
-<HelpModal open={helpOpen} onClose={() => (helpOpen = false)} />
+<HelpModal open={helpOpen} {version} onClose={() => (helpOpen = false)} />
 <ThemeModal open={themeOpen} onClose={() => (themeOpen = false)} />
 <AccountModal open={accountOpen} onClose={() => (accountOpen = false)} />
 <PWAUpdatePrompt />
@@ -373,21 +373,21 @@
       </button>
     </div>
     <button class="more-item" onclick={() => { navigate('ingest'); moreOpen = false; }}>
-      <i class="pxi pxi-upload" aria-hidden="true"></i>Ingest local files
+      <i class="pxi pxi-upload" aria-hidden="true"></i>Add music
     </button>
     <button class="more-item" onclick={() => { navigate('validations'); moreOpen = false; }}>
-      <i class="pxi pxi-checkbox-on" aria-hidden="true"></i>Validations
-      {#if lib.needsReviewCount > 0}<span class="badge badge-amber" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>{/if}
+      <i class="pxi pxi-checkbox-on" aria-hidden="true"></i>Review
+      {#if lib.needsReviewCount > 0}<span class="more-value" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>{/if}
     </button>
     <button class="more-item" onclick={() => { navigate('likes'); moreOpen = false; }}>
-      <i class="pxi pxi-heart" aria-hidden="true"></i>Liked and disliked
+      <i class="pxi pxi-heart" aria-hidden="true"></i>Liked
     </button>
     <button class="more-item" onclick={() => { navigate('data-quality'); moreOpen = false; }}>
-      <i class="pxi pxi-checkbox-on" aria-hidden="true"></i>Data Quality
+      <i class="pxi pxi-database" aria-hidden="true"></i>Data quality
     </button>
     <button class="more-item" onclick={() => { navigate('tasks'); moreOpen = false; }}>
       <i class="pxi pxi-bell" aria-hidden="true"></i>Activity
-      {#if activeTasksCount > 0}<span class="badge badge-live" aria-label="{activeTasksCount} running">{activeTasksCount}</span>{/if}
+      {#if activeTasksCount > 0}<span class="more-value live" aria-label="{activeTasksCount} running">{activeTasksCount} running</span>{/if}
     </button>
     <button class="more-item" onclick={() => { navigate('ai'); moreOpen = false; }}>
       <i class="pxi pxi-sparkles" aria-hidden="true"></i>AI
@@ -398,7 +398,7 @@
     <button
       class="more-item"
       onclick={() => { themeOpen = true; moreOpen = false; }}
-      aria-label="Theme: {themeLabel} (tap to choose)"
+      aria-label="Theme: {themeLabel}"
     >
       <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>Theme
       <span class="more-value">{themeLabel}</span>
@@ -467,15 +467,8 @@
     letter-spacing: -0.02em;
     color: var(--text-bright);
   }
-  .brand-ver {
-    margin-left: auto;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--muted-2);
-  }
 
   .nav,
-  .side-group,
   .side-foot {
     display: flex;
     flex-direction: column;
@@ -505,26 +498,27 @@
   .nav-item.active .pxi { color: var(--accent); }
 
   .side-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
     margin: 0 0 6px;
     padding: 0 10px;
-    font-family: var(--font-body);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
     letter-spacing: 0;
     color: var(--muted-2);
   }
   .side-count {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 13px;
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
     color: var(--muted-2);
   }
+  /* Work in flight: the only number in the sidebar that carries color. */
+  .badge-live {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--live);
+  }
 
-  .queue-group { flex: 1; min-height: 0; }
+  .queue-group { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 96px; }
   .queue {
     display: flex;
     flex-direction: column;
@@ -533,7 +527,6 @@
     padding: 4px 10px 0;
     overflow-y: auto;
   }
-  .queue-empty { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted-2); }
   .queue-row { display: flex; align-items: center; gap: 10px; }
   .queue-art {
     position: relative;
@@ -561,10 +554,7 @@
   .queue-title { font-size: 13px; font-weight: 500; color: var(--text); }
   .queue-artist { font-size: 12px; color: var(--muted-2); }
 
-  .side-foot {
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-  }
+  .side-foot { margin-top: auto; }
   kbd {
     padding: 1px 6px;
     border: 1px solid var(--border);
@@ -573,21 +563,6 @@
     font-size: 11px;
     color: var(--muted-2);
   }
-
-  /* Counts are data: mono, tabular, tinted by meaning. */
-  .badge {
-    min-width: 20px;
-    padding: 0 6px;
-    border-radius: 4px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 18px;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-  }
-  .badge-amber { background: var(--warning-bg); color: var(--warning); }
-  .badge-live { background: color-mix(in srgb, var(--live) 14%, transparent); color: var(--live); }
 
   /* ── Main content ────────────────────────────────────────────────────── */
   .content-panel {
@@ -610,10 +585,16 @@
   /* ── Dock: player bar on desktop; player + tabs on phones ───────────── */
   .footer-dock {
     grid-area: dock;
-    border-top: 1px solid var(--border);
     background: var(--bg);
   }
-  .player-bar { height: var(--mini-player-height); }
+  .footer-dock.loaded { border-top: 1px solid var(--border); }
+  /* Rises into place with the first song, and takes no room before that. */
+  .player-bar {
+    height: var(--mini-player-height);
+    overflow: clip;
+    transition: height var(--motion-sheet) var(--ease-drawer);
+  }
+  .player-bar.idle { visibility: hidden; }
   .mobile-navigation { display: none; }
 
   .play-error {
@@ -717,6 +698,7 @@
     border-top: 1px solid var(--border-soft);
     background: none;
     color: var(--text);
+    font-family: inherit;
     font-size: 16px;
     font-weight: 500;
     text-align: left;
@@ -724,13 +706,14 @@
   }
   .more-item .pxi { font-size: 24px; color: var(--muted-2); }
   .more-item:active { background: var(--surface); }
-  .more-item .badge { margin-left: auto; }
   .more-value {
     margin-left: auto;
-    font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 14px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
     color: var(--muted-2);
   }
+  .more-value.live { color: var(--live); }
 
   @media (prefers-reduced-motion: reduce) {
     .more-sheet[open] { animation: none; }
@@ -766,6 +749,8 @@
     .player-bar {
       height: 64px;
       margin: 0 calc(8px + var(--safe-right)) 8px calc(8px + var(--safe-left));
+      overflow: visible;
+      transition: none;
     }
     .player-bar.idle { display: none; }
     .mobile-navigation {

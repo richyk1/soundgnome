@@ -32,8 +32,8 @@ Drop files or directories into this folder before running an ingest. Subdirector
 
 ### From the web UI (single file or all at once)
 
-1. Open the **Library** page.
-2. Use **Ingest files** to trigger an ingest of everything currently in `ingest_dir`.
+1. Open **Add music** in the sidebar.
+2. Under the server folder, use **Add all** to trigger an ingest of everything currently in `ingest_dir`.
 
 The background task runs the same enrichment and organisation pipeline as URL downloads.
 
@@ -104,7 +104,7 @@ This means you can safely ingest a folder of tracks without worrying about creat
 
 ## After ingest
 
-Tracks successfully ingested appear in the **Library** tab immediately. Tracks that could not be fully enriched appear in the **Validations** tab with reason `metadata_partial_match` or `metadata_no_match`.
+Tracks successfully ingested appear in your library immediately. Tracks that could not be fully enriched appear in **Review** with reason `metadata_partial_match` or `metadata_no_match`.
 
 ## Library scan (reconcile files vs database)
 

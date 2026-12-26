@@ -1,7 +1,11 @@
 <script lang="ts">
+  import LoadError from './LoadError.svelte';
   import { getContext } from 'svelte';
   import { lib, LIBRARY_PLAYER, type LibraryPlayer } from './store.svelte';
   import CardActions from './CardActions.svelte';
+  import CardPlay from './CardPlay.svelte';
+  import { platformLabel } from './platform';
+  import { openFromCard } from './morph';
   import LibraryOptions from './LibraryOptions.svelte';
   import PixelCover from '../PixelCover.svelte';
   import {
@@ -11,8 +15,7 @@
     deleteSyncSchedule,
     type SyncScheduleDto,
   } from '../api';
-  import { pop } from '../motion';
-  import { runNavigation } from '../navigation-motion';
+  import { pop, roll } from '../motion';
   import { infiniteScroll } from '../utils/infiniteScroll';
   import type { LibraryTrackDto, PlaylistTrackDto } from '../types';
 
@@ -141,8 +144,11 @@
 
   function playlistMeta(source: string, owner: string | null): string {
     const n = lib.drillPlaylistTracks.length;
-    return [source, owner, `${n} track${n !== 1 ? 's' : ''}`, totalDuration(lib.drillPlaylistTracks)].filter(Boolean).join(' · ');
+    return [platformLabel(source), owner, `${n} track${n !== 1 ? 's' : ''}`, totalDuration(lib.drillPlaylistTracks)].filter(Boolean).join(' · ');
   }
+
+  // A count is shown only as the answer to a search or filter; the sidebar has the total.
+  const narrowed = $derived(lib.playlistSearch.trim() !== '' || lib.playlistSource !== '' || lib.playlistOwner !== '');
 </script>
 
 <!-- ── PLAYLIST DETAIL ──────────────────────────────────────────────────────── -->
@@ -150,10 +156,7 @@
   {#if lib.drillPlaylistTracksLoading}
     <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading tracks…</p>
   {:else if lib.drillPlaylistTracksError}
-    <div class="callout callout-error" role="alert">
-      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-      <div class="callout-body"><strong>Couldn't load tracks</strong><span>{lib.drillPlaylistTracksError}</span></div>
-    </div>
+    <LoadError what="tracks" onRetry={() => lib.ensureTabLoaded()} />
   {:else}
     {@const playlist = lib.drillPlaylist}
     {#if playlist}
@@ -162,7 +165,7 @@
           <PixelCover src={remoteCover(playlist.cover)} seed="playlist:{playlist.id}" alt={playlist.name} loading="eager" />
         </div>
         <div class="detail-info">
-          <h2>{playlist.name}</h2>
+          <h1>{playlist.name}</h1>
           <p class="detail-meta">{playlistMeta(playlist.source, playlist.owner)}</p>
           <div class="detail-actions">
             {#if player}
@@ -179,19 +182,19 @@
             {#if playlist.source_url}
               {@const subscribed = !!findPlaylistSubscription(playlist.source_url)}
               <a class="btn-header" href={playlist.source_url} target="_blank" rel="noopener noreferrer">
-                Open source <i class="pxi pxi-external-link" aria-hidden="true"></i>
+                Open on {platformLabel(playlist.source)} <i class="pxi pxi-external-link" aria-hidden="true"></i>
               </a>
               <button
                 class="btn-header btn-sync"
                 class:active={subscribed}
+                aria-pressed={subscribed}
                 disabled={syncToggling}
                 onclick={() => togglePlaylistSync(playlist.source_url!, playlist.name)}
               >
-                <i class="pxi pxi-refresh" aria-hidden="true"></i>
-                {subscribed ? 'Remove from scheduled sync' : 'Add to scheduled sync'}
+                {subscribed ? 'Stop syncing' : 'Sync automatically'}
               </button>
             {/if}
-            <CardActions inline title={playlist.name} actions={[
+            <CardActions title={playlist.name} actions={[
               { label: 'Delete playlist', danger: true, onSelect: () => lib.handleDeletePlaylist(playlist.id) },
             ]} />
           </div>
@@ -213,7 +216,7 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>#</th><th>Title</th><th>Artists</th><th>Album</th><th>Genre</th><th>Duration</th></tr>
+            <tr><th>#</th><th>Title</th><th class="col-artists">Artists</th><th class="col-album">Album</th><th class="col-genre">Genre</th><th class="col-time">Duration</th></tr>
           </thead>
           <tbody>
             {#each lib.drillPlaylistTracks as t, i (t.id)}
@@ -224,11 +227,11 @@
                 class:playable
                 class:playing={current}
                 class:unavailable={t.needs_validation || !t.file_path}
-                title={t.needs_validation ? 'Awaiting validation' : !t.file_path ? 'Audio unavailable' : undefined}
+                title={t.needs_validation ? 'Needs review' : !t.file_path ? 'Audio unavailable' : undefined}
                 onclick={() => { if (player && t.file_path) player.play(toLibraryTrack(t), playableTracks); }}
               >
-                <td class="mono pl-idx">
-                  <span class="idx-num">{String(i + 1).padStart(2, '0')}</span>
+                <td class="pl-idx">
+                  <span class="idx-num">{i + 1}</span>
                   {#if playable}
                     <span class="idx-play" aria-hidden="true">
                       <i class="pxi {playing ? 'pxi-pause' : 'pxi-play'}" use:pop={playing}></i>
@@ -236,12 +239,13 @@
                   {/if}
                 </td>
                 <td class="pl-title">
-                  {#if current}<i class="pxi pxi-volume-3 live-glyph" aria-hidden="true"></i>{/if}{t.title}{#if t.needs_validation}<span class="pl-warn-dot" title="Awaiting validation"></span>{/if}
+                  {#if current}<i class="pxi pxi-volume-3 live-glyph" aria-hidden="true"></i>{/if}{t.title}{#if t.needs_validation}<span class="pl-warn-dot" title="Needs review"></span>{/if}
+                  <span class="pl-artist-m">{t.artists.map(a => a.name).join(', ') || '—'}</span>
                 </td>
-                <td class="muted">{t.artists.map(a => a.name).join(', ') || '—'}</td>
-                <td class="muted">{t.album?.title ?? '—'}</td>
-                <td class="muted">{t.genre ?? '—'}</td>
-                <td class="mono">{fmtDuration(t.duration)}</td>
+                <td class="muted col-artists">{t.artists.map(a => a.name).join(', ') || '—'}</td>
+                <td class="muted col-album">{t.album?.title ?? '—'}</td>
+                <td class="muted col-genre">{t.genre ?? '—'}</td>
+                <td class="muted col-time">{fmtDuration(t.duration)}</td>
               </tr>
             {/each}
           </tbody>
@@ -254,15 +258,12 @@
 {:else if lib.playlistsLoading}
   <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
 {:else if lib.playlistsError}
-  <div class="callout callout-error" role="alert">
-    <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-    <div class="callout-body"><strong>Couldn't load playlists</strong><span>{lib.playlistsError}</span></div>
-  </div>
+  <LoadError what="playlists" onRetry={lib.handleRefresh} />
 {:else}
   <LibraryOptions>
     {#snippet search()}
       <i class="pxi pxi-search" aria-hidden="true"></i>
-      <input class="search" aria-label="Search playlists" placeholder="Search playlists…" bind:value={lib.playlistSearch} />
+      <input type="search" class="search" aria-label="Search playlists" placeholder="Search playlists" bind:value={lib.playlistSearch} />
     {/snippet}
     {#snippet children()}
       <div class="opt-row filter-controls">
@@ -276,7 +277,7 @@
           >
             <option value="">All sources</option>
             {#each lib.playlistSources as src (src)}
-              <option value={src}>{src}</option>
+              <option value={src}>{platformLabel(src)}</option>
             {/each}
           </select>
           <i class="pxi pxi-chevron-down trail" aria-hidden="true"></i>
@@ -300,13 +301,7 @@
           <i class="pxi pxi-chevron-down trail" aria-hidden="true"></i>
         </span>
       </div>
-      <div class="opt-row">
-        <button class="btn-header" onclick={lib.handleRefresh} disabled={lib.refreshing}>
-          <i class="pxi pxi-refresh" class:pxi-spin={lib.refreshing} aria-hidden="true"></i>
-          {lib.refreshing ? 'Refreshing…' : 'Refresh playlists'}
-        </button>
-      </div>
-      <span class="count">{lib.playlistsTotal} playlist{lib.playlistsTotal !== 1 ? 's' : ''}</span>
+      {#if narrowed}<span class="count" use:roll={lib.filteredPlaylists.length}>{lib.filteredPlaylists.length} playlist{lib.filteredPlaylists.length !== 1 ? 's' : ''}</span>{/if}
     {/snippet}
   </LibraryOptions>
 
@@ -318,33 +313,25 @@
   {:else}
     <div class="card-grid">
       {#each lib.filteredPlaylists as p (p.id)}
-        <div class="card clickable">
-          <button class="card-main" onclick={() => runNavigation(() => lib.drillIntoPlaylist(p))}>
-            <div class="cover-wrap">
-              <PixelCover src={remoteCover(p.cover)} seed="playlist:{p.id}" alt={p.name} />
-            </div>
-            <div class="card-body">
-              <div class="card-title" title={p.name}>{p.name}</div>
-              <div class="card-meta source">
-                {p.source}{#if p.owner} · <span class="owner">{p.owner}</span>{/if}
-              </div>
-            </div>
-          </button>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="card clickable" role="button" tabindex="0" aria-label={`Open ${p.name}`}
+          onclick={(e) => openFromCard(e, () => lib.drillIntoPlaylist(p))}
+          onkeydown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') openFromCard(e, () => lib.drillIntoPlaylist(p)); }}>
+          <div class="cover-wrap">
+            <PixelCover src={remoteCover(p.cover)} seed="playlist:{p.id}" alt="" />
+          </div>
           {#if player}
-            <span class="play-slot">
-              <button
-                class="artwork-play"
-                aria-label="Play {p.name}"
-                onclick={(e) => { e.stopPropagation(); void playPlaylistFromCard(p.id); }}
-                disabled={loadingPlayId === p.id}
-              >
-                <i class="pxi {loadingPlayId === p.id ? 'pxi-loader pxi-spin' : 'pxi-play'}" aria-hidden="true"></i>
-              </button>
-            </span>
+            <CardPlay label="Play {p.name}" loading={loadingPlayId === p.id} onclick={() => void playPlaylistFromCard(p.id)} />
           {/if}
-          <CardActions title={p.name} actions={[
-            { label: 'Delete playlist', danger: true, onSelect: () => lib.handleDeletePlaylist(p.id) },
-          ]} />
+          <div class="card-body">
+            <div class="card-head">
+              <div class="card-title" title={p.name}>{p.name}</div>
+              <CardActions title={p.name} actions={[
+                { label: 'Delete playlist', danger: true, onSelect: () => lib.handleDeletePlaylist(p.id) },
+              ]} />
+            </div>
+            <div class="card-sub">{platformLabel(p.source)}{#if p.owner} · {p.owner}{/if}</div>
+          </div>
         </div>
       {/each}
     </div>
@@ -359,21 +346,7 @@
 {/if}
 
 <style>
-  .card-main {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-control);
-    background: none;
-    color: inherit;
-    font-family: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  .source { text-transform: uppercase; letter-spacing: 0.06em; }
-  .owner { text-transform: none; letter-spacing: normal; }
+  .card-body { height: 3.75rem; }
 
   .filter-field {
     position: relative;
@@ -416,26 +389,19 @@
   }
   .filter-select option { background: var(--float); color: var(--text); }
 
-  /* Detail hero: no card chrome; the cover carries the hairline. */
-  .detail-hero { display: flex; align-items: flex-end; gap: 20px; margin-bottom: 32px; }
-  .detail-cover { width: 120px; height: 120px; flex: 0 0 auto; }
-  .detail-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .detail-info h2 { margin: 0; font-size: 28px; line-height: 1.15; letter-spacing: -0.03em; overflow-wrap: anywhere; }
-  .detail-meta { margin: 0; font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted-2); }
-  .detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
   .detail-actions a { text-decoration: none; }
   .btn-sync.active {
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 45%, transparent);
     background: var(--accent-muted);
   }
-  .sync-error { margin: 8px 0 0; font-size: 12px; color: var(--error, #e05); }
+  .sync-error { margin: 8px 0 0; font-size: 13px; color: var(--error); }
 
   .pl-title { font-weight: 500; color: var(--text-bright); }
   tr.playable { cursor: pointer; }
-  tr.playable:hover td { background: var(--surface-2); }
   tr.unavailable td { opacity: 0.45; }
   tr.unavailable .pl-title { color: var(--muted); }
+  tr.playing td { background: color-mix(in srgb, var(--live) 9%, transparent); opacity: 1; }
   tr.playing .pl-title { color: var(--live); }
   .pl-warn-dot {
     display: inline-block;
@@ -448,29 +414,15 @@
   }
   .live-glyph { font-size: 16px; margin-right: 6px; vertical-align: -3px; }
 
-  .pl-idx { position: relative; width: 42px; }
-  .idx-play { display: none; font-size: 15px; color: var(--text-bright); }
+  .pl-idx { position: relative; width: 44px; color: var(--muted-2); font-variant-numeric: tabular-nums; }
+  .pl-artist-m { display: none; }
+  .col-time { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .idx-play { display: none; font-size: 16px; color: var(--text-bright); }
   tr.playable:hover .idx-num,
   tr.playing .idx-num { display: none; }
   tr.playable:hover .idx-play,
   tr.playing .idx-play { display: inline-flex; align-items: center; }
-
-  .play-slot { position: absolute; top: 8px; left: 8px; z-index: 2; display: flex; }
-  .artwork-play {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    background: var(--text-bright);
-    color: var(--bg);
-    font-size: 24px;
-    cursor: pointer;
-  }
-  .artwork-play:hover:not(:disabled) { background: color-mix(in srgb, var(--text-bright) 86%, var(--bg)); }
-  .artwork-play:disabled { border-color: var(--border-strong); background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--muted); cursor: default; }
+  tr.playing .idx-play { color: var(--live); }
 
   .status { display: flex; align-items: center; justify-content: center; gap: 8px; }
   .status .pxi { font-size: 16px; }
@@ -478,8 +430,7 @@
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .filter-field { flex: 1 1 0; }
     .filter-select { width: 100%; max-width: none; min-width: 0; min-height: 44px; font-size: 16px; }
-    .detail-hero { align-items: flex-start; gap: 16px; margin-bottom: 24px; }
-    .detail-info h2 { font-size: 24px; }
-    table { min-width: 600px; }
+    .col-album, .col-genre, .col-artists { display: none; }
+    .pl-artist-m { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
   }
 </style>

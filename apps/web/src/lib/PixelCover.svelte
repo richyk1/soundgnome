@@ -1,6 +1,7 @@
 <script lang="ts">
   import { pixelCover } from './pixel-art';
   import { theme } from './theme.svelte';
+  import { loadFade } from './motion';
 
   interface Props {
     /** Real artwork; the generated sprite stands in when it is missing or fails to load. */
@@ -17,7 +18,7 @@
 </script>
 
 {#if art}
-  <img class="cover-art" src={art} {alt} {loading} decoding="async" onerror={() => (failedSrc = art)} />
+  <img class="cover-art" src={art} {alt} {loading} decoding="async" use:loadFade onerror={() => (failedSrc = art)} />
 {:else}
   <img class="cover-art pixel" src={pixelCover(seed, theme.current)} {alt} decoding="async" />
 {/if}

@@ -5,7 +5,9 @@
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import { deleteTrack, getTracksPage } from '../lib/api';
   import TrackTable from '../lib/library/TrackTable.svelte';
+  import LoadError from '../lib/library/LoadError.svelte';
   import { runNavigation } from '../lib/navigation-motion';
+  import { slideIndicator, roll } from '../lib/motion';
   import { infiniteScroll } from '../lib/utils/infiniteScroll';
   import type { LibraryTrackDto } from '../lib/types';
 
@@ -135,13 +137,10 @@
 
 <div class="liked-page">
   <header class="page-head">
-    <h1>Liked and disliked</h1>
-    {#if !error}
-      <p class="page-meta">{lib.counts.liked} liked · {lib.counts.disliked} disliked</p>
-    {/if}
+    <h1>Liked</h1>
   </header>
 
-  <div class="tabs" role="tablist">
+  <div class="tabs" role="tablist" use:slideIndicator>
     <button
       class="tab"
       class:active={tab === 'liked'}
@@ -149,8 +148,8 @@
       aria-selected={tab === 'liked'}
       onclick={() => switchTab('liked')}
     >
-      <i class="pxi pxi-thumbs-up" aria-hidden="true"></i>Liked
-      {#if lib.counts.liked > 0}<span class="tab-count">{lib.counts.liked}</span>{/if}
+      Liked
+      {#if lib.counts.liked > 0}<span class="tab-count" use:roll={lib.counts.liked}>{lib.counts.liked}</span>{/if}
     </button>
     <button
       class="tab"
@@ -159,28 +158,28 @@
       aria-selected={tab === 'disliked'}
       onclick={() => switchTab('disliked')}
     >
-      <i class="pxi pxi-thumbs-down" aria-hidden="true"></i>Disliked
-      {#if lib.counts.disliked > 0}<span class="tab-count">{lib.counts.disliked}</span>{/if}
+      Disliked
+      {#if lib.counts.disliked > 0}<span class="tab-count" use:roll={lib.counts.disliked}>{lib.counts.disliked}</span>{/if}
     </button>
   </div>
 
   {#if loading}
     <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
   {:else if error}
-    <div class="callout callout-error" role="alert">
-      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-      <div class="callout-body"><span>{error}</span></div>
-    </div>
+    <LoadError what="tracks" onRetry={() => void loadPage(true)} />
   {:else}
     <div class="toolbar">
-      <input class="search" placeholder="Search these tracks…" aria-label="Search these tracks" value={search} oninput={(e) => onSearchInput(e.currentTarget.value)} />
+      <div class="search-field">
+        <i class="pxi pxi-search" aria-hidden="true"></i>
+        <input type="search" class="search" placeholder={`Search ${tab} tracks`} aria-label={`Search ${tab} tracks`} value={search} oninput={(e) => onSearchInput(e.currentTarget.value)} />
+      </div>
       {#if tab === 'disliked' && lib.counts.disliked > 0}
         <button class="btn-danger btn-sm" onclick={deleteAllDisliked} disabled={deleting}>
-          <i class="pxi {deleting ? 'pxi-loader pxi-spin' : 'pxi-trash'}" aria-hidden="true"></i>
-          {deleting ? 'Deleting…' : `Delete all (${lib.counts.disliked})`}
+          {#if deleting}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}
+          {deleting ? 'Deleting…' : 'Delete all disliked tracks'}
         </button>
       {/if}
-      <span class="count">{total} track{total !== 1 ? 's' : ''}</span>
+      {#if search.trim()}<span class="count" use:roll={total}>{total} track{total !== 1 ? 's' : ''}</span>{/if}
     </div>
 
     {#if filtered.length === 0}
@@ -195,7 +194,7 @@
         {/if}
       </div>
     {:else}
-      <TrackTable tracks={filtered} showAlbumCol={true} showDelete={tab === 'disliked'} />
+      <TrackTable tracks={filtered} showAlbumCol={true} showDelete={tab === 'disliked'} animateLeave />
       {#if hasMore}
         <div class="status" use:infiniteScroll={loadMore}>
           {#if loadingMore}
@@ -208,6 +207,17 @@
 </div>
 
 <style>
+  .search-field { position: relative; flex: 1 1 240px; max-width: 360px; min-width: 0; }
+  .search-field .search { width: 100%; max-width: none; padding-left: 36px; }
+  .search-field .pxi {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    translate: 0 -50%;
+    font-size: 16px;
+    color: var(--muted-2);
+    pointer-events: none;
+  }
   .liked-page {
     padding: var(--space-page);
     display: flex;
@@ -230,20 +240,11 @@
   @media (min-width: 768px) {
     h1 { font-size: 32px; }
   }
-  .page-meta {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-2);
-  }
-
   .tab-count {
+    display: inline-block;
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0;
     color: var(--muted-2);
   }
-  .tab.active .tab-count { color: var(--accent); }
 
   .status {
     display: flex;

@@ -10,37 +10,25 @@ When Soundome cannot confidently determine the correct metadata for a track, it 
 | `metadata_no_match` | No enrichment provider returned any usable match. The track uses whatever metadata the source provided. |
 | `soundcloud_drm_protected` | SoundCloud's API refused to provide a download URL. Soundome already tried an automatic fallback (downloading via a known Spotify metadata match through YouTube/YouTube Music) — this reason means that fallback was unavailable or also failed. No audio file has been staged yet. |
 
-## The Validations page
+## The Review page
 
-Open the **Validations** tab in the web UI. Each row shows:
+Open **Review** in the web UI. Each row shows the track as it was found, the best suggested match if there is one, and what that match would change. Choose one:
 
-- Cover art (if available), title, artists, album
-- The enrichment data Soundome found: genre, date, track number, disc number
-- The staged file path
-- The validation reason
+- **Use this match**: apply the suggested metadata and add the track to the library.
+- **Keep as it is**: add it with its current metadata. Tracks without a suggestion show **Add to library** instead.
+- **Edit**: correct the title, artists, album, genre, date, or track number, then save and add.
+- **Remove**: discard the track.
 
-### Editing metadata directly
-
-Click any field to edit it inline. You can correct the title, artists, album, genre, date, or track number before approving.
-
-### Finding a better metadata match
-
-Click **Show matches** to re-query all enabled metadata providers (MusicBrainz, Bandcamp, Spotify) and see scored candidates. Each candidate shows:
-
-- Title, artists, album, release date
-- A similarity score (0–1)
-- Links to the source record
-
-Click a candidate to populate the form with its values, then review and approve.
+Other candidates from the enabled metadata providers (MusicBrainz, Bandcamp, Spotify) can be expanded under the suggestion.
 
 ### Resolving DRM-protected SoundCloud tracks
 
-For tracks with reason `soundcloud_drm_protected`, there is no staged audio file yet. Click **Show YouTube candidates** to search YouTube Music and YouTube for matching audio. A list of results appears; click one to select it as the download source.
+For tracks with reason `soundcloud_drm_protected`, there is no staged audio file yet. Click **Find on YouTube** to search YouTube Music and YouTube for matching audio. A list of results appears; click one to select it as the download source.
 
 Alternatively, open **Edit** and paste any YouTube or YouTube Music URL into
 the fallback URL field manually.
 
-Once a source is selected, clicking **Approve** downloads the audio from that URL, tags it with the metadata in the form, moves it to the library, and clears the validation flag.
+Once a source is selected, downloading it fetches the audio from that URL, tags it with the metadata in the form, moves it to the library, and clears the validation flag.
 
 If a previously staged file is no longer present, approval automatically retries
 the download from the track's saved `Provider` reference when available. If no
@@ -49,19 +37,19 @@ asks for a replacement URL; provide one in the **Edit** form and approve again.
 
 ### Approving a track
 
-After confirming the metadata looks correct (editing fields if needed), click **Approve**. Soundome will:
+When you add a track, Soundome will:
 
-1. Apply the metadata values from the form
+1. Apply the chosen or edited metadata
 2. Tag the staged audio file
 3. Move the file to `<base_library_dir>/<Artist>/<Album>/<filename>`
 4. Save the final track to the database
 5. Remove the `needs_validation` flag
 
-The track disappears from the Validations tab and appears in your library.
+The track disappears from Review and appears in your library.
 
-### Rejecting a track
+### Removing a track
 
-Click **Reject** to permanently delete the database row and its staged audio file. Soundome removes audio only when its resolved path is under `general.temp_download_dir`; if a validation flag was placed on a file that remains in the library (for example, a scan-detected tag conflict), the library audio is preserved.
+Click **Remove** to permanently delete the database row and its staged audio file. Soundome removes audio only when its resolved path is under `general.temp_download_dir`; if a validation flag was placed on a file that remains in the library (for example, a scan-detected tag conflict), the library audio is preserved.
 
 ## Keyboard shortcuts
 
@@ -77,7 +65,7 @@ Click **Reject** to permanently delete the database row and its staged audio fil
 When coming back to a large validation queue (e.g., after syncing a messy SoundCloud playlist), a practical order is:
 
 1. **Filter by reason** — handle all `soundcloud_drm_protected` tracks first using the YouTube candidate flow, as they require a different action than metadata mismatches.
-2. **Use "Show matches"** for `metadata_partial_match` tracks — most will have an obvious correct candidate.
+2. **Expand the other candidates** for `metadata_partial_match` tracks — most will have an obvious correct candidate.
 3. **Edit manually** for `metadata_no_match` tracks — especially for very new or niche releases not yet in MusicBrainz.
 
 Enabling AI metadata cleanup ([guides/ai-metadata.md](ai-metadata.md)) before syncing SoundCloud content significantly reduces the number of `metadata_no_match` tracks in the queue.

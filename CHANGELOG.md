@@ -24,6 +24,14 @@ changed after that point.
 
 ### Changed
 
+- Redesigned every page for less noise: rows instead of nested cards, plain words
+  instead of internal terms, each number shown once, and status colors only for
+  work that is running, failed, or needs attention. Small animations show where a
+  selection, row, or track went, and are off when reduced motion is requested.
+- **Validations** is now **Review** and says what a suggested match would change
+  before you accept it. **Ingest** is now **Add music**.
+- The sync schedule is set in words (every day, every few hours, every week); a
+  custom cron expression still works.
 - Synced with Soundome's `develop` branch (after `v0.4.1`): scheduled sync for
   playlists and artists on one global schedule, the Data Quality area, an MCP
   server, server-side paging and search, more themes, playlist owners and
@@ -38,6 +46,8 @@ changed after that point.
 
 ### Fixed
 
+- Tasks interrupted by a server restart no longer show as running forever.
+- Activity and Tools showed server times in UTC as if they were local.
 - An unreachable or failing AI server no longer makes SoundCloud downloads fail.
   Songs keep their original titles, and cleanup pauses for five minutes.
 - Signing out behind Cloudflare Access now ends the whole session instead of

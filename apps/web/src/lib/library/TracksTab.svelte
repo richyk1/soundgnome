@@ -1,14 +1,17 @@
 <script lang="ts">
+  import LoadError from './LoadError.svelte';
   import { getContext } from 'svelte';
   import { lib, LIBRARY_PLAYER, type LibraryPlayer, type TrackSortBy } from './store.svelte';
   import TrackTable from './TrackTable.svelte';
   import QualityBadge from './QualityBadge.svelte';
   import CardActions from './CardActions.svelte';
+  import CardPlay from './CardPlay.svelte';
+  import ViewToggle from './ViewToggle.svelte';
   import LibraryOptions from './LibraryOptions.svelte';
   import SortDropdown from './SortDropdown.svelte';
   import PixelCover from '../PixelCover.svelte';
   import { trackCoverSeed } from '../pixel-art';
-  import { pop } from '../motion';
+  import { roll } from '../motion';
   import { phone } from '../viewport.svelte';
   import { infiniteScroll } from '../utils/infiniteScroll';
 
@@ -23,28 +26,26 @@
   function coverUrl(src: string | null): string | null {
     return src && /^(https?:\/\/|\/)/.test(src) ? src : null;
   }
+
+  // A count is shown only as the answer to a search or filter; the sidebar has the total.
+  const narrowed = $derived(lib.trackSearch.trim() !== '' || lib.trackFilter !== 'all');
 </script>
 
 {#if lib.tracksLoading}
   <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
 {:else if lib.tracksError}
-  <div class="callout callout-error" role="alert">
-    <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-    <div class="callout-body"><strong>Couldn't load tracks</strong><span>{lib.tracksError}</span></div>
-  </div>
+  <LoadError what="tracks" onRetry={lib.handleRefresh} />
 {:else}
-  <div class="tracks-toolbar">
   <LibraryOptions>
     {#snippet search()}
       <i class="pxi pxi-search" aria-hidden="true"></i>
-      <input class="search" aria-label="Search tracks or artists" placeholder="Search tracks or artists" bind:value={lib.trackSearch} />
-      <kbd class="search-kbd">S</kbd>
+      <input type="search" class="search" aria-label="Search tracks or artists" placeholder="Search tracks or artists" bind:value={lib.trackSearch} />
     {/snippet}
     {#snippet children()}
       <div class="opt-row filter-group" role="group" aria-label="Filter tracks">
         <button class="filter-btn" class:active={lib.trackFilter === 'all'} aria-pressed={lib.trackFilter === 'all'} onclick={() => (lib.trackFilter = 'all')}>All</button>
         <button class="filter-btn" class:active={lib.trackFilter === 'review'} aria-pressed={lib.trackFilter === 'review'} onclick={() => (lib.trackFilter = 'review')}>
-          Needs review <span class="filter-count">{lib.needsReviewCount}</span>
+          Needs review
         </button>
         <button class="filter-btn" class:active={lib.trackFilter === 'lossless'} aria-pressed={lib.trackFilter === 'lossless'} onclick={() => (lib.trackFilter = 'lossless')}>Lossless</button>
         <button class="filter-btn" class:active={lib.trackFilter === 'liked'} aria-pressed={lib.trackFilter === 'liked'} onclick={() => (lib.trackFilter = 'liked')}>Liked</button>
@@ -57,26 +58,17 @@
           onChange={(val) => (lib.tracksSortBy = val as TrackSortBy)}
           onDirectionChange={(dir) => (lib.tracksSortDir = dir)}
         />
-        <div class="view-toggle" role="group" aria-label="View">
-          <button class:active={lib.tracksView === 'list'} aria-pressed={lib.tracksView === 'list'} onclick={() => (lib.tracksView = 'list')} title="List" aria-label="List view">
-            <i class="pxi pxi-list-box" aria-hidden="true"></i>
-          </button>
-          <button class:active={lib.tracksView === 'grid'} aria-pressed={lib.tracksView === 'grid'} onclick={() => (lib.tracksView = 'grid')} title="Grid" aria-label="Grid view">
-            <i class="pxi pxi-grid-2x2-2" aria-hidden="true"></i>
-          </button>
-        </div>
+        <ViewToggle value={lib.tracksView} onChange={(v) => (lib.tracksView = v)} />
       </div>
-      <span class="count">{lib.tracksTotal} track{lib.tracksTotal !== 1 ? 's' : ''}</span>
+      {#if narrowed}<span class="count" use:roll={lib.tracksTotal}>{lib.tracksTotal} track{lib.tracksTotal !== 1 ? 's' : ''}</span>{/if}
     {/snippet}
   </LibraryOptions>
-  </div>
 
   {#if lib.hiddenReviewMatches > 0}
-    <button class="review-hint" onclick={() => (lib.trackFilter = 'review')}>
-      <i class="pxi pxi-warning-diamond" aria-hidden="true"></i>
-      <span>{lib.hiddenReviewMatches} matching {lib.hiddenReviewMatches === 1 ? 'track is' : 'tracks are'} awaiting review</span>
-      <span class="review-hint-action">View <i class="pxi pxi-arrow-right" aria-hidden="true"></i></span>
-    </button>
+    <p class="review-hint">
+      {lib.hiddenReviewMatches} more {lib.hiddenReviewMatches === 1 ? 'match is' : 'matches are'} waiting for review.
+      <button class="link-btn" onclick={() => (lib.trackFilter = 'review')}>Show {lib.hiddenReviewMatches === 1 ? 'it' : 'them'}</button>
+    </p>
   {/if}
 
   {#if lib.tracksView === 'list'}
@@ -95,34 +87,35 @@
             <PixelCover src={coverUrl(t.cover)} seed={trackCoverSeed(t)} alt={t.title} />
           </div>
           {#if player}
-            <span class="play-slot" title={t.file_path ? undefined : 'Not downloaded yet'}>
-              <button class="artwork-play" aria-label={`${player.isPlaying(t.id) ? 'Pause' : 'Play'} ${t.title}`}
-                onclick={() => player?.play(t, lib.filteredTracks)} disabled={!t.file_path}>
-                <i class="pxi {player.isPlaying(t.id) ? 'pxi-pause' : 'pxi-play'}" aria-hidden="true" use:pop={player.isPlaying(t.id)}></i>
-              </button>
-            </span>
+            <CardPlay
+              label={`${player.isPlaying(t.id) ? 'Pause' : 'Play'} ${t.title}`}
+              playing={player.isPlaying(t.id)}
+              disabled={!t.file_path}
+              title={t.file_path ? undefined : 'Not downloaded yet'}
+              onclick={() => player?.play(t, lib.filteredTracks)}
+            />
           {/if}
           <div class="card-body">
-            <div class="card-title" title={t.title}>
-              {#if player?.isCurrent(t.id)}<i class="pxi pxi-volume-3 live-glyph" aria-hidden="true"></i>{/if}{t.title}
+            <div class="card-head">
+              <div class="card-title" title={t.title}>
+                {#if player?.isCurrent(t.id)}<i class="pxi pxi-volume-3 live-glyph" aria-hidden="true"></i>{/if}{t.title}
+              </div>
+              <!-- Phones: rate in Now Playing, edit on desktop; nothing else to offer here. -->
+              {#if !phone.current}
+                <CardActions title={t.title} actions={[
+                  { label: t.rating === 'liked' ? 'Remove like' : 'Like track', pressed: t.rating === 'liked', onSelect: () => lib.setRating(t, t.rating === 'liked' ? null : 'liked') },
+                  { label: t.rating === 'disliked' ? 'Remove dislike' : 'Dislike track', pressed: t.rating === 'disliked', onSelect: () => lib.setRating(t, t.rating === 'disliked' ? null : 'disliked') },
+                  { label: 'Edit track', onSelect: () => lib.startEditTrack(t) },
+                ]} />
+              {/if}
             </div>
             <div class="card-sub">{t.artists.map(a => a.name).join(', ') || '\u2014'}</div>
-            {#if t.duration != null || t.quality}
-              <div class="card-foot">
-                {#if t.duration != null}<span class="card-meta">{lib.fmtDuration(t.duration)}</span>{/if}
-                <QualityBadge quality={t.quality} />
-              </div>
-            {/if}
+            <div class="card-foot">
+              {#if t.duration != null}<span class="card-meta">{lib.fmtDuration(t.duration)}</span>{/if}
+              <QualityBadge quality={t.quality} />
+            </div>
           </div>
-          {#if t.needs_validation}<span class="card-badge badge-warn" title="Awaiting validation" aria-label="Awaiting validation"><i class="pxi pxi-warning-diamond" aria-hidden="true"></i></span>{/if}
-          <!-- Phones: rate in Now Playing, edit on desktop; nothing else to offer here. -->
-          {#if !phone.current}
-            <CardActions title={t.title} actions={[
-              { label: t.rating === 'liked' ? 'Remove like' : 'Like track', pressed: t.rating === 'liked', onSelect: () => lib.setRating(t, t.rating === 'liked' ? null : 'liked') },
-              { label: t.rating === 'disliked' ? 'Remove dislike' : 'Dislike track', pressed: t.rating === 'disliked', onSelect: () => lib.setRating(t, t.rating === 'disliked' ? null : 'disliked') },
-              { label: 'Edit track', onSelect: () => lib.startEditTrack(t) },
-            ]} />
-          {/if}
+          {#if t.needs_validation}<span class="card-badge badge-warn" title="Needs review" aria-label="Needs review"><i class="pxi pxi-warning-diamond" aria-hidden="true"></i></span>{/if}
         </div>
       {/each}
     </div>
@@ -137,73 +130,31 @@
   {#if lib.filteredTracks.length === 0}
     <div class="empty">
       <i class="pxi pxi-music" aria-hidden="true"></i>
-      <p class="empty-title">No tracks found.</p>
+      <p class="empty-title">{narrowed ? 'No tracks match.' : 'No tracks yet.'}</p>
     </div>
   {/if}
 {/if}
 
 <style>
-  /* Keep search and the mobile options sheet reachable below the pinned header. */
-  .tracks-toolbar {
-    position: sticky;
-    top: var(--library-header-height, 0px);
-    z-index: 10;
-    display: flow-root;
-    padding-top: 8px;
-    background: var(--bg);
-    box-shadow: 0 1px 0 var(--border);
-  }
-
   .status { display: flex; align-items: center; justify-content: center; gap: 8px; }
   .status .pxi { font-size: 16px; }
 
-  .search { padding-right: 36px; }
-  .search-kbd {
-    position: absolute;
-    right: 8px;
-    top: 50%;
-    translate: 0 -50%;
-    padding: 1px 6px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    color: var(--muted-2);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    pointer-events: none;
-  }
-  .filter-count { font-variant-numeric: tabular-nums; color: var(--muted-2); }
-  .filter-btn.active .filter-count { color: var(--text-bright); }
+  .filter-btn { transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
   .tools { margin-left: auto; }
 
-  .review-hint {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    min-height: 44px;
-    margin: 0 0 12px;
-    padding: 0 14px;
-    border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
-    border-radius: var(--radius-control);
-    background: var(--warning-bg);
-    color: var(--text);
+  .review-hint { margin: 0 0 12px; font-size: 13px; color: var(--warning); }
+  .link-btn {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-bright);
     font: inherit;
-    font-size: 13px;
-    text-align: left;
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
     cursor: pointer;
   }
-  .review-hint > .pxi { font-size: 16px; color: var(--warning); flex: 0 0 auto; }
-  .review-hint-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-    color: var(--text-bright);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-  .review-hint-action .pxi { font-size: 16px; }
-  .review-hint:hover { border-color: color-mix(in srgb, var(--warning) 60%, transparent); }
 
   /* The playing card: cyan marks what is happening now. */
   .card.playing .cover-wrap::after { box-shadow: inset 0 0 0 2px var(--live); }
@@ -215,37 +166,16 @@
   }
   .live-glyph { font-size: 16px; margin-right: 6px; vertical-align: -3px; }
 
-  .card-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    margin-top: 4px;
-  }
-  .card-foot .card-meta { margin-top: 0; }
+  /* One fixed text height keeps rows of cards aligned, with or without a foot line. */
+  .card-body { height: 4.5rem; }
+  .card-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .card-foot .card-meta { margin-top: 0; font-size: 13px; }
 
-  .play-slot { position: absolute; top: 8px; left: 8px; z-index: 2; display: flex; }
-  .artwork-play {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    background: var(--text-bright);
-    color: var(--bg);
-    font-size: 24px;
-    cursor: pointer;
-  }
-  .artwork-play:hover:not(:disabled) { background: color-mix(in srgb, var(--text-bright) 86%, var(--bg)); }
-  .artwork-play:disabled { border-color: var(--border-strong); background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--muted); cursor: default; }
-  .card-badge { top: 60px; left: 8px; }
+  .card-badge { top: 8px; left: 8px; }
   .badge-warn .pxi { font-size: 16px; }
   .badge-warn { width: 24px; height: 24px; }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
-    .search-kbd { display: none; }
     .tools { margin-left: 0; }
   }
 </style>

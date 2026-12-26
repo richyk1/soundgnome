@@ -41,9 +41,9 @@ export interface AiUsageDto {
   limit_remaining: number | null;
 }
 
-/** Prices run from under a cent to tens of dollars, so keep two digits that matter. */
+/** Prices run from under a cent to tens of dollars; a third decimal shows only when it counts. */
 export function modelPrice(value: number): string {
-  return `$${value >= 0.1 || value === 0 ? value.toFixed(2) : Number(value.toPrecision(2))}`;
+  return `$${value >= 0.1 ? value.toFixed(2) : value.toFixed(3).replace(/0$/, '')}`;
 }
 
 async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {

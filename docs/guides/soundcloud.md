@@ -122,12 +122,12 @@ Some SoundCloud tracks are protected and cannot be downloaded by `scdl`. When th
 1. **Automatic Spotify-match retry.** If the track already carries a Spotify metadata reference (for example attached during MusicBrainz/Spotify enrichment, which runs before the download attempt), Soundome automatically retries the download through the same Spotify → YouTube/YouTube Music matching flow used for Spotify-sourced tracks. The track's source stays SoundCloud; only the resolved provider (YouTube or YouTube Music) and the staged file are affected. When this succeeds, the track proceeds through the normal pipeline (tag, organize, persist) with no manual step required.
 2. **Manual fallback.** If no Spotify metadata reference is available, or the automatic retry also fails, the track falls back to manual validation as before:
    - The track is saved to your database as pending validation
-   - The **Validations** page shows it with the reason `soundcloud_drm_protected`
+   - **Review** shows it with the reason `soundcloud_drm_protected`
    - The audio file has not been downloaded yet — there is no staged file
 
 **To resolve a DRM-protected track manually:**
 
-1. Open the **Validations** page.
+1. Open **Review**.
 2. Find the track with reason `soundcloud_drm_protected`.
 3. Click **Show YouTube candidates** — Soundome searches both YouTube and YouTube Music for matching results.
 4. Select the correct match from the list.
@@ -145,7 +145,7 @@ Expect some tracks to still land in the validation queue even with AI enabled, p
 - Releases with unusual capitalisation or non-Latin scripts
 - Brand-new tracks not yet indexed by MusicBrainz or Bandcamp
 
-These can be resolved from the Validations page at any time.
+These can be resolved from Review at any time.
 
 ## Proxy support
 
@@ -165,7 +165,7 @@ See [../operations/proxy-configuration.md](../operations/proxy-configuration.md)
 → Some tracks are available to stream via the browser but not to download via the API. This is a SoundCloud platform restriction. Use the YouTube candidate flow described above.
 
 **Many SoundCloud tracks end up in the validation queue even with AI enabled**
-→ This is expected for very noisy metadata. AI cleanup improves the situation significantly but does not guarantee exact MusicBrainz matches. Review the pending tracks in the Validations page and approve or adjust them.
+→ This is expected for very noisy metadata. AI cleanup improves the situation significantly but does not guarantee exact MusicBrainz matches. Review the pending tracks in Review and approve or adjust them.
 
 **SoundCloud URL is rejected as invalid**
 → Paste the canonical URL without query parameters. URLs with `?si=` or `?utm_source=` are stripped automatically, but very unusual URL shapes (redirect links, mobile app share URLs) may not be recognised. Copy the URL directly from the SoundCloud web player address bar.
