@@ -28,7 +28,7 @@ For each track in the playlist, Soundome runs the full download workflow:
 4. Enrich via MusicBrainz / Bandcamp / Spotify
 5. Download audio, tag, organise, persist
 
-Tracks that fail enrichment or download are saved to the database with `needs_validation = true` and can be checked in **Data quality → Review**. They do not abort the rest of the sync.
+Tracks that fail enrichment or download are saved to the database with `needs_validation = true` and can be checked in **Data quality**. They do not abort the rest of the sync.
 
 ## Cancelling a sync
 

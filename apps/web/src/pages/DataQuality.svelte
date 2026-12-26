@@ -1,87 +1,300 @@
 <script lang="ts">
-  import { currentSection, replaceSection } from '../lib/place';
-  import { slideIndicator } from '../lib/motion';
-  import CleanupSection from '../lib/quality/CleanupSection.svelte';
-  import DuplicatesSection from '../lib/quality/DuplicatesSection.svelte';
-  import LinksSection from '../lib/quality/LinksSection.svelte';
-  import Validations from './Validations.svelte';
+  import { getContext, onMount } from 'svelte';
+  import Dialog from '../lib/Dialog.svelte';
+  import PixelCover from '../lib/PixelCover.svelte';
+  import TrackCard from '../lib/TrackCard.svelte';
+  import { approveValidation, rejectValidation } from '../lib/api';
+  import { haptic } from '../lib/haptics';
+  import { roll } from '../lib/motion';
+  import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
+  import CardFace from '../lib/sort/CardFace.svelte';
+  import SwipeCard from '../lib/sort/SwipeCard.svelte';
+  import { deck, nameOf, ROUND, type Answer, type Card, type Done, type Tally } from '../lib/sort/deck.svelte';
+  import { heard, toPlayer } from '../lib/sort/listen';
 
-  type Section = 'review' | 'duplicates' | 'links' | 'cleanup';
-  const sections: { value: Section; label: string }[] = [
-    { value: 'review', label: 'Review' },
-    { value: 'duplicates', label: 'Duplicates' },
-    { value: 'links', label: 'Online links' },
-    { value: 'cleanup', label: 'Cleanup' },
-  ];
-
-  let {
-    onReviewed,
-    onOpenInLibrary,
-  }: {
-    /** A track was added to the library or removed. */
+  let { onReviewed }: {
+    /** Something in the library changed. */
     onReviewed?: () => void;
-    onOpenInLibrary?: (tab: 'artists' | 'albums', id: number) => void;
   } = $props();
 
-  const landed = currentSection(sections.map((tab) => tab.value));
-  let section: Section = $state(landed);
+  const player = getContext<GlobalPlayer>(GLOBAL_PLAYER);
+  let pull = $state(0);
+  let editing = $state(false);
+  let outcome: 'added' | 'removed' = 'added';
 
-  // Sections load on first visit (the duplicate scan alone takes seconds), then
-  // stay mounted, so a scan or a half-reviewed list survives a tab switch.
-  let opened: Section[] = $state([landed]);
+  const top = $derived(deck.cards[0] as Card | undefined);
+  const editable = $derived(top && 'track' in top ? top.track : null);
+  const n = (count: number) => count.toLocaleString();
 
-  function open(next: Section) {
-    section = next;
-    replaceSection(next);
-    if (!opened.includes(next)) opened.push(next);
+  /** The question, and what each side of it does. */
+  function ask(card: Card): { question: string; no: string; yes: string } {
+    switch (card.kind) {
+      case 'match': return { question: 'Same track?', no: 'No, keep mine', yes: 'Yes, use match' };
+      case 'keep': return { question: 'Keep this track?', no: 'Remove', yes: 'Keep' };
+      case 'blocked': {
+        const found = deck.versions.get(card.track.id);
+        const more = Array.isArray(found) && card.at + 1 < found.length;
+        return deck.versionOf(card) === null
+          ? { question: 'Keep this track?', no: 'Remove', yes: 'Keep for later' }
+          : { question: 'Same track?', no: more ? 'No, show another' : 'Remove', yes: 'Yes, download' };
+      }
+      case 'pair': return { question: `Same ${card.type}?`, no: 'No, different', yes: 'Yes, merge' };
+      case 'rename': return { question: 'Use the online name?', no: 'Keep mine', yes: 'Rename' };
+      case 'sure': return { question: `Add ${n(card.items.length)} sure matches?`, no: 'One by one', yes: 'Add all' };
+      case 'empty': return { question: `Delete ${n(card.items.length)} empty artists and albums?`, no: 'Leave them', yes: 'Delete' };
+    }
   }
+  const asked = $derived(top ? ask(top) : null);
+
+  const order: Tally[] = ['added', 'merged', 'renamed', 'removed', 'kept apart', 'left as is', 'for later'];
+  const result = $derived(
+    order
+      .map((tally) => ({ tally, total: deck.done.filter((d) => d.tally === tally).reduce((sum, d) => sum + d.size, 0) }))
+      .filter(({ total }) => total > 0)
+      .map(({ tally, total }) => `${n(total)} ${tally}`)
+      .join(' · '),
+  );
+
+  onMount(() => {
+    deck.onSaved = () => onReviewed?.();
+    deck.start();
+    // Leaving means the answers stand. A closing tab sends them on its way out.
+    const hide = () => deck.flushNow();
+    window.addEventListener('pagehide', hide);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      deck.flush();
+    };
+  });
+
+  /** While you listen, the next card plays by itself. */
+  function carryOn(before: ReturnType<typeof heard>, step: () => void) {
+    const listening = !!before && (player?.isPlaying(before.id, 'library') ?? false);
+    step();
+    if (!listening || !before) return;
+    const next = deck.finished ? null : heard(deck.cards[0]);
+    if (next?.id === before.id) return;
+    player.play(toPlayer(next ?? before));
+  }
+
+  function answer(value: Answer) {
+    if (!top || deck.finished || !deck.canSay(top, value)) return;
+    pull = 0;
+    carryOn(heard(top), () => deck.answer(value));
+  }
+
+  function swiped(value: Answer) {
+    haptic();
+    answer(value);
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.metaKey || event.altKey || editing) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('input, textarea, select, dialog, [role="slider"], [contenteditable]')) return;
+    const key = event.key.toLowerCase();
+    if (event.ctrlKey && key !== 'z') return;
+    const track = heard(top);
+    const run =
+      key === 'z' ? () => deck.undo()
+        : deck.finished ? undefined
+          : key === 'arrowright' ? () => answer('yes')
+            : key === 'arrowleft' ? () => answer('no')
+              : key === 'arrowdown' ? () => answer('later')
+                : key === 'e' && editable ? () => { editing = true; }
+                  : key === ' ' && track && !target.closest('button, a') ? () => player?.play(toPlayer(track))
+                    : undefined;
+    if (!run) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) run();
+  }
+
+  function artOf({ card }: Done): { src: string | null; seed: string } {
+    if (card.kind === 'pair') return { src: deck.about.get(`${card.type}:${card.keep}`)?.art ?? null, seed: `${card.type}:${card.keep}` };
+    if ('track' in card) return { src: (card.kind === 'match' ? card.candidate.cover : null) ?? card.track.cover, seed: `track:${card.track.id}` };
+    return { src: null, seed: card.key };
+  }
+  const usable = (src: string | null) => (src && /^(https?:\/\/|\/)/.test(src) ? src : null);
 </script>
 
-<div class="dq-page">
-  <h1>Data quality</h1>
+<svelte:document onkeydowncapture={keydown} />
 
-  <div class="tabs" role="tablist" aria-label="Data quality" use:slideIndicator>
-    {#each sections as tab (tab.value)}
-      <button
-        role="tab"
-        class="tab"
-        class:active={section === tab.value}
-        aria-selected={section === tab.value}
-        onclick={() => open(tab.value)}
-      >
-        {tab.label}
-      </button>
-    {/each}
-  </div>
+<div class="page" class:playing={!deck.finished}>
+  <header>
+    <h1>Data quality</h1>
+    {#if !deck.loading && deck.left > 0}<p class="left"><span class="num" use:roll={deck.left}>{n(deck.left)}</span> left</p>{/if}
+  </header>
 
-  {#if opened.includes('review')}
-    <div hidden={section !== 'review'}><Validations {onReviewed} /></div>
+  {#if deck.failed}
+    <p class="failed" role="alert">{deck.failed}</p>
   {/if}
-  {#if opened.includes('duplicates')}
-    <div hidden={section !== 'duplicates'}><DuplicatesSection /></div>
-  {/if}
-  {#if opened.includes('links')}
-    <div hidden={section !== 'links'}><LinksSection active={section === 'links'} {onOpenInLibrary} /></div>
-  {/if}
-  {#if opened.includes('cleanup')}
-    <div hidden={section !== 'cleanup'}><CleanupSection active={section === 'cleanup'} /></div>
+
+  {#if deck.finished}
+    <section class="end">
+      <h2>{deck.left > 0 || deck.aside > 0 ? `${n(deck.done.length)} sorted` : 'All sorted'}</h2>
+      <p class="sub">{result}</p>
+      <ul class="wall">
+        {#each deck.done as entry, i (entry.card.key)}
+          {@const art = artOf(entry)}
+          <li class:out={entry.answer === 'later' || entry.tally === 'removed'} style:--i={i} title={`${nameOf(entry.card)}: ${entry.tally}`}>
+            <PixelCover src={usable(art.src)} seed={art.seed} alt={`${nameOf(entry.card)}: ${entry.tally}`} />
+          </li>
+        {/each}
+      </ul>
+      <div class="end-actions">
+        {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={() => deck.undo()}>Undo last</button>{/if}
+        {#if deck.cards.length > 0}
+          <!-- svelte-ignore a11y_autofocus -->
+          <button type="button" class="btn-primary" autofocus onclick={() => deck.nextRound()}>Next {ROUND}</button>
+        {:else if deck.aside > 0}
+          <button type="button" class="btn-primary" onclick={() => void deck.restart()}>Go through the {n(deck.aside)} set aside</button>
+        {/if}
+      </div>
+    </section>
+  {:else if deck.error && !top}
+    <div class="empty">
+      <p class="empty-title">{deck.error}</p>
+      <button type="button" class="btn-secondary" onclick={() => deck.start()}>Try again</button>
+    </div>
+  {:else if !top && deck.drained}
+    <div class="empty">
+      {#if deck.scanning}
+        <p class="empty-title">Looking for duplicates</p>
+      {:else if deck.aside > 0}
+        <p class="empty-title">Only what you set aside is left</p>
+        <button type="button" class="btn-secondary" onclick={() => void deck.restart()}>Go through {n(deck.aside)}</button>
+      {:else}
+        <p class="empty-title">Nothing to sort</p>
+      {/if}
+    </div>
+  {:else}
+    <div class="game">
+      <div class="round" role="progressbar" aria-label="This round" aria-valuemin="0" aria-valuemax={ROUND} aria-valuenow={deck.done.length}>
+        {#each { length: ROUND } as _, i}<span class:on={i < deck.done.length} class:later={deck.done[i]?.answer === 'later'}></span>{/each}
+      </div>
+
+      <div class="stack">
+        {#if !top}
+          <div class="blank" role="status" aria-label="Loading"><span class="sk blank-art"></span><span class="sk blank-a"></span><span class="sk blank-b"></span></div>
+        {/if}
+        {#each deck.cards as card, index (card.key)}
+          {@const face = ask(card)}
+          <SwipeCard
+            {index}
+            label="{face.question} {nameOf(card)}"
+            bind:pull
+            allowed={(value) => deck.canSay(card, value)}
+            exit={() => deck.exit}
+            returning={deck.returning}
+            onanswer={swiped}
+          >
+            <CardFace {card} question={face.question} />
+          </SwipeCard>
+        {/each}
+      </div>
+
+      <div class="answers">
+        <button type="button" class="say no" style:--pull={Math.max(0, -pull)} disabled={!top || !deck.canSay(top, 'no')} onclick={() => answer('no')}>
+          <i class="pxi pxi-arrow-left" aria-hidden="true"></i><span>{asked?.no ?? 'No'}</span>
+        </button>
+        <button type="button" class="say yes" style:--pull={Math.max(0, pull)} disabled={!top || !deck.canSay(top, 'yes')} onclick={() => answer('yes')}>
+          <span>{asked?.yes ?? 'Yes'}</span><i class="pxi pxi-arrow-right" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="more">
+        <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={() => deck.undo()}>Undo</button>
+        <button type="button" class="quiet" disabled={!top} title="Later (down arrow)" onclick={() => answer('later')}>Later</button>
+        <button type="button" class="quiet" disabled={!editable} title="{top?.kind === 'match' ? 'More' : 'Edit'} (E)" onclick={() => (editing = true)}>{top?.kind === 'match' ? 'More' : 'Edit'}</button>
+      </div>
+    </div>
   {/if}
 </div>
 
+<Dialog open={editing && !!editable} onClose={() => (editing = false)} title={top?.kind === 'match' ? 'All options' : 'Edit track'} width={820}>
+  {#if editing && editable}
+    <TrackCard
+      track={editable}
+      startEditing={top?.kind !== 'match'}
+      onApprove={async (id, patch) => { await approveValidation(id, patch); outcome = 'added'; }}
+      onReject={async (id) => { await rejectValidation(id); outcome = 'removed'; }}
+      onResolved={() => { editing = false; carryOn(heard(top), () => deck.drop(outcome)); }}
+    />
+  {/if}
+</Dialog>
+
 <style>
-  .dq-page {
-    width: 100%;
-    box-sizing: border-box;
-    padding: var(--space-page);
-  }
-  h1 {
-    margin: 0 0 20px;
-    font-size: 28px;
+  /* The stack takes the height that is left, so the buttons stay in one place. */
+  .page { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; padding: var(--space-page); }
+  .page.playing { flex: 1 0 auto; height: 0; min-height: 500px; }
+  header, .game, .end, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
+  .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.05; letter-spacing: -0.035em; }
+  .left { margin: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .num { display: inline-block; }
+  .failed { margin-bottom: 12px; font-size: 13px; line-height: 1.45; color: var(--error); }
+
+  .round { display: flex; gap: 3px; margin-bottom: 16px; }
+  .round span { flex: 1; height: 4px; border-radius: 1px; background: var(--surface-2); transition: background-color var(--motion-normal) var(--ease-out); }
+  .round .on { background: var(--accent); }
+  .round .later { background: var(--border-heavy); }
+
+  /* Room below for the edges of the cards underneath. */
+  .stack { flex: 1; min-height: 0; max-height: 600px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin-bottom: 36px; }
+  .blank { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-panel); }
+  .blank-art { flex: 1; width: 100%; border-radius: 0; }
+  .blank-a { width: 50%; height: 18px; margin: 4px 20px 0; }
+  .blank-b { width: 70%; height: 14px; margin: 0 20px; }
+
+  .answers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .say {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 48px;
+    padding: 0 12px;
+    overflow: hidden;
+    isolation: isolate;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text-bright);
+    font-family: inherit;
+    font-size: 14px;
     font-weight: 600;
-    line-height: 1.05;
-    letter-spacing: -0.035em;
+    cursor: pointer;
   }
-  @media (min-width: 768px) {
-    h1 { font-size: 32px; }
+  .say .pxi { font-size: 18px; color: var(--muted); }
+  /* Fills up as the card is dragged that way: when it is full, letting go counts. */
+  .say::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--surface-2); transform: scaleX(var(--pull)); transform-origin: right; }
+  .say.yes::before { transform-origin: left; }
+  .say:hover:not(:disabled) { background: var(--surface); }
+  .say:disabled { color: var(--muted-2); cursor: default; }
+  .more { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
+  .quiet { min-width: 72px; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font-family: inherit; font-size: 14px; cursor: pointer; }
+  .quiet:hover:not(:disabled) { color: var(--text-bright); }
+  .quiet:disabled { color: var(--muted-2); opacity: 0.5; cursor: default; }
+
+  .end h2 { margin: 24px 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -0.025em; color: var(--text-bright); }
+  .sub { margin: 0 0 20px; font-size: 14px; color: var(--muted); }
+  .wall { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 0 0 24px; padding: 0; list-style: none; }
+  .wall li { aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-chip); background: var(--surface); animation: place var(--motion-normal) var(--ease-out) calc(var(--i) * 25ms) backwards; }
+  .wall li.out :global(.cover-art) { opacity: 0.2; }
+  .wall :global(.cover-art) { width: 100%; height: 100%; object-fit: cover; }
+  @keyframes place { from { opacity: 0; transform: scale(0.9); } }
+  @media (prefers-reduced-motion: reduce) { .wall li { animation: none; } }
+  .end-actions { display: flex; gap: 8px; }
+  .end-actions button { flex: 1; min-height: 48px; font-size: 14px; }
+  .empty { padding: 72px 16px; }
+  .empty button { margin-top: 12px; }
+
+  @media (min-width: 768px) { h1 { font-size: 32px; } }
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    .quiet { min-height: 44px; }
+    .empty button { min-height: 44px; }
   }
 </style>

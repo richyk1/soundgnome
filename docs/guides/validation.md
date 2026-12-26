@@ -10,38 +10,29 @@ When Soundome cannot confidently determine the correct metadata for a track, it 
 | `metadata_no_match` | No enrichment provider returned any usable match. The track uses whatever metadata the source provided. |
 | `soundcloud_drm_protected` | SoundCloud's API refused to provide a download URL. Soundome already tried an automatic fallback (downloading via a known Spotify metadata match through YouTube/YouTube Music) — this reason means that fallback was unavailable or also failed. No audio file has been staged yet. |
 
-## The Review tab
+## Sorting them
 
-Open **Data quality** in the web UI; **Review** is the first tab. Each row shows the track as it was found, the best suggested match if there is one, and what that match would change. Choose one:
+Open **Data quality** in the web UI. It is one stack of cards, dealt in rounds of 20, and each card asks one question. Swipe right for yes and left for no, or use the buttons or arrow keys.
 
-- **Use this match**: apply the suggested metadata and add the track to the library.
-- **Keep as it is**: add it with its current metadata. Tracks without a suggestion show **Add to library** instead.
-- **Edit**: correct the title, artists, album, genre, date, or track number, then save and add.
-- **Remove**: discard the track.
+| Card | Yes | No |
+|---|---|---|
+| Same track? | Apply the match and add the track | Add it with its current details |
+| Keep this track? (no match found) | Add it as it is | Remove it |
+| Same track? (blocked on SoundCloud) | Download this YouTube version | Show the next version, or remove the track after the last one |
+| Same artist, album or track? | Merge them; tap a side to choose which one stays | Remember that they are different |
+| Use the online name? | Rename it | Keep the current name |
+| Add sure matches? | Add them all in a background task | Ask about them one by one |
+| Delete empty artists and albums? | Delete them | Leave them; asked again only when there are more |
 
-Other candidates from the enabled metadata providers (MusicBrainz, Bandcamp, Spotify) can be expanded under the suggestion.
+**Later** sets a card aside. **Undo** takes back up to five answers: an answer is only sent once five newer ones follow it, the next round starts, or you leave the page. **Edit** opens the full form. On a match card it is called **More**, and also lists the other candidates and **Remove**.
 
-Suggestions are looked up in the background and saved, one track at a time because MusicBrainz allows one request per second and is often busy. Tracks on screen go first, and the queue waits while a sync or download task runs. A lookup is only saved once every provider has answered; until then it is retried. **Search again** drops the saved result, and changing a track's details or the enabled providers does so automatically.
+Suggestions are looked up in the background and saved, one track at a time because MusicBrainz allows one request per second and is often busy. The queue waits while a sync or download task runs. A lookup is only saved once every provider has answered; until then it is retried.
 
-With an [AcoustID key](../getting-started/configuration.md#tagger), tracks are also recognized by how they sound, whatever their title says. Tracks filed as **No match** are checked this way once, and move to **Possible match** if they are recognized. The percentage combines how sure AcoustID is with how well the artist and title agree, so a mashup of a known song scores lower than the song itself.
+With an [AcoustID key](../getting-started/configuration.md#tagger), tracks are also recognized by how they sound, whatever their title says. The percentage combines how sure AcoustID is with how well the artist and title agree, so a mashup of a known song scores lower than the song itself.
 
 ### Adding many at once
 
-When matches are at least 90% sure by sound, **Look through and add** lists them with what each track is called now. Untick any that look wrong; the rest are added in a background task that can be stopped in Review or Activity. A track is left out of the list when its length differs by more than 8 seconds, when its title has words the match doesn't explain (an edit, a flip, a second song), or when the recording is already in the library.
-
-### Resolving DRM-protected SoundCloud tracks
-
-For tracks with reason `soundcloud_drm_protected`, there is no staged audio file yet. Click **Find on YouTube** to search YouTube Music and YouTube for matching audio. A list of results appears; click one to select it as the download source.
-
-Alternatively, open **Edit** and paste any YouTube or YouTube Music URL into
-the fallback URL field manually.
-
-Once a source is selected, downloading it fetches the audio from that URL, tags it with the metadata in the form, moves it to the library, and clears the validation flag.
-
-If a previously staged file is no longer present, approval automatically retries
-the download from the track's saved `Provider` reference when available. If no
-usable provider reference remains, the validation stays pending and the error
-asks for a replacement URL; provide one in the **Edit** form and approve again.
+When at least five matches are 90% sure by sound, one card offers to add them all. A track is left out when its length differs by more than 8 seconds, when its title has words the match doesn't explain (an edit, a flip, a second song), or when the recording is already in the library.
 
 ### Approving a track
 
@@ -53,28 +44,24 @@ When you add a track, Soundome will:
 4. Save the final track to the database
 5. Remove the `needs_validation` flag
 
-The track disappears from Review and appears in your library.
+The track appears in your library.
 
 ### Removing a track
 
-Click **Remove** to permanently delete the database row and its staged audio file. Soundome removes audio only when its resolved path is under `general.temp_download_dir`; if a validation flag was placed on a file that remains in the library (for example, a scan-detected tag conflict), the library audio is preserved.
+Removing a track permanently deletes the database row and its staged audio file. Soundome removes audio only when its resolved path is under `general.temp_download_dir`; if a validation flag was placed on a file that remains in the library (for example, a scan-detected tag conflict), the library audio is preserved.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 |---|---|
-| `E` | Edit selected track |
-| `Enter` | Save edits |
-| `Esc` | Cancel edits |
-| `Backspace` | Go back |
+| `→` | Yes |
+| `←` | No |
+| `↓` | Later |
+| `Z` | Undo |
+| `E` | Edit the track, or see all options |
+| `Space` | Listen |
 
-## Bulk workflow tips
-
-When coming back to a large validation queue (e.g., after syncing a messy SoundCloud playlist), a practical order is:
-
-1. **Filter by reason** — handle all `soundcloud_drm_protected` tracks first using the YouTube candidate flow, as they require a different action than metadata mismatches.
-2. **Expand the other candidates** for `metadata_partial_match` tracks — most will have an obvious correct candidate.
-3. **Edit manually** for `metadata_no_match` tracks — especially for very new or niche releases not yet in MusicBrainz.
+## Fewer to sort
 
 Enabling AI metadata cleanup ([guides/ai-metadata.md](ai-metadata.md)) before syncing SoundCloud content significantly reduces the number of `metadata_no_match` tracks in the queue.
 

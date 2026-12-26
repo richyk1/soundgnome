@@ -1,0 +1,178 @@
+<script lang="ts">
+  // What is printed on a card: the question, and only what helps to answer it.
+  import { getContext } from 'svelte';
+  import PixelCover from '../PixelCover.svelte';
+  import { platformLabel } from '../library/platform';
+  import { GLOBAL_PLAYER, type GlobalPlayer } from '../player';
+  import type { MatchCandidateDto, PendingValidationDto } from '../types';
+  import { clock, deck, names, type Card } from './deck.svelte';
+  import { playable, toPlayer } from './listen';
+
+  let { card, question }: { card: Card; question: string } = $props();
+
+  const player = getContext<GlobalPlayer>(GLOBAL_PLAYER);
+  const usable = (src: string | null) => (src && /^(https?:\/\/|\/)/.test(src) ? src : null);
+  const year = (d: string | null) => d?.match(/^\d{4}/)?.[0] ?? null;
+  const facts = (t: { artists: { name: string }[]; album: { title: string } | null; date: string | null; duration: number | null }) =>
+    [names(t.artists) || 'Unknown artist', t.album?.title, year(t.date), clock(t.duration)].filter(Boolean).join(' · ');
+  const page = (t: PendingValidationDto) => t.references.find((r) => r.ref_type === 'Source' && r.external_url) ?? null;
+  const matchPage = (c: MatchCandidateDto) => c.references.find((r) => r.external_url)?.external_url ?? null;
+  const reading = $derived(card.kind === 'pair' ? card : null);
+</script>
+
+{#snippet art(track: PendingValidationDto, src: string | null)}
+  <div class="art">
+    <PixelCover src={usable(src)} seed="track:{track.id}" loading="eager" />
+    {#if player && playable(track)}
+      {@const on = player.isPlaying(track.id, 'library')}
+      <button type="button" class="play" aria-label={on ? `Pause ${track.title}` : `Play ${track.title}`} onclick={() => player.play(toPlayer(track))}>
+        <i class="pxi {player.isResolving(track.id, 'library') ? 'pxi-loader pxi-spin' : on ? 'pxi-pause' : 'pxi-play'}" aria-hidden="true"></i>
+      </button>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet line(label: string, title: string, sub: string, href: string | null)}
+  <dt>{label}</dt>
+  <dd>
+    {#if href}<a href={href} target="_blank" rel="noopener noreferrer">{title}</a>{:else}<span class="t">{title}</span>{/if}
+    <span class="sub">{sub}</span>
+  </dd>
+{/snippet}
+
+{#if card.kind === 'match'}
+  {@render art(card.track, card.candidate.cover ?? card.track.cover)}
+  <div class="text">
+    <h2>{question}</h2>
+    <dl>
+      {@render line('Yours', card.track.title, facts(card.track), page(card.track)?.external_url ?? null)}
+      {@render line('Match', card.candidate.title, facts(card.candidate), matchPage(card.candidate))}
+    </dl>
+    <p class="note">{Math.round(card.candidate.score * 100)}% sure{card.candidate.provider === 'acoustid' ? ' by sound' : ''}</p>
+  </div>
+{:else if card.kind === 'keep'}
+  {@const source = page(card.track)}
+  {@render art(card.track, card.track.cover)}
+  <div class="text">
+    <h2>{question}</h2>
+    <p class="name">{card.track.title}</p>
+    <p class="sub">{facts(card.track)}</p>
+    <p class="note">
+      {#if card.track.validation_reason === 'audio_duration_mismatch'}The audio is a different length than expected. Listen first.
+      {:else if source}No match found. <a href={source.external_url} target="_blank" rel="noopener noreferrer">Open on {platformLabel(source.platform)}</a>
+      {:else}No match found.{/if}
+    </p>
+  </div>
+{:else if card.kind === 'blocked'}
+  {@const version = deck.versionOf(card)}
+  {@const found = deck.versions.get(card.track.id)}
+  {@render art(card.track, version?.cover ?? card.track.cover)}
+  <div class="text">
+    <h2>{question}</h2>
+    <dl>
+      {@render line('Liked', card.track.title, facts(card.track), page(card.track)?.external_url ?? null)}
+      {#if version}{@render line('YouTube', version.title, facts(version), matchPage(version))}{/if}
+    </dl>
+    <p class="note">
+      {#if version === undefined}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Looking on YouTube
+      {:else if found === 'failed'}Couldn't search YouTube. <button type="button" class="again" onclick={() => deck.retryVersions(card.track.id)}>Try again</button>
+      {:else if version}SoundCloud blocks this download.
+      {:else}SoundCloud blocks this download, and YouTube doesn't have it.{/if}
+    </p>
+  </div>
+{:else if reading}
+  <div class="sides" role="radiogroup" aria-label="Which name to keep">
+    {#each reading.sides as side (side.id)}
+      {@const about = deck.about.get(`${reading.type}:${side.id}`)}
+      <button type="button" role="radio" aria-checked={reading.keep === side.id} class="side" class:keep={reading.keep === side.id} onclick={() => deck.keepSide(side.id)}>
+        <span class="side-art" class:round={reading.type === 'artist'}><PixelCover src={usable(about?.art ?? null)} seed="{reading.type}:{side.id}" loading="eager" /></span>
+        <span class="t">{side.name}</span>
+        <span class="sub">{side.detail}</span>
+        {#if about?.songs.length}<span class="songs">{about.songs.join(', ')}</span>{/if}
+        <span class="stays">{reading.keep === side.id ? 'Stays' : 'Tap to keep this one'}</span>
+      </button>
+    {/each}
+  </div>
+  <div class="text"><h2>{question}</h2></div>
+{:else if card.kind === 'rename'}
+  <div class="text alone">
+    <h2>{question}</h2>
+    <dl>
+      {@render line('Yours', card.audit.local_name, card.audit.entity_type === 'artist' ? 'Artist' : card.audit.entity_type === 'album' ? 'Album' : 'Track', null)}
+      {@render line('Online', card.audit.remote_name ?? '', card.audit.platform ? platformLabel(card.audit.platform) : '', card.audit.external_url)}
+    </dl>
+  </div>
+{:else if card.kind === 'sure'}
+  <div class="text alone">
+    <h2>{question}</h2>
+    <p class="sub">Each is at least 90% sure by sound, with the same name and length.</p>
+  </div>
+  <ul class="list">
+    {#each card.items as { track, candidate } (track.id)}
+      <li><span class="t">{candidate.title}</span><span class="sub">{names(candidate.artists)}</span></li>
+    {/each}
+  </ul>
+{:else if card.kind === 'empty'}
+  <div class="text alone">
+    <h2>{question}</h2>
+    <p class="sub">Nothing in your library belongs to them anymore.</p>
+  </div>
+  <ul class="list">
+    {#each card.items as item (`${item.entity_type}:${item.id}`)}
+      <li><span class="t">{item.name}</span><span class="sub">{item.entity_type === 'artist' ? 'Artist' : 'Album'}</span></li>
+    {/each}
+  </ul>
+{/if}
+
+<style>
+  /* Text takes what it needs, artwork the rest. */
+  .art { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--surface); }
+  .art :global(.cover-art), .side-art :global(.cover-art) { width: 100%; height: 100%; object-fit: cover; border-radius: 0; pointer-events: none; }
+  .play {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--text-bright);
+    color: var(--bg);
+    font-size: 20px;
+    cursor: pointer;
+  }
+  .text { flex: none; padding: 16px 20px 18px; }
+  .text.alone { padding-top: 22px; }
+  h2 { margin: 0 0 10px; font-size: 20px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; color: var(--text-bright); }
+  .sides + .text { border-top: 1px solid var(--border-soft); }
+  .sides + .text h2 { margin: 0; }
+  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: 0; }
+  dt { font-size: 13px; line-height: 20px; color: var(--muted-2); }
+  dd { min-width: 0; margin: 0; }
+  .t, dd a, .name { display: block; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--text-bright); overflow-wrap: anywhere; }
+  .name { margin: 0; font-size: 16px; line-height: 1.35; }
+  dd a { text-decoration: none; }
+  dd a:hover { text-decoration: underline; text-underline-offset: 2px; }
+  dd .t, dd a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .sub { display: block; margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+  .note { margin: 12px 0 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+  .note a, .again { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); cursor: pointer; text-decoration: none; }
+  .note a:hover, .again:hover { text-decoration: underline; }
+
+  .sides { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / 1fr 1fr; }
+  .side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 20px; overflow: hidden; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+  .side + .side { border-left: 1px solid var(--border-soft); }
+  .side-art { flex: 0 1 auto; min-height: 56px; max-width: 100%; margin-bottom: 12px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-control); background: var(--surface); }
+  .side-art.round { border-radius: 50%; }
+  .side > :not(.side-art) { flex: none; }
+  .side .t { font-size: 15px; font-weight: 600; }
+  .songs { margin-top: 6px; font-size: 13px; line-height: 1.4; color: var(--muted-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .stays { margin-top: auto; padding-top: 12px; font-size: 13px; color: var(--muted-2); }
+  .side.keep .stays { font-weight: 600; color: var(--accent); }
+
+  .list { flex: 1; min-height: 0; margin: 0; padding: 0 20px 12px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+  .list li { padding: 8px 0; border-top: 1px solid var(--border-soft); content-visibility: auto; contain-intrinsic-size: auto 56px; }
+</style>

@@ -17,8 +17,8 @@ export function currentPage(): Page {
   return PAGES.find((page) => page === name) ?? 'library';
 }
 
-export function pushPage(page: Exclude<Page, 'library'>, section?: string) {
-  const hash = section ? `#${page}/${section}` : `#${page}`;
+export function pushPage(page: Exclude<Page, 'library'>) {
+  const hash = `#${page}`;
   if (location.hash !== hash) history.pushState(null, '', hash);
 }
 

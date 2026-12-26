@@ -444,7 +444,7 @@ pub trait PlaylistRepository: Send + Sync {
         owner: Option<&str>,
         cover: Option<&str>,
     ) -> SoundomeResult<()>;
-    /// Link a track to a playlist. Silently ignores duplicate entries.
+    /// Link a track to a playlist, or move it when it is already there and a position is given.
     fn add_track(
         &self,
         conn: &mut SqliteConnection,

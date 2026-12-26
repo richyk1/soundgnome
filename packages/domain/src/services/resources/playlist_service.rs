@@ -114,7 +114,7 @@ impl PlaylistService {
         self.playlist_repo.create(conn, playlist)
     }
 
-    /// Link a track to a playlist. Silently ignores duplicates.
+    /// Link a track to a playlist, or move it when it is already there and a position is given.
     pub fn add_track(
         &self,
         conn: &mut SqliteConnection,
@@ -124,6 +124,15 @@ impl PlaylistService {
     ) -> shared::types::SoundomeResult<()> {
         self.playlist_repo
             .add_track(conn, playlist_id, track_id, position)
+    }
+
+    /// Closes gaps and separates tracks that share a position, keeping the order.
+    pub fn renumber(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+    ) -> shared::types::SoundomeResult<()> {
+        self.playlist_repo.renumber_positions(conn, playlist_id)
     }
 
     /// Return all finalized tracks in the playlist, ordered by position.

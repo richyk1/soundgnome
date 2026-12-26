@@ -1212,6 +1212,10 @@ impl DownloadService {
             total_tracks,
         );
 
+        if let Err(e) = self.playlist_service.renumber(conn, playlist_id) {
+            tracing::warn!("Failed to put playlist {} in order: {}", playlist_id, e);
+        }
+
         // Best-effort: export updated playlist as an M3U8 file.
         self.export_playlist_m3u8(conn, &playlist, playlist_id);
 

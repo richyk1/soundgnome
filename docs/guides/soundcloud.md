@@ -122,18 +122,15 @@ Some SoundCloud tracks are protected and cannot be downloaded by `scdl`. When th
 1. **Automatic Spotify-match retry.** If the track already carries a Spotify metadata reference (for example attached during MusicBrainz/Spotify enrichment, which runs before the download attempt), Soundome automatically retries the download through the same Spotify → YouTube/YouTube Music matching flow used for Spotify-sourced tracks. The track's source stays SoundCloud; only the resolved provider (YouTube or YouTube Music) and the staged file are affected. When this succeeds, the track proceeds through the normal pipeline (tag, organize, persist) with no manual step required.
 2. **Manual fallback.** If no Spotify metadata reference is available, or the automatic retry also fails, the track falls back to manual validation as before:
    - The track is saved to your database as pending validation
-   - **Review** shows it with the reason `soundcloud_drm_protected`
+   - **Data quality** shows it with the reason `soundcloud_drm_protected`
    - The audio file has not been downloaded yet — there is no staged file
 
 **To resolve a DRM-protected track manually:**
 
-1. Open **Data quality**, then **Review**, then **Blocked**.
-2. Find the track with reason `soundcloud_drm_protected`.
-3. Click **Show YouTube candidates** — Soundome searches both YouTube and YouTube Music for matching results.
-4. Select the correct match from the list.
-5. Click **Approve** — Soundome downloads the audio from the selected YouTube URL, tags it with the existing metadata, and finalises the track.
+1. Open **Data quality**. Blocked tracks come up as cards with the best YouTube version.
+2. Swipe right to download that version, or left to see the next one.
 
-If no YouTube candidate matches, you can also paste any YouTube or YouTube Music URL manually into the provider URL field before approving.
+If no YouTube candidate matches, press **Edit** to paste any YouTube or YouTube Music URL manually into the provider URL field before approving.
 
 ## Playlist sync with noisy metadata
 

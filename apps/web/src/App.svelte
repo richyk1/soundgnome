@@ -146,11 +146,11 @@
     };
   });
 
-  function navigate(to: Page, section?: string) {
+  function navigate(to: Page) {
     void runNavigation(() => {
       if (to !== page || (to === 'tasks' && taskId != null)) {
         if (to === 'library') lib.reopen();
-        else pushPage(to, section);
+        else pushPage(to);
       }
       page = to;
       taskId = null;
@@ -162,14 +162,6 @@
   function goLibraryTab(tab: LibraryTab) {
     void runNavigation(() => {
       lib.switchTab(tab);
-      page = 'library';
-      contentPanel?.scrollTo({ top: 0 });
-    });
-  }
-
-  function openInLibrary(tab: 'artists' | 'albums', id: number) {
-    void runNavigation(() => {
-      lib.navigate(tab, tab === 'artists' ? id : undefined, tab === 'albums' ? id : undefined);
       page = 'library';
       contentPanel?.scrollTo({ top: 0 });
     });
@@ -335,9 +327,9 @@
     {:else if page === 'search'}
       <Search />
     {:else if page === 'data-quality'}
-      <DataQuality onReviewed={() => void lib.loadCounts(true)} onOpenInLibrary={openInLibrary} />
+      <DataQuality onReviewed={() => void lib.loadCounts(true)} />
     {:else if page === 'ai'}
-      <Ai onNavigateLog={() => navigate('data-quality', 'cleanup')} />
+      <Ai />
     {:else}
       <Tasks openId={taskId} />
     {/if}

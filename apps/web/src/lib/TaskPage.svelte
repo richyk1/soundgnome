@@ -124,8 +124,8 @@
 
   {#if (task.stats?.to_validate ?? 0) > 0 || task.task_type === 'ReferenceAudit' || hasErrors}
     <div class="actions">
-      {#if (task.stats?.to_validate ?? 0) > 0}<a class="btn-secondary btn-sm" href="#data-quality">Open Review</a>{/if}
-      {#if task.task_type === 'ReferenceAudit' && !isActive(task)}<a class="btn-secondary btn-sm" href="#data-quality/links">See the results</a>{/if}
+      {#if (task.stats?.to_validate ?? 0) > 0}<a class="btn-secondary btn-sm" href="#data-quality">Sort them</a>{/if}
+      {#if task.task_type === 'ReferenceAudit' && !isActive(task)}<a class="btn-secondary btn-sm" href="#data-quality">Go through them</a>{/if}
       {#if hasErrors}<button class="btn-secondary btn-sm" onclick={copy}>{copied ? 'Copied' : 'Copy error details'}</button>{/if}
     </div>
   {/if}

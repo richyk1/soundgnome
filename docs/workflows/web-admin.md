@@ -51,70 +51,17 @@ Tabbed view for browsing and editing the entire library.
 
 ### Data Quality
 
-Dedicated review area, separate from Library.
+One stack of yes/no cards for everything that needs a decision: matches to confirm,
+tracks without a match, blocked downloads, duplicates, names that differ online, and
+empty artists and albums. See [Manual validation](../guides/validation.md).
 
-**Duplicates**
-
-- Tabs for Artists, Albums, and Tracks. The server computes connected groups
-  using the domain similarity methods; finalized track duplicates use the
-  same `Track::compare >= 0.8` threshold as download-time deduplication.
-- Each group suggests a record to keep (most linked tracks, then references,
-  then a clean name); the user can select any member as the survivor.
-- **Merge** reuses existing artist/album merges. For tracks, the highest
-  quality recording according to `TrackService::is_better_quality` supplies
-  the surviving metadata and audio path, while the selected row ID survives;
-  playlist membership is combined and inferior files are removed best-effort.
-- **Not a duplicate** persists all pairs in that group in SQLite; ignored pairs
-  can be restored from the collapsible ignored-pairs list.
-- For groups with more than two items, **Exclude from group** persistently
-  marks one candidate as unrelated to every other current member and refreshes
-  the queue. It can still be suggested with different entities later.
-- After a merge, group ignore, or candidate exclusion, the current queue is
-  updated locally. Use **Re-scan** to recompute suggestions; these actions do
-  not automatically rerun the full duplicate analysis.
-
-**Reference audit**
-
-- Structural checks (no network calls): conflicting references, multiple IDs
-  for the same entity/platform/reference type, platform/URL mismatches, and
-  tracks missing a `Source` reference.
-- **Remote** checks run only when the user clicks **Run remote audit**. The
-  audit runs as a serialized background task and caches results. It checks
-  supported Spotify, SoundCloud, YouTube Music, YouTube (tracks), and
-  MusicBrainz references; unsupported references and unreachable providers
-  are reported separately.
-- Mismatches can be resolved by applying the remote name/title, dismissing the
-  finding, or deleting the reference. Dismissed results remain visible until a
-  later manual audit refreshes them.
-- The Remote tab shows only actionable results by default (`mismatch`,
-  `unreachable`, and `unsupported`) and summarizes the counts. Verified
-  matches and dismissed results are available through **Show verified** when
-  historical details are needed.
-
-**Tracks tab**
-
-- Filterable by status: All / OK / Pending validation
-- Search by title or artist
-- Edit or delete individual tracks
-
-**Playlists tab**
-
-- Lists all synced playlists
-- Click a playlist to see its tracks
-
-**Drill navigation**
-
-- Breadcrumb bar shows the current path (e.g. Artists › Artist name › Album title)
-- `Backspace` navigates up one level
-- Browser back/forward buttons are supported (hash-based routing)
-
-**Edit modal**
-
-- Available for tracks, albums, and artists
-- Supports cover/photo upload by file picker, drag-and-drop, or a direct image URL (albums/artists)
-- Albums and artists have a **Fetch from references** button next to the image URL field: it re-queries whichever of the entity's existing references point to a supported provider (Spotify, SoundCloud, YouTube Music) and, on the first match, saves the returned image as the cover/icon. Disabled when there are no references yet; shows an error if none of them resolve to an image.
-- **References panel**: add a reference by picking a `ref_type` (Source/Provider/Metadata/Reference) and pasting a link — the platform and external id are inferred automatically from the URL. An **Advanced** disclosure allows overriding the inferred platform or setting an id-only reference (no URL), for platforms whose URLs don't embed a stable id (SoundCloud, Bandcamp).
-- `Enter` saves, `Esc` cancels
+- The server computes duplicate groups with the domain similarity methods; finalized
+  track duplicates use the same `Track::compare >= 0.8` threshold as download-time
+  deduplication. Each group is asked as pairs with the suggested record to keep.
+  Tracks that share an online page are asked about as well.
+- Merging tracks keeps the highest quality recording according to
+  `TrackService::is_better_quality`; playlist membership is combined.
+- "Different" is stored in SQLite and not asked again.
 
 ### Validations
 

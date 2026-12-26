@@ -269,6 +269,10 @@ pub async fn get_pending_count(
         })
 }
 
+/// Two approvals at once would each create the artist or album they share, or fail
+/// on a locked database.
+static APPROVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[openapi]
 #[patch("/validations/<id>", data = "<body>")]
 pub async fn approve_validation(
@@ -279,6 +283,11 @@ pub async fn approve_validation(
 ) -> Result<Json<PendingValidationDto>, crate::utils::error::Error> {
     let services = Arc::clone(services);
     let body = body.into_inner();
+    // A download takes long, so it doesn't hold up the others.
+    let _turn = match body.provider_url {
+        None => Some(APPROVING.lock().await),
+        Some(_) => None,
+    };
 
     db.run(move |conn| {
         let patch = ValidationPatch {

@@ -362,14 +362,6 @@ export interface OrphanCleanupResultDto {
   albums_deleted: number;
 }
 
-export interface PlaylistConsistencyIssueDto {
-  playlist_id: number;
-  playlist_name: string;
-  track_count: number;
-  missing_positions: number;
-  duplicate_positions: number[];
-}
-
 export interface AiCleanupLogDto {
   id: number;
   track_id: number | null;

@@ -25,7 +25,6 @@ import type {
   ReferenceAuditViewDto,
   OrphanCleanupResultDto,
   OrphanedEntityDto,
-  PlaylistConsistencyIssueDto,
   AiCleanupLogDto,
 } from './types';
 
@@ -58,6 +57,7 @@ async function fetchAllPages<T>(fetchPage: (page: number, pageSize: number) => P
 }
 
 const BASE = '/api';
+// `keepalive` lets a request finish after its tab closes.
 
 /** One page of a Review group. `counts` covers every group, ignoring the search. */
 export async function getPendingPage(params: {
@@ -83,7 +83,7 @@ export async function approveValidation(
   patch: PatchValidationBody,
 ): Promise<PendingValidationDto> {
   const res = await fetch(`${BASE}/validations/${id}`, {
-    method: 'PATCH',
+    method: 'PATCH', keepalive: true,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
@@ -95,7 +95,7 @@ export async function approveValidation(
 }
 
 export async function rejectValidation(id: number): Promise<void> {
-  const res = await fetch(`${BASE}/validations/${id}`, { method: 'DELETE' });
+  const res = await fetch(`${BASE}/validations/${id}`, { method: 'DELETE', keepalive: true });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(body.message ?? res.statusText);
@@ -112,7 +112,7 @@ export async function getSureMatches(): Promise<SureMatchesDto> {
 /** Add these tracks with their match. Runs as a background task. */
 export async function approveSureMatches(ids: number[]): Promise<ApprovalDto> {
   const res = await fetch(`${BASE}/validations/sure/approve`, {
-    method: 'POST',
+    method: 'POST', keepalive: true,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids }),
   });
@@ -285,6 +285,12 @@ export async function getTracks(): Promise<LibraryTrackDto[]> {
   return fetchAllPages((page, pageSize) => getTracksPage({ page, pageSize }));
 }
 
+export async function getTrack(id: number): Promise<LibraryTrackDto> {
+  const res = await fetch(`${BASE}/tracks/${id}`);
+  if (!res.ok) throw new Error(`Failed to fetch track ${id}: ${res.statusText}`);
+  return res.json();
+}
+
 export async function updateTrack(id: number, body: UpdateTrackBody): Promise<LibraryTrackDto> {
   const res = await fetch(`${BASE}/tracks/${id}`, {
     method: 'PATCH',
@@ -419,7 +425,7 @@ export async function mergeAlbums(
   targetId: number,
 ): Promise<LibraryAlbumDto> {
   const res = await fetch(`${BASE}/albums/merge`, {
-    method: 'POST',
+    method: 'POST', keepalive: true,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_ids: sourceIds, target_id: targetId }),
   });
@@ -510,7 +516,7 @@ export async function mergeArtists(
   targetId: number,
 ): Promise<LibraryArtistDto> {
   const res = await fetch(`${BASE}/artists/merge`, {
-    method: 'POST',
+    method: 'POST', keepalive: true,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_ids: sourceIds, target_id: targetId }),
   });
@@ -1319,7 +1325,7 @@ export async function ignoreDuplicatePair(
   idB: number,
 ): Promise<void> {
   const res = await fetch(`${BASE}/data-quality/duplicates/${entityType}/ignore`, {
-    method: 'POST',
+    method: 'POST', keepalive: true,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id_a: idA, id_b: idB }),
   });
@@ -1329,24 +1335,9 @@ export async function ignoreDuplicatePair(
   }
 }
 
-export async function restoreIgnoredDuplicate(
-  entityType: DuplicateEntityType,
-  idA: number,
-  idB: number,
-): Promise<void> {
-  const res = await fetch(
-    `${BASE}/data-quality/duplicates/${entityType}/ignore/${idA}/${idB}`,
-    { method: 'DELETE' },
-  );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
-}
-
 export async function mergeTracks(sourceIds: number[], targetId: number): Promise<LibraryTrackDto> {
   const res = await fetch(`${BASE}/tracks/merge`, {
-    method: 'POST',
+    method: 'POST', keepalive: true,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_ids: sourceIds, target_id: targetId }),
   });
@@ -1373,7 +1364,7 @@ export async function getRemoteReferenceAudit(): Promise<ReferenceAuditViewDto[]
 }
 
 async function postRemoteAuditAction(path: string): Promise<void> {
-  const res = await fetch(`${BASE}${path}`, { method: 'POST' });
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', keepalive: true });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(err.message ?? res.statusText);
@@ -1388,10 +1379,6 @@ export async function dismissRemoteAuditResult(auditId: number): Promise<void> {
   await postRemoteAuditAction(`/data-quality/audit/remote/${auditId}/dismiss`);
 }
 
-export async function deleteAuditedReference(auditId: number): Promise<void> {
-  await postRemoteAuditAction(`/data-quality/audit/remote/${auditId}/delete-reference`);
-}
-
 export async function getOrphans(): Promise<OrphanedEntityDto[]> {
   const res = await fetch(`${BASE}/data-quality/orphans`);
   if (!res.ok) throw new Error(`Failed to fetch orphans: ${res.statusText}`);
@@ -1399,22 +1386,12 @@ export async function getOrphans(): Promise<OrphanedEntityDto[]> {
 }
 
 export async function cleanupOrphans(): Promise<OrphanCleanupResultDto> {
-  const res = await fetch(`${BASE}/data-quality/orphans/cleanup`, { method: 'POST' });
+  const res = await fetch(`${BASE}/data-quality/orphans/cleanup`, { method: 'POST', keepalive: true });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(err.message ?? res.statusText);
   }
   return res.json();
-}
-
-export async function getPlaylistConsistencyIssues(): Promise<PlaylistConsistencyIssueDto[]> {
-  const res = await fetch(`${BASE}/data-quality/playlists/issues`);
-  if (!res.ok) throw new Error(`Failed to fetch playlist issues: ${res.statusText}`);
-  return res.json();
-}
-
-export async function renumberPlaylist(id: number): Promise<void> {
-  await postRemoteAuditAction(`/data-quality/playlists/${id}/renumber`);
 }
 
 export async function getAiCleanupLog(limit = 50): Promise<AiCleanupLogDto[]> {

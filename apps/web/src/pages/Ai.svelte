@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AiChanges from '../lib/AiChanges.svelte';
   import { onMount } from 'svelte';
   import { fly, slide } from 'svelte/transition';
   import { duration, slideIndicator } from '../lib/motion';
@@ -22,11 +23,6 @@
     type OpenRouterResult,
     type AiUsageDto,
   } from '../lib/ai';
-
-  interface Props {
-    onNavigateLog: () => void;
-  }
-  let { onNavigateLog }: Props = $props();
 
   const PROVIDERS: { id: AiProvider; label: string; note: string }[] = [
     { id: 'openrouter', label: 'OpenRouter', note: 'One account for many models. OpenRouter bills you for what you use.' },
@@ -516,10 +512,8 @@
           />
         </label>
       </div>
-      <p class="after">
-        <button type="button" class="link" onclick={onNavigateLog}>See what AI changed</button>
-      </p>
     </section>
+    <AiChanges />
   {/if}
 </div>
 
@@ -682,7 +676,6 @@
     text-decoration: underline;
     cursor: pointer;
   }
-  .after { margin: 12px 0 0; font-size: 14px; }
   .sr-only {
     position: absolute;
     width: 1px;

@@ -110,10 +110,20 @@ impl PlaylistRepository for DieselPlaylistRepository {
             playlist_id,
             position,
         };
-        diesel::insert_or_ignore_into(schema::playlist_tracks::table)
-            .values(&entity)
-            .execute(conn)
-            .map_err(map_error)?;
+        let insert = diesel::insert_into(schema::playlist_tracks::table).values(&entity);
+        let target = (
+            schema::playlist_tracks::track_id,
+            schema::playlist_tracks::playlist_id,
+        );
+        match position {
+            Some(position) => insert
+                .on_conflict(target)
+                .do_update()
+                .set(schema::playlist_tracks::position.eq(position))
+                .execute(conn),
+            None => insert.on_conflict(target).do_nothing().execute(conn),
+        }
+        .map_err(map_error)?;
         Ok(())
     }
 
@@ -382,5 +392,51 @@ impl PlaylistRepository for DieselPlaylistRepository {
             .map_err(map_error)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use diesel::{connection::SimpleConnection, Connection};
+    use diesel_migrations::MigrationHarness;
+
+    use super::*;
+
+    #[test]
+    fn a_new_track_at_the_top_moves_the_others_down() {
+        let mut conn = SqliteConnection::establish(":memory:").unwrap();
+        conn.run_pending_migrations(crate::MIGRATIONS).unwrap();
+        conn.batch_execute(
+            "INSERT INTO track (id, title) VALUES (1, 'a'), (2, 'b'), (3, 'new'), (4, 'gone');
+             INSERT INTO playlist (id, name, source) VALUES (1, 'p', 'soundcloud');",
+        )
+        .unwrap();
+        let repo = DieselPlaylistRepository::new();
+        for (position, track_id) in [1, 2, 4].into_iter().enumerate() {
+            repo.add_track(&mut conn, 1, track_id, Some(position as i32))
+                .unwrap();
+        }
+        // The next sync: a new track first, and one that left the source.
+        for (position, track_id) in [3, 1, 2].into_iter().enumerate() {
+            repo.add_track(&mut conn, 1, track_id, Some(position as i32))
+                .unwrap();
+        }
+        // Linking without a position leaves the order alone.
+        repo.add_track(&mut conn, 1, 1, None).unwrap();
+        repo.renumber_positions(&mut conn, 1).unwrap();
+
+        let order: Vec<(i32, Option<i32>)> = schema::playlist_tracks::table
+            .order(schema::playlist_tracks::position.asc())
+            .select((
+                schema::playlist_tracks::track_id,
+                schema::playlist_tracks::position,
+            ))
+            .load(&mut conn)
+            .unwrap();
+        assert_eq!(
+            order,
+            [(3, Some(0)), (1, Some(1)), (2, Some(2)), (4, Some(3))]
+        );
+        assert!(repo.find_position_issues(&mut conn).unwrap().is_empty());
     }
 }

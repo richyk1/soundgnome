@@ -3,6 +3,7 @@
   import { currentSection, replaceSection } from '../lib/place';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
+  import StartTask from '../lib/StartTask.svelte';
   import BackfillPanel from '../lib/BackfillPanel.svelte';
   import MissingFiles from '../lib/MissingFiles.svelte';
   import YoutubeMusicConnect from '../lib/YoutubeMusicConnect.svelte';
@@ -14,19 +15,19 @@
     getSyncSettings, updateSyncSettings, triggerAllSyncSchedules,
     getYoutubeMusicStatus, disconnectYoutubeMusic,
     getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
-    getSpotifyAudioStatus, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, embedArtwork, backfillFingerprints } from '../lib/api';
+    getSpotifyAudioStatus, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, embedArtwork, backfillFingerprints, findImages, startRemoteReferenceAudit } from '../lib/api';
   import type { StorageStatsDto, SyncScheduleDto, SyncSettingsDto, SoundcloudStatusDto, SpotifyAudioStatusDto } from '../lib/api';
   import { getLastfmStatus, setLastfmCredentials, lastfmLogin, lastfmComplete, disconnectLastfm, type LastfmStatusDto } from '../lib/api';
   import { isScrobbleEnabled, setScrobbleEnabled, refreshStatus as refreshScrobbler } from '../lib/scrobbler';
 
   // ── Tab ────────────────────────────────────────────────────────────────────
-  type Tab = 'sync' | 'storage' | 'providers' | 'artwork' | 'fingerprints' | 'missing';
+  type Tab = 'sync' | 'storage' | 'providers' | 'artwork' | 'checks' | 'missing';
   const TABS: { id: Tab; label: string }[] = [
     { id: 'sync', label: 'Sync' },
     { id: 'storage', label: 'Storage' },
     { id: 'providers', label: 'Providers' },
     { id: 'artwork', label: 'Artwork' },
-    { id: 'fingerprints', label: 'Fingerprints' },
+    { id: 'checks', label: 'Checks' },
     { id: 'missing', label: 'Missing files' },
   ];
 
@@ -503,11 +504,19 @@
         skipHint="Skipped tracks had no cover to find, or their file is missing."
         start={embedArtwork}
       />
+      <StartTask
+        title="Missing images"
+        description="Looks up artist icons and album covers from the links you already have."
+        actions={[
+          { label: 'Find artist icons', start: () => findImages('artists') },
+          { label: 'Find album covers', start: () => findImages('albums') },
+        ]}
+      />
     </section>
   {/if}
 
-  <!-- ── Fingerprints tab ────────────────────────────────────────────────────── -->
-  {#if activeTab === 'fingerprints'}
+  <!-- ── Checks tab ──────────────────────────────────────────────────────────── -->
+  {#if activeTab === 'checks'}
     <section class="tab-content">
       <BackfillPanel
         title="Fingerprint library"
@@ -517,6 +526,11 @@
         okLabel="fingerprinted"
         skipHint="Skipped tracks were already fingerprinted, or their file is missing."
         start={backfillFingerprints}
+      />
+      <StartTask
+        title="Check names online"
+        description="Compares each name in your library with the page it links to. Names that differ show up in Data quality."
+        actions={[{ label: 'Check names', start: startRemoteReferenceAudit }]}
       />
     </section>
   {/if}

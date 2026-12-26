@@ -14,7 +14,7 @@
     ['Liked', 'Tracks you liked or disliked.'],
     ['Download', 'Paste a link to a track, album or playlist.'],
     ['Add music', 'Upload tracks from this device, or add files already on the server.'],
-    ['Data quality', 'Review tracks that could not be matched automatically, merge duplicates and clear out leftovers.'],
+    ['Data quality', 'One question per card: matches to confirm, duplicates to merge and leftovers to clear. Swipe right for yes, left for no.'],
     ['Activity', 'Downloads and playlist syncs in progress.'],
     ['AI', 'Optional cleanup of messy titles and artist names.'],
     ['Tools', 'Connected accounts, automatic sync and storage.'],
@@ -33,10 +33,13 @@
       ],
     },
     {
-      heading: 'Review',
+      heading: 'Data quality',
       keys: [
-        ['E', 'Edit the track under the pointer'],
-        ['Esc', 'Close the edit form'],
+        ['Right arrow', 'Yes'],
+        ['Left arrow', 'No'],
+        ['Down arrow', 'Later'],
+        ['Z', 'Undo'],
+        ['E', 'Edit the track, or see all options'],
       ],
     },
     {

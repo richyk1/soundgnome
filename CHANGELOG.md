@@ -28,21 +28,26 @@ changed after that point.
   instead of internal terms, each number shown once, and status colors only for
   work that is running, failed, or needs attention. Small animations show where a
   selection, row, or track went, and are off when reduced motion is requested.
-- **Validations** is now the **Review** tab of **Data quality** and says what a
-  suggested match would change before you accept it. **Ingest** is now **Add music**.
-- Review loads its list in pages, and suggested matches are looked up in the
-  background and saved instead of on every visit. Tracks on screen go first.
+- **Data quality** is one stack of cards instead of four tabs. Each card asks one
+  question: is this the right match, keep this track, are these the same artist.
+  Swipe right for yes and left for no, or use the buttons or arrow keys. Rounds
+  are 20 cards, the last five answers can be undone, and while you listen the next
+  card plays by itself.
+- What AI changed is listed on the **AI** page. Finding missing images and checking
+  names online moved to **Tools**.
+- Playlists keep the order of their source: every sync puts tracks back in place.
+- **Ingest** is now **Add music**.
+- Suggested matches are looked up in the background and saved.
 - Tracks filed as **No match** are checked in the background by how they sound
   (needs a free AcoustID key), so a messy title no longer matters. Those
-  recognized move to **Possible match**; nothing is added to the library by itself.
+  recognized get a match to confirm; nothing is added to the library by itself.
 - Lookups by sound pick the recording named like the track instead of the first one
   listed, and only file a new track without asking when the names agree.
 - **Playlists** lists every playlist of the connected Spotify and SoundCloud
   accounts by platform, private ones included. Nothing syncs until its switch is
   on; each shows how its sync stands, with details, **Sync now** and **Stop**.
   YouTube Music can be connected too, by approving a code at Google.
-- Many certain matches in Review can be added at once, after looking through the
-  list and unticking any. Titles with words the match doesn't explain, such as an
+- Many certain matches can be added at once from a single card. Titles with words the match doesn't explain, such as an
   edit or a mashup, are left out.
 - Activity shows everything the app does: what it is working on, what waits and for what, and a history by day. Each entry has a page with every track. Single downloads, image searches, merges, cleanups and reviewed tracks are listed too.
 - Work continues where it was after a restart.

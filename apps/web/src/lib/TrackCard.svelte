@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { fly, slide } from 'svelte/transition';
   import { getYoutubeCandidates, cleanTrackWithAI } from './api';
   import { matchLookup } from './matchLookup.svelte';
@@ -17,9 +18,11 @@
     onReject?: (id: number) => Promise<void>;
     /** Called once the song is dealt with and the "done" state has been shown. */
     onResolved?: (id: number) => void;
+    /** Opens straight into the edit form. */
+    startEditing?: boolean;
   }
 
-  let { track, onApprove, onReject, onResolved }: Props = $props();
+  let { track, onApprove, onReject, onResolved, startEditing = false }: Props = $props();
 
   let editing = $state(false);
   let actionError: string | null = $state(null);
@@ -146,6 +149,8 @@
     document.addEventListener('keydown', onKeydown);
     return () => document.removeEventListener('keydown', onKeydown);
   });
+
+  onMount(() => { if (startEditing) startEdit(); });
 
   async function searchYoutube() {
     if (youtubeLoading) return;
