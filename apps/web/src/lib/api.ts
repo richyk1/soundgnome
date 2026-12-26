@@ -1,5 +1,7 @@
 import type {
   MatchLookupDto,
+  SureMatchesDto,
+  ApprovalDto,
   PendingPageDto,
   PendingValidationDto,
   ReviewGroup,
@@ -13,7 +15,6 @@ import type {
   LibraryArtistDto,
   UpdateArtistBody,
   LibraryPlaylistDto,
-  PlaylistFiltersDto,
   PlaylistTrackDto,
   ReferenceDto,
   AddReferenceBody,
@@ -99,6 +100,24 @@ export async function rejectValidation(id: number): Promise<void> {
     const body = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(body.message ?? res.statusText);
   }
+}
+
+/** Matches certain enough to approve together. */
+export async function getSureMatches(): Promise<SureMatchesDto> {
+  const res = await fetch(`${BASE}/validations/sure`);
+  if (!res.ok) throw new Error(`Failed to fetch sure matches: ${res.statusText}`);
+  return res.json();
+}
+
+/** Add these tracks with their match. Runs as a background task. */
+export async function approveSureMatches(ids: number[]): Promise<ApprovalDto> {
+  const res = await fetch(`${BASE}/validations/sure/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw new Error(`Failed to approve matches: ${res.statusText}`);
+  return res.json();
 }
 
 /** Matches for tracks on screen, most urgent first. See `matchLookup.svelte.ts`. */
@@ -606,16 +625,6 @@ export async function getPlaylistsPage(
   return res.json();
 }
 
-export async function getPlaylistFilters(
-  source?: string,
-  signal?: AbortSignal,
-): Promise<PlaylistFiltersDto> {
-  const qs = buildQuery({ source });
-  const res = await fetch(`${BASE}/playlists/filters${qs}`, { signal });
-  if (!res.ok) throw new Error(`Failed to fetch playlist filters: ${res.statusText}`);
-  return res.json();
-}
-
 export async function getPlaylists(): Promise<LibraryPlaylistDto[]> {
   return fetchAllPages((page, pageSize) => getPlaylistsPage({ page, pageSize }));
 }
@@ -623,6 +632,57 @@ export async function getPlaylists(): Promise<LibraryPlaylistDto[]> {
 export async function getPlaylistTracks(id: number): Promise<PlaylistTrackDto[]> {
   const res = await fetch(`${BASE}/playlists/${id}/tracks`);
   if (!res.ok) throw new Error(`Failed to fetch playlist tracks: ${res.statusText}`);
+  return res.json();
+}
+
+export interface PlaylistSyncDto {
+  /** Subscription to delete to stop automatic syncing; null when it is off. */
+  schedule_id: number | null;
+  next_run: string | null;
+  last: {
+    task_id: number;
+    status: TaskDto['status'];
+    progress: number;
+    total: number | null;
+    added: number;
+    to_review: number;
+    already_had: number;
+    failed: number;
+    /** The first of the tracks that failed. */
+    failures: { track: string; reason: string }[];
+    error: string | null;
+    updated_at: string | null;
+  } | null;
+}
+
+export interface PlaylistChoiceDto {
+  url: string;
+  name: string;
+  owner: string | null;
+  /** Made by the connected account, as opposed to saved or added by link. */
+  own: boolean;
+  track_count: number | null;
+  cover: string | null;
+  library: LibraryPlaylistDto | null;
+  sync: PlaylistSyncDto;
+}
+
+export interface PlaylistGroupDto {
+  platform: string;
+  account: 'listed' | 'failed' | 'not_connected' | 'links_only';
+  playlists: PlaylistChoiceDto[];
+}
+
+/** Every playlist of the connected accounts and the library, by platform. */
+export async function getAccountPlaylists(refresh = false): Promise<PlaylistGroupDto[]> {
+  const res = await fetch(`${BASE}/account-playlists${refresh ? '?refresh=true' : ''}`);
+  if (!res.ok) throw new Error(`Failed to list playlists: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getPlaylistSync(id: number): Promise<PlaylistSyncDto> {
+  const res = await fetch(`${BASE}/playlists/${id}/sync`);
+  if (!res.ok) throw new Error(`Failed to fetch playlist sync: ${res.statusText}`);
   return res.json();
 }
 

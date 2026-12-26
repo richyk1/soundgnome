@@ -37,6 +37,15 @@ changed after that point.
   recognized move to **Possible match**; nothing is added to the library by itself.
 - Lookups by sound pick the recording named like the track instead of the first one
   listed, and only file a new track without asking when the names agree.
+- **Playlists** lists every playlist of the connected Spotify and SoundCloud
+  accounts by platform, private ones included. Nothing syncs until its switch is
+  on; each shows how its sync stands, with details, **Sync now** and **Stop**.
+- Many certain matches in Review can be added at once, after looking through the
+  list and unticking any. Titles with words the match doesn't explain, such as an
+  edit or a mashup, are left out.
+- Fixed: approving a match renamed the album for every other track on it.
+- Fixed: stopping a playlist sync had no effect while it went through tracks
+  already in the library.
 - The sync schedule is set in words (every day, every few hours, every week); a
   custom cron expression still works.
 - Synced with Soundome's `develop` branch (after `v0.4.1`): scheduled sync for

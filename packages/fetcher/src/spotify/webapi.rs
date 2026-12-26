@@ -23,8 +23,8 @@ use shared::{
     errors::Error,
     http::HttpClientBuilder,
     models::{
-        Album, AlbumType, Artist, Platform, Playlist, PlaylistTrack, Reference, ReferenceType,
-        Track,
+        AccountPlaylist, Album, AlbumType, Artist, Platform, Playlist, PlaylistTrack, Reference,
+        ReferenceType, Track,
     },
     types::SoundomeResult,
 };
@@ -480,6 +480,8 @@ pub trait SpotifyCatalogueProvider: Send + Sync {
         id: &str,
         track_ref: ReferenceType,
     ) -> SoundomeResult<Vec<PlaylistTrack>>;
+    /// Playlists the connected account made or follows.
+    async fn list_account_playlists(&self) -> SoundomeResult<Vec<AccountPlaylist>>;
     async fn get_artist(&self, id: &str) -> SoundomeResult<Artist>;
     async fn get_artist_tracks(
         &self,
@@ -553,6 +555,15 @@ pub async fn get_playlist(id: &str, source_url: &str) -> SoundomeResult<Playlist
         source_url: Some(source_url.to_string()),
         cover: meta.images.first().map(|image| image.url.clone()),
     })
+}
+
+pub async fn list_account_playlists() -> SoundomeResult<Vec<AccountPlaylist>> {
+    match CATALOGUE_PROVIDER.get() {
+        Some(provider) => provider.list_account_playlists().await,
+        None => Err(Error::Internal(
+            "no Spotify session to list playlists".into(),
+        )),
+    }
 }
 
 pub async fn get_playlist_tracks(

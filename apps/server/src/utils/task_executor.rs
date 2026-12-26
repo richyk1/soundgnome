@@ -34,7 +34,7 @@ use shared::types::SoundomeResult;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
-use crate::utils::cancellation::CancellationRegistry;
+use crate::utils::{cancellation::CancellationRegistry, match_approval};
 
 /// A job scheduled on the serial executor.
 ///
@@ -78,6 +78,12 @@ pub enum QueuedJob {
     /// One-shot: compute and store a Chromaprint fingerprint for every library file.
     BackfillFingerprints {
         task_id: i32,
+    },
+    /// Add matched tracks to the library.
+    ApproveMatches {
+        task_id: i32,
+        track_ids: Vec<i32>,
+        cancel_flag: Arc<AtomicBool>,
     },
 }
 
@@ -169,6 +175,20 @@ impl TaskExecutor {
     /// Enqueue a one-shot artwork backfill (tracked by `task_id`). Non-blocking.
     pub fn enqueue_embed_artwork(&self, task_id: i32) {
         self.send(QueuedJob::EmbedArtwork { task_id });
+    }
+
+    /// Enqueue adding matched tracks to the library (tracked by `task_id`).
+    pub fn enqueue_match_approval(
+        &self,
+        task_id: i32,
+        track_ids: Vec<i32>,
+        cancel_flag: Arc<AtomicBool>,
+    ) {
+        self.send(QueuedJob::ApproveMatches {
+            task_id,
+            track_ids,
+            cancel_flag,
+        });
     }
 
     /// Enqueue a one-shot acoustic-fingerprint backfill (tracked by `task_id`).
@@ -301,6 +321,22 @@ async fn run_job(
                 tracing::info!("Artwork backfill finished: {:?}", summary);
             }
             finalize_task(services, registry, conn, task_id, result.map(|_| ()));
+        }
+        QueuedJob::ApproveMatches {
+            task_id,
+            track_ids,
+            cancel_flag,
+        } => {
+            mark_running(services, conn, task_id);
+            let result = match_approval::approve(
+                services.as_ref(),
+                conn,
+                task_id,
+                &track_ids,
+                cancel_flag.as_ref(),
+            )
+            .await;
+            finalize_task(services, registry, conn, task_id, result);
         }
         QueuedJob::BackfillFingerprints { task_id } => {
             mark_running(services, conn, task_id);

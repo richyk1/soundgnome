@@ -25,6 +25,10 @@ Suggestions are looked up in the background and saved, one track at a time becau
 
 With an [AcoustID key](../getting-started/configuration.md#tagger), tracks are also recognized by how they sound, whatever their title says. Tracks filed as **No match** are checked this way once, and move to **Possible match** if they are recognized. The percentage combines how sure AcoustID is with how well the artist and title agree, so a mashup of a known song scores lower than the song itself.
 
+### Adding many at once
+
+When matches are at least 90% sure by sound, **Look through and add** lists them with what each track is called now. Untick any that look wrong; the rest are added in a background task that can be stopped in Review or Activity. A track is left out of the list when its length differs by more than 8 seconds, when its title has words the match doesn't explain (an edit, a flip, a second song), or when the recording is already in the library.
+
 ### Resolving DRM-protected SoundCloud tracks
 
 For tracks with reason `soundcloud_drm_protected`, there is no staged audio file yet. Click **Find on YouTube** to search YouTube Music and YouTube for matching audio. A list of results appears; click one to select it as the download source.
@@ -82,6 +86,8 @@ Enabling AI metadata cleanup ([guides/ai-metadata.md](ai-metadata.md)) before sy
 | `GET` | `/api/validations/page` | One page of a group: `group` (`possible`, `no_match`, `blocked`), `search`, `after` (last id of the previous page), `limit` |
 | `PATCH` | `/api/validations/:id` | Approve: apply metadata patch and finalise |
 | `DELETE` | `/api/validations/:id` | Reject: delete row and staged file |
+| `GET` | `/api/validations/sure` | Matches certain enough to add together, and the task adding them if one runs |
+| `POST` | `/api/validations/sure/approve` | Add these tracks (`ids`) with their match, in a background task |
 | `POST` | `/api/validations/matches` | Saved candidates for several tracks (`ids`); moves missing ones to the front of the queue. `refresh: true` looks them up again |
 | `GET` | `/api/validations/:id/matches` | Candidates for one track: saved ones, else a live lookup |
 | `GET` | `/api/validations/:id/youtube-candidates` | Search YouTube and YouTube Music for DRM fallback |

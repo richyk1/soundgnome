@@ -15,11 +15,13 @@ use librespot_metadata::{
     album::AlbumType as SpAlbumType, image::Images, Album as SpAlbum, Artist as SpArtist, Metadata,
     Playlist as SpPlaylist, Track as SpTrack,
 };
+use librespot_protocol::playlist4_external::SelectedListContent;
+use protobuf::Message;
 use shared::{
     errors::Error,
     models::{
-        Album, AlbumType, Artist, Platform, Playlist, PlaylistTrack, Reference, ReferenceType,
-        Track, ISRC_PREFIX,
+        AccountPlaylist, Album, AlbumType, Artist, Platform, Playlist, PlaylistTrack, Reference,
+        ReferenceType, Track, ISRC_PREFIX,
     },
     types::SoundomeResult,
 };
@@ -263,6 +265,53 @@ impl SpotifyCatalogueProvider for LibrespotCatalogueProvider {
         }
 
         Ok(out)
+    }
+
+    async fn list_account_playlists(&self) -> SoundomeResult<Vec<AccountPlaylist>> {
+        const PAGE: usize = 200;
+        let session = auth::session().await?;
+        let me = session.username();
+        let mut playlists = Vec::new();
+        let mut from = 0;
+        loop {
+            let bytes = session
+                .spclient()
+                .get_rootlist(from, Some(PAGE))
+                .await
+                .map_err(|e| Error::Network(format!("Spotify playlists: {e}")))?;
+            let list = SelectedListContent::parse_from_bytes(&bytes)
+                .map_err(|e| Error::Internal(format!("Unreadable Spotify playlist list: {e}")))?;
+            let contents = list.contents.get_or_default();
+            // The two lists run in parallel; folders sit among the playlists.
+            for (item, meta) in contents.items.iter().zip(&contents.meta_items) {
+                let Some(id) = item.uri().strip_prefix("spotify:playlist:") else {
+                    continue;
+                };
+                let attributes = meta.attributes.get_or_default();
+                if attributes.name().is_empty() {
+                    continue;
+                }
+                let own = meta.owner_username() == me;
+                playlists.push(AccountPlaylist {
+                    url: format!("https://open.spotify.com/playlist/{id}"),
+                    name: attributes.name().to_string(),
+                    // Other accounts are only known by an id that means nothing to people.
+                    owner: (meta.owner_username() == "spotify").then(|| "Spotify".to_string()),
+                    own,
+                    track_count: meta.length,
+                    cover: attributes
+                        .picture_size
+                        .iter()
+                        .map(|p| p.url())
+                        .find(|url| !url.is_empty())
+                        .map(str::to_string),
+                });
+            }
+            from += contents.items.len();
+            if contents.items.is_empty() || from >= list.length() as usize {
+                return Ok(playlists);
+            }
+        }
     }
 
     async fn get_artist(&self, id: &str) -> SoundomeResult<Artist> {

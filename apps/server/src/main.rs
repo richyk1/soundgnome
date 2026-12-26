@@ -458,6 +458,7 @@ fn rocket() -> _ {
         .manage(cancellation_registry)
         .manage(task_executor)
         .manage(match_lookup)
+        .manage(soundome_server::utils::account_playlists::AccountPlaylists::default())
         .attach(rocket::fairing::AdHoc::on_liftoff(
             "waveform-backfill",
             move |_rocket| {
@@ -527,6 +528,8 @@ fn rocket() -> _ {
                 routes::validations::reject_validation,
                 routes::validations::get_match_candidates,
                 routes::validations::look_up_matches,
+                routes::validations::get_sure_matches,
+                routes::validations::approve_sure_matches,
                 routes::validations::get_youtube_provider_candidates,
                 routes::validations::reenrich_pending,
                 routes::download::download,
@@ -581,6 +584,8 @@ fn rocket() -> _ {
                 routes::playlists::get_all,
                 routes::playlists::get_filters,
                 routes::playlists::get_tracks,
+                routes::playlists::get_sync,
+                routes::playlists::get_account_playlists,
                 routes::playlists::export,
                 routes::playlists::delete,
                 routes::library::counts,

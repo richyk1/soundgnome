@@ -310,20 +310,7 @@ impl TrackService {
             }
 
             if let Some(album_title) = patch.album_title {
-                match track.album.as_mut() {
-                    Some(album) => album.title = album_title,
-                    None => {
-                        track.album = Some(Album {
-                            id: None,
-                            title: album_title,
-                            artists: vec![],
-                            album_type: AlbumType::Album,
-                            cover: None,
-                            date: None,
-                            references: vec![],
-                        });
-                    }
-                }
+                track.move_to_album(album_title);
             }
 
             track.needs_validation = false;

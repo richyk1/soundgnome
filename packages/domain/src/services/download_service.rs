@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use shared::models::ReferenceType;
 use shared::{
     errors::Error,
-    models::{Album, AlbumType, Artist, Platform, Playlist, Reference, TaskTrackValidation, Track},
+    models::{Album, Artist, Platform, Playlist, Reference, TaskTrackValidation, Track},
     types::SoundomeResult,
     utils::enums::Match,
     utils::fs::sanitize_filename,
@@ -1026,6 +1026,13 @@ impl DownloadService {
         let mut new_tracks: Vec<(Option<i32>, Track)> = Vec::new();
         let mut stats = shared::models::TaskStats::default();
         for pt in &playlist_tracks {
+            // Checking for better audio takes seconds per track, so this can be long.
+            if cancel_flag
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
+            {
+                return Err(Error::Cancelled);
+            }
             let track = &pt.track;
             let track_url = track
                 .get_source()
@@ -1237,6 +1244,13 @@ impl DownloadService {
         let mut new_tracks: Vec<Track> = Vec::new();
         let mut stats = shared::models::TaskStats::default();
         for track in &artist_tracks {
+            // Checking for better audio takes seconds per track, so this can be long.
+            if cancel_flag
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
+            {
+                return Err(Error::Cancelled);
+            }
             let track_url = track
                 .get_source()
                 .and_then(|s| s.external_url.clone())
@@ -1400,6 +1414,13 @@ impl DownloadService {
         let mut new_tracks: Vec<Track> = Vec::new();
         let mut stats = shared::models::TaskStats::default();
         for track in &album_tracks {
+            // Checking for better audio takes seconds per track, so this can be long.
+            if cancel_flag
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
+            {
+                return Err(Error::Cancelled);
+            }
             let track_url = track
                 .get_source()
                 .and_then(|s| s.external_url.clone())
@@ -1992,21 +2013,9 @@ impl DownloadService {
             track.artists = artists;
         }
 
+        let previous_album = track.album.as_ref().and_then(|a| a.id);
         if let Some(album_title) = patch.album_title {
-            match track.album.as_mut() {
-                Some(album) => album.title = album_title,
-                None => {
-                    track.album = Some(Album {
-                        id: None,
-                        title: album_title,
-                        artists: vec![],
-                        album_type: AlbumType::Album,
-                        cover: None,
-                        date: None,
-                        references: vec![],
-                    });
-                }
-            }
+            track.move_to_album(album_title);
         }
 
         // 3. Resolve the audio file path: use the staged file if present, otherwise
@@ -2090,7 +2099,15 @@ impl DownloadService {
         track.needs_validation = false;
         track.validation_reason = None;
 
-        self.save_track(conn, &track).await
+        let saved = self.save_track(conn, &track).await?;
+        if let Some(id) = previous_album {
+            let left_empty = saved.album.as_ref().and_then(|a| a.id) != Some(id)
+                && self.track_service.get_by_album(conn, id)?.is_empty();
+            if left_empty {
+                self.album_service.delete_by_id(conn, id)?;
+            }
+        }
+        Ok(saved)
     }
 
     // ============================================================================================

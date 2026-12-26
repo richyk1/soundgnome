@@ -28,6 +28,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 librespot-audio = { version = "0.8.0", default-features = false }
 librespot-core = { version = "0.8.0", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-metadata = { version = "0.8.0", default-features = false }
+librespot-protocol = "0.8.0"
+protobuf = "3"
 librespot-oauth = { version = "0.8.0", default-features = false, features = ["rustls-tls-native-roots"] }
 libsqlite3-sys = { version = "0.31.0", features = ["bundled"] }
 lofty = "0.22"

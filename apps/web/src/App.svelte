@@ -308,7 +308,7 @@
     {#if page === 'download'}
       <Home onNavigateTasks={() => navigate('tasks')} />
     {:else if page === 'library'}
-      <Library onNavigateLiked={() => navigate('likes')} />
+      <Library onNavigateLiked={() => navigate('likes')} onNavigateReview={() => navigate('data-quality')} />
     {:else if page === 'tools'}
       <Tools />
     {:else if page === 'ingest'}

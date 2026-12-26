@@ -78,6 +78,23 @@ export interface MatchLookupDto {
   candidates: MatchCandidateDto[];
 }
 
+export interface SureMatchDto {
+  track: PendingValidationDto;
+  candidate: MatchCandidateDto;
+}
+
+export interface ApprovalDto {
+  task_id: number;
+  progress: number;
+  total: number;
+}
+
+export interface SureMatchesDto {
+  /** Empty while `running`. */
+  items: SureMatchDto[];
+  running: ApprovalDto | null;
+}
+
 export type ReviewGroup = 'possible' | 'no_match' | 'blocked';
 
 export interface PendingPageDto {
@@ -97,7 +114,8 @@ export type TaskType =
   | 'IngestDir'
   | 'ReferenceAudit'
   | 'EmbedArtworkBackfill'
-  | 'FingerprintBackfill';
+  | 'FingerprintBackfill'
+  | 'ApproveMatches';
 
 export interface TaskTrackErrorDto {
   track: string;
@@ -231,12 +249,6 @@ export interface LibraryPlaylistDto {
   owner: string | null;
   source_url: string | null;
   cover: string | null;
-}
-
-export interface PlaylistFiltersDto {
-  sources: string[];
-  owners: string[];
-  has_unknown_owner: boolean;
 }
 
 export interface PlaylistTrackDto {

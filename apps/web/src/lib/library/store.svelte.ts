@@ -6,7 +6,7 @@ import {
   uploadArtistImage, uploadAlbumImage, uploadTrackImage,
   fetchArtistIconFromReferences, fetchAlbumCoverFromReferences,
   batchFetchArtistIcons, batchFetchAlbumCovers,
-  getPlaylistsPage, getPlaylistFilters, getPlaylistTracks, deletePlaylist,
+  getPlaylistsPage, getPlaylistTracks, deletePlaylist,
   addEntityReference, deleteEntityReference,
   type LibraryCountsDto,
 } from '../api';
@@ -160,9 +160,6 @@ function createLibraryStore() {
   let trackFilter = $state<TrackFilter>('all');
   let albumSearch = $state('');
   let artistSearch = $state('');
-  let playlistSearch = $state('');
-  let playlistSource = $state('');
-  let playlistOwner = $state('');
 
   let onTrackDisliked: ((id: number) => void) | null = null;
 
@@ -226,10 +223,6 @@ function createLibraryStore() {
   let playlistsError: string | null = $state(null);
   let playlistsFetchedAt = 0;
   let playlistsAbort: AbortController | null = null;
-  let playlistSources: string[] = $state([]);
-  let playlistOwners: string[] = $state([]);
-  let playlistHasUnknownOwner = $state(false);
-  let playlistFiltersAbort: AbortController | null = null;
 
   // ── Drill-down state (artist / album / playlist) ───────────────────────────
   let drillArtistId: number | null = $state(_initHash.artistId);
@@ -288,7 +281,6 @@ function createLibraryStore() {
   let trackSearchTimer: ReturnType<typeof setTimeout> | null = null;
   let albumSearchTimer: ReturnType<typeof setTimeout> | null = null;
   let artistSearchTimer: ReturnType<typeof setTimeout> | null = null;
-  let playlistSearchTimer: ReturnType<typeof setTimeout> | null = null;
 
   // ── Derived lists (resolved live from entityCache) ─────────────────────────
   let tracks = $derived(
@@ -372,7 +364,6 @@ function createLibraryStore() {
   let filteredTracks = $derived(tracks);
   let filteredAlbums = $derived(albums);
   let filteredArtists = $derived(artists);
-  let filteredPlaylists = $derived(playlists);
 
   let needsReviewCount = $derived(counts.needs_validation);
   let likedTracks = $derived(tracks.filter((t) => t.rating === 'liked'));
@@ -588,27 +579,11 @@ function createLibraryStore() {
     await loadArtists({ reset: false });
   }
 
-  async function loadPlaylistFilters() {
-    playlistFiltersAbort?.abort();
-    playlistFiltersAbort = new AbortController();
-    const signal = playlistFiltersAbort.signal;
-    try {
-      const res = await getPlaylistFilters(playlistSource || undefined, signal);
-      if (signal.aborted) return;
-      playlistSources = res.sources;
-      playlistOwners = res.owners;
-      playlistHasUnknownOwner = res.has_unknown_owner;
-    } catch {
-      // Keep previous filter options on transient failure or abort.
-    }
-  }
-
   async function loadPlaylists(options: { reset?: boolean; background?: boolean } = {}) {
     const { reset = true, background = false } = options;
     if (reset) {
       playlistsAbort?.abort();
       playlistsAbort = new AbortController();
-      void loadPlaylistFilters();
     }
     const signal = playlistsAbort?.signal;
     const isInitial = !playlistsLoaded && playlistIds.length === 0;
@@ -621,17 +596,11 @@ function createLibraryStore() {
     playlistsError = null;
 
     const targetPage = reset ? 1 : playlistsPage + 1;
-    const q = playlistSearch.trim() || undefined;
-    const source = playlistSource || undefined;
-    const owner = playlistOwner || undefined;
 
     try {
       const res = await getPlaylistsPage({
         page: targetPage,
         pageSize: PAGE_SIZE,
-        q,
-        source,
-        owner,
         signal,
       });
       if (signal?.aborted) return;
@@ -721,6 +690,18 @@ function createLibraryStore() {
       drillPlaylistTracksError = e instanceof Error ? e.message : String(e);
     } finally {
       drillPlaylistTracksLoading = false;
+    }
+  }
+
+  /** After a sync. Keeps the current list on screen until the new one is here. */
+  async function reloadPlaylistTracks() {
+    const id = drillPlaylistId;
+    if (id == null) return;
+    try {
+      const tracks = await getPlaylistTracks(id);
+      if (drillPlaylistId === id) drillPlaylistTracks = tracks;
+    } catch {
+      // The old list is still right about what it shows.
     }
   }
 
@@ -958,23 +939,6 @@ function createLibraryStore() {
     if (artistsSortDir === v) return;
     artistsSortDir = v;
     void loadArtists({ reset: true, background: true });
-  }
-
-  function setPlaylistSearch(v: string) {
-    playlistSearch = v;
-    if (playlistSearchTimer) clearTimeout(playlistSearchTimer);
-    playlistSearchTimer = setTimeout(() => { void loadPlaylists({ reset: true, background: true }); }, SEARCH_DEBOUNCE_MS);
-  }
-  function setPlaylistSource(v: string) {
-    if (playlistSource === v) return;
-    playlistSource = v;
-    playlistOwner = '';
-    void loadPlaylists({ reset: true, background: true });
-  }
-  function setPlaylistOwner(v: string) {
-    if (playlistOwner === v) return;
-    playlistOwner = v;
-    void loadPlaylists({ reset: true, background: true });
   }
 
   // ── Edit helpers ───────────────────────────────────────────────────────────
@@ -1412,12 +1376,6 @@ function createLibraryStore() {
     get trackFilter() { return trackFilter; }, set trackFilter(v: TrackFilter) { setTrackFilter(v); },
     get albumSearch() { return albumSearch; }, set albumSearch(v: string) { setAlbumSearch(v); },
     get artistSearch() { return artistSearch; }, set artistSearch(v: string) { setArtistSearch(v); },
-    get playlistSearch() { return playlistSearch; }, set playlistSearch(v: string) { setPlaylistSearch(v); },
-    get playlistSource() { return playlistSource; }, set playlistSource(v: string) { setPlaylistSource(v); },
-    get playlistOwner() { return playlistOwner; }, set playlistOwner(v: string) { setPlaylistOwner(v); },
-    get playlistSources() { return playlistSources; },
-    get playlistOwners() { return playlistOwners; },
-    get playlistHasUnknownOwner() { return playlistHasUnknownOwner; },
 
     get drillArtistId() { return drillArtistId; },
     get drillAlbumId() { return drillAlbumId; },
@@ -1436,7 +1394,6 @@ function createLibraryStore() {
     setRating,
     get filteredAlbums() { return filteredAlbums; },
     get filteredArtists() { return filteredArtists; },
-    get filteredPlaylists() { return filteredPlaylists; },
 
     get editState() { return editState; }, set editState(v: EditState) { editState = v; },
     get editSaving() { return editSaving; },
@@ -1479,7 +1436,7 @@ function createLibraryStore() {
     navigate, applyHash, switchTab, clearDrill, handleRefresh, loadAll,
     ensureTabLoaded, invalidateAll, loadCounts,
     drillIntoArtist, drillIntoAlbum, backToArtist, backToRoot,
-    drillIntoPlaylist,
+    drillIntoPlaylist, reloadPlaylistTracks,
     loadTracks, loadMoreTracks,
     loadAlbums, loadMoreAlbums,
     loadArtists, loadMoreArtists,

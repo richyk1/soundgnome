@@ -108,6 +108,8 @@ pub enum TaskType {
     EmbedArtworkBackfill,
     /// One-shot: compute an acoustic fingerprint for every library file that lacks one.
     FingerprintBackfill,
+    /// Add the tracks the user picked to the library, with the match suggested for each.
+    ApproveMatches,
 }
 
 impl TaskType {
@@ -122,6 +124,7 @@ impl TaskType {
             "ReferenceAudit" => TaskType::ReferenceAudit,
             "EmbedArtworkBackfill" => TaskType::EmbedArtworkBackfill,
             "FingerprintBackfill" => TaskType::FingerprintBackfill,
+            "ApproveMatches" => TaskType::ApproveMatches,
             _ => TaskType::DownloadTrack,
         }
     }

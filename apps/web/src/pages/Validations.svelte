@@ -1,6 +1,7 @@
 <!-- The Review tab of Data quality. -->
 <script lang="ts">
   import { getPendingPage, approveValidation, rejectValidation } from '../lib/api';
+  import SureMatches from '../lib/SureMatches.svelte';
   import TrackCard from '../lib/TrackCard.svelte';
   import type { PendingPageDto, PendingValidationDto, PatchValidationBody, ReviewGroup } from '../lib/types';
   import { debounce } from '../lib/utils/debounce';
@@ -208,6 +209,10 @@
           Checking them by sound in the background, <span class="num" use:roll={rechecking}>{rechecking.toLocaleString()}</span> left. Any with a match move to Possible match.
         {/if}
       </p>
+
+      <div hidden={group !== 'possible'}>
+        <SureMatches version={counts.possible} onAdded={() => { onReviewed?.(); refresh(); }} />
+      </div>
 
       {#if counts[group] > 0}
         <div class="filter-row">

@@ -9,7 +9,7 @@
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import { runNavigation } from '../lib/navigation-motion';
   import { slideIndicator, roll } from '../lib/motion';
-  let { onNavigateLiked }: { onNavigateLiked?: () => void } = $props();
+  let { onNavigateLiked, onNavigateReview }: { onNavigateLiked?: () => void; onNavigateReview?: () => void } = $props();
 
   const LIB_TABS: { id: Tab; label: string }[] = [
     { id: 'tracks', label: 'Tracks' },
@@ -101,7 +101,7 @@
         </button>
       {:else}
         <h1>{lib.tab === 'artists' ? 'Artists' : lib.tab === 'albums' ? 'Albums' : lib.tab === 'tracks' ? 'Tracks' : 'Playlists'}</h1>
-        <p class="mobile-count"><span use:roll={shownCount}>{shownCount}</span> {lib.tab}{lib.tab === 'tracks' && lib.trackFilter === 'review' ? ' to review' : ''}</p>
+{#if lib.tab !== 'playlists'}<p class="mobile-count"><span use:roll={shownCount}>{shownCount}</span> {lib.tab}{lib.tab === 'tracks' && lib.trackFilter === 'review' ? ' to review' : ''}</p>{/if}
       {/if}
     </div>
     <div class="header-right">
@@ -147,7 +147,7 @@
   {:else if lib.tab === 'albums'}
     <AlbumTab />
   {:else if lib.tab === 'playlists'}
-    <PlaylistsTab />
+    <PlaylistsTab {onNavigateReview} />
   {:else}
     <TracksTab />
   {/if}

@@ -21,3 +21,50 @@ export function failure(what: string, error?: unknown, retryHint = true): string
   const retry = retryHint && (!known || known[2]) ? ' Try again.' : '';
   return `Couldn't ${what}.${reason}${retry}`;
 }
+
+/** Drops the server's "custom error: " prefixes. */
+export const stripPrefix = (message: string) => message.replace(/^(custom error:\s*)+/i, '').trim();
+
+const waitText = (seconds: number) => {
+  if (seconds < 90) return 'a minute';
+  if (seconds < 5400) return `${Math.round(seconds / 60)} minutes`;
+  if (seconds >= 72000 && seconds <= 129600) return 'a day';
+  if (seconds < 72000) return `${Math.round(seconds / 3600)} hours`;
+  return `${Math.round(seconds / 86400)} days`;
+};
+
+/**
+ * What a raw downloader or server message means for the person. The raw text
+ * stays available under "Technical details". Unknown messages say so.
+ */
+export function plain(raw: string): string {
+  const m = stripPrefix(raw);
+  let hit: RegExpExecArray | null;
+  if ((hit = /^(\w[\w ]*?) is rate limiting.*?wait (\d+)s/i.exec(m))) return `${hit[1]} is limiting requests. Try again in ${waitText(+hit[2])}.`;
+  if (/Interrupted by a server restart/i.test(m)) return 'Stopped before finishing';
+  if (/no Ogg Vorbis stream|region-restricted/i.test(m)) return "Spotify won't provide this track here (restricted in your region, or unavailable).";
+  if (/audio key request failed|audio stream open failed|session connect failed/i.test(m)) return "Spotify didn't respond. Try again later.";
+  if ((hit = /only (\d+) kbps/i.exec(m))) return `YouTube only has a ${hit[1]} kbps version, which is too low to keep.`;
+  if (/Sign in to confirm your age/i.test(m)) return 'YouTube only plays this video to a signed-in account (age restricted).';
+  if (/blocked due to the claimed content|blocked.*copyright/i.test(m)) return 'The video is blocked by a copyright claim.';
+  if (/Video unavailable/i.test(m)) return 'The video is no longer available.';
+  if (/Deadline expired|timed out|timeout/i.test(m)) return 'The download took too long.';
+  if ((hit = /UnsupportedFormat\("(\w+)"\)/.exec(m))) return `This kind of file (${hit[1]}) isn't supported yet.`;
+  if (/NoTag|no id3 tag/i.test(m)) return "The file has no tags to read.";
+  if (/Mp4TagError|FileDecoding|no audio tracks|Failed to read audio tags/i.test(m)) return 'The file is damaged or has no audio.';
+  if (/NUL byte|Failed to create library folder/i.test(m)) return "The artist or album name has a character that can't be used in a folder name.";
+  if (/No such file or directory|Failed to move file|Failed to stage/i.test(m)) return "The file couldn't be found.";
+  if (/^process error$/i.test(m)) return 'The download failed.';
+  return 'Something went wrong.';
+}
+
+/** A track as a person would say it: no file extension, video id or "(Unknown)". */
+export const trackName = (raw: string) =>
+  raw
+    .replace(/\s*\[[\w-]{11}\]\.\w{2,4}$/, '')
+    .replace(/\.(opus|m4a|mp3|flac|wav|ogg|webm|aac)$/i, '')
+    // The server appends the release date: "(2024-10-27T19:06:55Z)", "(2023-07-21)".
+    .replace(/\s*\(\d{4}(-\d{2}){0,2}(T[\d:.]+Z?)?\)$/, '')
+    .replace(/\s+by\s+\(Unknown\)$/i, '')
+    .replace(/\s*\(Unknown\)$/i, '')
+    .trim() || 'Unknown track';

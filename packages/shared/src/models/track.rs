@@ -5,7 +5,11 @@ use serde::{Deserialize, Serialize};
 use strum::AsRefStr;
 
 use crate::{
-    models::{album::Album, artist::Artist, Platform},
+    models::{
+        album::{Album, AlbumType},
+        artist::Artist,
+        Platform,
+    },
     utils::string::{string_similarity, SimilarityAlgorithm},
 };
 
@@ -314,6 +318,24 @@ impl Weights {
 }
 
 impl Track {
+    /// Put this track on the album with this title. The album it was on is shared
+    /// with other tracks, so it is left alone instead of renamed.
+    pub fn move_to_album(&mut self, title: String) {
+        if self.album.as_ref().is_some_and(|a| a.title == title) {
+            return;
+        }
+        self.album = Some(Album {
+            id: None,
+            title,
+            // Tells apart albums of the same name by different artists.
+            artists: self.artists.first().cloned().into_iter().collect(),
+            album_type: AlbumType::Album,
+            cover: None,
+            date: None,
+            references: vec![],
+        });
+    }
+
     pub fn get_primary_artist(&self) -> Artist {
         self.album
             .as_ref()

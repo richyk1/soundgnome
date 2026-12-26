@@ -1,0 +1,83 @@
+//! Adds many matched tracks to the library in one background task.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use diesel::SqliteConnection;
+use domain::services::{
+    download_service::MatchCandidate, track_service::ValidationPatch, ServiceLayer,
+};
+use shared::{
+    errors::Error,
+    models::{TaskStats, TaskTrackError},
+    types::SoundomeResult,
+};
+
+/// The details of a match, as an approval would set them.
+fn patch_from(found: &MatchCandidate) -> ValidationPatch {
+    let track = &found.track;
+    ValidationPatch {
+        title: Some(track.title.clone()),
+        artists: Some(track.artists.iter().map(|a| a.name.clone()).collect()),
+        album_title: track.album.as_ref().map(|a| a.title.clone()),
+        genre: track.genre.clone(),
+        date: track.date.clone(),
+        track_number: track.track_number,
+        disc_number: track.disc_number,
+        label: track.label.clone(),
+        provider_url: None,
+    }
+}
+
+/// A track that fails, or was dealt with in the meantime, does not stop the rest.
+pub async fn approve(
+    services: &ServiceLayer,
+    conn: &mut SqliteConnection,
+    task_id: i32,
+    track_ids: &[i32],
+    cancelled: &AtomicBool,
+) -> SoundomeResult<()> {
+    let total = track_ids.len() as i32;
+    let mut stats = TaskStats::default();
+    for (done, &id) in track_ids.iter().enumerate() {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        match services.match_service.sure_match_of(conn, id)? {
+            None => stats.skipped += 1,
+            Some(found) => match add(services, conn, id, &found).await {
+                Ok(()) => stats.downloaded += 1,
+                Err(e) => {
+                    tracing::warn!("Could not add matched track {id}: {e}");
+                    stats.errors.push(TaskTrackError {
+                        track: found.track.display(),
+                        reason: e.to_string(),
+                        track_id: Some(id),
+                        provider_url: None,
+                    });
+                }
+            },
+        }
+        services.task_service.update_stats(conn, task_id, &stats)?;
+        services
+            .task_service
+            .update_progress(conn, task_id, done as i32 + 1, total)?;
+    }
+    Ok(())
+}
+
+async fn add(
+    services: &ServiceLayer,
+    conn: &mut SqliteConnection,
+    id: i32,
+    found: &MatchCandidate,
+) -> SoundomeResult<()> {
+    services
+        .download_service
+        .finalize_validated_track(conn, id, patch_from(found))
+        .await?;
+    // Keeps the recording's permanent id, which also tells later copies apart.
+    if let Some(recording) = found.track.get_metadata() {
+        services.track_service.add_reference(conn, id, recording)?;
+    }
+    Ok(())
+}

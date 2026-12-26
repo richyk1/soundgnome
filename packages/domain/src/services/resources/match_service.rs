@@ -1,10 +1,16 @@
 //! Saved metadata matches for tracks waiting in Review.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use diesel::SqliteConnection;
 use sha2::{Digest, Sha256};
-use shared::{models::Track, types::SoundomeResult};
+use shared::{
+    models::{version_qualifiers_conflict, Track},
+    types::SoundomeResult,
+};
 use tagger::enricher::{self, CandidateSearch, MatchCandidate};
 
 use crate::{
@@ -57,6 +63,111 @@ pub async fn search(track: &Track) -> CandidateSearch {
         candidates,
         complete: by_sound.complete && by_name.complete,
     }
+}
+
+/// Least score for a match to be offered for approval together with others.
+const SURE_SCORE: f64 = 0.9;
+const SURE_DURATION_DIFF_SECS: i32 = 8;
+
+/// Words in a title that say nothing about which recording it is.
+const NOISE: &[&str] = &[
+    "a",
+    "and",
+    "audio",
+    "by",
+    "dl",
+    "download",
+    "feat",
+    "featuring",
+    "free",
+    "ft",
+    "full",
+    "hd",
+    "hq",
+    "lyric",
+    "lyrics",
+    "mix",
+    "music",
+    "mv",
+    "official",
+    "original",
+    "out",
+    "now",
+    "premiere",
+    "prod",
+    "produced",
+    "song",
+    "the",
+    "video",
+    "visualizer",
+    "with",
+];
+/// Bracketed text with one of these is about the upload or a credit, all of it.
+const UPLOAD_NOTES: &[&str] = &[
+    "download",
+    "exclusive",
+    "free",
+    "lyric",
+    "lyrics",
+    "official",
+    "premiere",
+    "prod",
+    "video",
+];
+
+fn words(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Unless it also names another version, as in "bootleg, free download".
+const VERSIONS: &[&str] = &[
+    "bootleg", "cover", "edit", "flip", "live", "mashup", "remix", "rework", "slowed", "sped",
+    "version", "vip",
+];
+
+/// Whether the title mentions something neither the match nor the uploader explains,
+/// like "flip", "slowed", or a second song.
+fn says_more(track: &Track, found: &Track) -> bool {
+    let mut explained = words(&found.title);
+    for artist in track.artists.iter().chain(&found.artists) {
+        explained.extend(words(&artist.name));
+    }
+    // Pieces between brackets, so each note is judged on its own.
+    track
+        .title
+        .split(['(', ')', '[', ']'])
+        .enumerate()
+        .any(|(i, piece)| {
+            let piece = words(piece);
+            let has = |any: &[&str]| any.iter().any(|w| piece.contains(*w));
+            let is_note = i > 0 && has(UPLOAD_NOTES) && !has(VERSIONS);
+            !is_note
+                && piece
+                    .iter()
+                    .any(|w| !explained.contains(w) && !NOISE.contains(&w.as_str()))
+        })
+}
+
+/// The match of a track, if it is certain enough to approve without a closer look.
+fn sure_match(track: &Track, candidates: Vec<MatchCandidate>) -> Option<MatchCandidate> {
+    let best = candidates.into_iter().next()?;
+    let same_length = match (track.duration, best.track.duration) {
+        (Some(ours), Some(theirs)) => (ours - theirs).abs() <= SURE_DURATION_DIFF_SECS,
+        _ => true,
+    };
+    let sure = best.provider == "acoustid"
+        && best.score >= SURE_SCORE
+        && same_length
+        && !version_qualifiers_conflict(&track.title, &best.track.title)
+        && !says_more(track, &best.track);
+    sure.then_some(best)
+}
+
+fn recording_url(track: &Track) -> Option<String> {
+    track.get_metadata()?.external_url
 }
 
 /// Fingerprint of everything a lookup's result depends on: what is searched for
@@ -157,6 +268,68 @@ impl MatchService {
         self.match_repo.count_unchecked_no_match(conn)
     }
 
+    /// Tracks with a match certain enough to approve many at once. Leaves out those
+    /// whose recording is in the library already or matched another track before.
+    pub fn sure_matches(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<(Track, MatchCandidate)>> {
+        let mut tracks = self
+            .track_repo
+            .get_pending_page(conn, ReviewGroup::Possible, None, None, i64::MAX)?
+            .items;
+        tracks.retain(|t| t.validation_reason.as_deref() == Some(ReviewGroup::PARTIAL_MATCH));
+        let mut saved = self.saved(conn, &tracks)?;
+        let mut seen = HashSet::new();
+        let mut sure = Vec::new();
+        for track in tracks {
+            let Some(found) = track
+                .id
+                .and_then(|id| saved.remove(&id))
+                .and_then(|candidates| sure_match(&track, candidates))
+            else {
+                continue;
+            };
+            if let Some(url) = recording_url(&found.track) {
+                if self.in_library(conn, &url) || !seen.insert(url) {
+                    continue;
+                }
+            }
+            sure.push((track, found));
+        }
+        Ok(sure)
+    }
+
+    /// The match `sure_matches` offered for this track, unless the track was dealt
+    /// with or the recording added since.
+    pub fn sure_match_of(
+        &self,
+        conn: &mut SqliteConnection,
+        track_id: i32,
+    ) -> SoundomeResult<Option<MatchCandidate>> {
+        let Ok(track) = self.track_repo.get_by_id(conn, track_id) else {
+            return Ok(None);
+        };
+        if !track.needs_validation {
+            return Ok(None);
+        }
+        let candidates = self
+            .saved(conn, std::slice::from_ref(&track))?
+            .remove(&track_id)
+            .unwrap_or_default();
+        let found = sure_match(&track, candidates);
+        Ok(
+            found
+                .filter(|m| recording_url(&m.track).is_none_or(|url| !self.in_library(conn, &url))),
+        )
+    }
+
+    fn in_library(&self, conn: &mut SqliteConnection, recording_url: &str) -> bool {
+        self.track_repo
+            .get_by_url(conn, recording_url)
+            .is_ok_and(|t| !t.needs_validation)
+    }
+
     /// Tracks of a group with no saved result, among those a lookup is useful for.
     pub fn unsaved(
         &self,
@@ -176,5 +349,88 @@ impl MatchService {
         let saved = self.saved(conn, &tracks)?;
         tracks.retain(|t| t.id.is_some_and(|id| !saved.contains_key(&id)));
         Ok(tracks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(artist: &str, title: &str) -> Track {
+        Track {
+            id: None,
+            needs_validation: true,
+            validation_reason: None,
+            soundome_id: None,
+            title: title.to_string(),
+            artists: vec![shared::models::Artist {
+                id: None,
+                name: artist.to_string(),
+                icon: None,
+                references: vec![],
+            }],
+            album: None,
+            date: None,
+            genre: None,
+            cover: None,
+            duration: None,
+            track_number: None,
+            disc_number: None,
+            label: None,
+            file_path: None,
+            references: vec![],
+        }
+    }
+
+    #[test]
+    fn only_titles_the_match_explains_are_sure() {
+        let sure = [
+            ("Trap Nation", "DISKORD - Want U", "Diskord", "Want U"),
+            (
+                "Freshney",
+                "In Pieces [Bassrush Premiere]",
+                "Freshney",
+                "In Pieces",
+            ),
+            (
+                "UKF",
+                "Fade Black - Sane (ft. Leo Law) (Buunshin Remix)",
+                "Fade Black, Leo Law",
+                "Sane (Buunshin remix)",
+            ),
+            (
+                "XXXTENTACION",
+                "Red Light! (Prod. RONNY J!)",
+                "XXXTENTACION",
+                "Red Light!",
+            ),
+        ];
+        for (uploader, title, artist, found) in sure {
+            assert!(
+                !says_more(&track(uploader, title), &track(artist, found)),
+                "{title}"
+            );
+        }
+        let unsure = [
+            (
+                "VISION",
+                "Sickmode - Go Stupid (GOOFY RAWTRAP EDIT)",
+                "Sickmode",
+                "Go Stupid",
+            ),
+            ("OUTSET", "UP x SWING KING", "Cesco, Hamdi", "Swing King"),
+            (
+                "SCAARZ",
+                "Hellberg - The Girl (SCAARZ Flip)",
+                "Hellberg",
+                "The Girl",
+            ),
+        ];
+        for (uploader, title, artist, found) in unsure {
+            assert!(
+                says_more(&track(uploader, title), &track(artist, found)),
+                "{title}"
+            );
+        }
     }
 }

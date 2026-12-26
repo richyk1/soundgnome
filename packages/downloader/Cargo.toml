@@ -25,5 +25,7 @@ rustypipe = { workspace = true }
 
 librespot-core = { workspace = true }
 librespot-metadata = { workspace = true }
+librespot-protocol = { workspace = true }
+protobuf = { workspace = true }
 librespot-audio = { workspace = true }
 librespot-oauth = { workspace = true }

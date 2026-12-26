@@ -15,7 +15,9 @@ use rsoundcloud::{
 use shared::{
     errors::Error,
     http::HttpClientBuilder,
-    models::{Album, Artist, Platform, Playlist, PlaylistTrack, SimplifiedTrack, Track},
+    models::{
+        AccountPlaylist, Album, Artist, Platform, Playlist, PlaylistTrack, SimplifiedTrack, Track,
+    },
     types::SoundomeResult,
 };
 
@@ -43,7 +45,7 @@ pub struct LikedTrack {
 
 impl Soundcloud {
     const TRACK_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)(?:[a-z0-9\-_]{1,25}))\/(?:(?:(?!sets|playlist|stats|settings|logout|notifications|you|messages)(?:[a-z0-9\-_]{1,100}))(?:\/s\-[a-zA-Z0-9\-_]{1,10})?)(?:\?.*)?$";
-    const PLAYLIST_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)[a-z0-9\-_]{1,25})\/sets\/[a-z0-9\-_]{1,100}(?:\?.*)?$";
+    const PLAYLIST_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)[a-z0-9\-_]{1,25})\/sets\/[a-z0-9\-_]{1,100}(?:\/s\-[a-zA-Z0-9\-_]{1,20})?(?:\?.*)?$";
     const ARTIST_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)[a-z0-9\-_]{1,25})\/?(?:\?.*)?$";
 
     /// Strip query parameters and fragments from a SoundCloud URL for cleaner processing
@@ -105,6 +107,73 @@ impl Soundcloud {
                 }
             })
             .collect())
+    }
+
+    /// The connected account's own playlists, then the ones it has liked.
+    pub async fn list_account_playlists(&self) -> SoundomeResult<Vec<AccountPlaylist>> {
+        let me = self
+            .client
+            .get_me()
+            .await
+            .map_err(|e| Error::Network(format!("SoundCloud account: {e}")))?;
+        let id = me.user.id;
+        let mut playlists = self
+            .account_playlists(&format!("/users/{id}/playlists"), true)
+            .await?;
+        playlists.extend(
+            self.account_playlists(&format!("/users/{id}/playlist_likes"), false)
+                .await?,
+        );
+        let mut seen = std::collections::HashSet::new();
+        playlists.retain(|p| seen.insert(p.url.clone()));
+        Ok(playlists)
+    }
+
+    async fn account_playlists(
+        &self,
+        path: &str,
+        own: bool,
+    ) -> SoundomeResult<Vec<AccountPlaylist>> {
+        const MAX_PAGES: usize = 40;
+        let mut playlists = Vec::new();
+        let mut cursor = None;
+        for _ in 0..MAX_PAGES {
+            let mut query = std::collections::HashMap::from([
+                ("limit".to_string(), "50".to_string()),
+                ("linked_partitioning".to_string(), "1".to_string()),
+            ]);
+            if let Some(cursor) = cursor.take() {
+                query.insert("offset".to_string(), cursor);
+            }
+            let raw = self
+                .client
+                .api_get(path, query)
+                .await
+                .map_err(|e| Error::Network(format!("SoundCloud playlists: {e}")))?;
+            let page: serde_json::Value = serde_json::from_str(&raw)?;
+            for item in page["collection"].as_array().into_iter().flatten() {
+                // Liked playlists come wrapped, with the date they were liked.
+                let playlist = item.get("playlist").unwrap_or(item);
+                let text = |key: &str| playlist[key].as_str().filter(|s| !s.is_empty());
+                let (Some(url), Some(name)) = (text("permalink_url"), text("title")) else {
+                    continue;
+                };
+                let owner = playlist["user"]["username"].as_str();
+                playlists.push(AccountPlaylist {
+                    url: crate::curate_source_url(url),
+                    name: name.to_string(),
+                    owner: owner.filter(|_| !own).map(str::to_string),
+                    own,
+                    track_count: playlist["track_count"].as_i64().map(|n| n as i32),
+                    cover: text("artwork_url").map(str::to_string),
+                });
+            }
+            cursor = page["next_href"].as_str().and_then(next_cursor);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(playlists)
     }
 
     pub async fn resolve_stream_url(&self, track_id: u64) -> Result<String, Error> {

@@ -11,12 +11,14 @@ use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use shared::models::{Reference, Track};
+use shared::models::{Reference, TaskType, Track};
 
 use crate::utils::{
+    cancellation::CancellationRegistry,
     database::Db,
     error::{CustomError, Error},
     match_lookup::MatchLookup,
+    task_executor::TaskExecutor,
 };
 
 // ================================================================================================
@@ -540,6 +542,99 @@ pub async fn look_up_matches(
         .collect();
     lookup.want(missing);
     Ok(Json(answer))
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SureMatchDto {
+    pub track: PendingValidationDto,
+    pub candidate: MatchCandidateDto,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ApprovalDto {
+    pub task_id: i32,
+    pub progress: i32,
+    pub total: i32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SureMatchesDto {
+    /// Empty while `running`: what is left of it is known once that is done.
+    pub items: Vec<SureMatchDto>,
+    /// Matches being added to the library right now.
+    pub running: Option<ApprovalDto>,
+}
+
+/// Matches certain enough to approve together, for the user to look through first.
+#[openapi]
+#[get("/validations/sure")]
+pub async fn get_sure_matches(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<SureMatchesDto>, Error> {
+    let services = Arc::clone(services);
+    db.run(move |conn| {
+        let running = services
+            .task_service
+            .get_active(conn, TaskType::ApproveMatches)?;
+        let running = running.into_iter().next().and_then(|task| {
+            Some(ApprovalDto {
+                task_id: task.id?,
+                progress: task.progress,
+                total: task.total.unwrap_or(0),
+            })
+        });
+        let items = match running {
+            Some(_) => Vec::new(),
+            None => services
+                .match_service
+                .sure_matches(conn)?
+                .into_iter()
+                .filter_map(|(track, found)| {
+                    Some(SureMatchDto {
+                        track: PendingValidationDto::from_track(track)?,
+                        candidate: MatchCandidateDto::from_candidate(found),
+                    })
+                })
+                .collect(),
+        };
+        Ok(Json(SureMatchesDto { items, running }))
+    })
+    .await
+    .map_err(internal)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApproveMatchesBody {
+    pub ids: Vec<i32>,
+}
+
+/// Add these tracks to the library with their match, in a background task. Tracks
+/// not in `/validations/sure` (any more) are skipped.
+#[openapi]
+#[post("/validations/sure/approve", data = "<body>")]
+pub async fn approve_sure_matches(
+    body: Json<ApproveMatchesBody>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+    registry: &rocket::State<Arc<CancellationRegistry>>,
+    executor: &rocket::State<Arc<TaskExecutor>>,
+) -> Result<Json<ApprovalDto>, Error> {
+    let ids = body.into_inner().ids;
+    let total = ids.len() as i32;
+    let services = Arc::clone(services);
+    let queued = ids.clone();
+    let task = db
+        .run(move |conn| services.task_service.create_match_approval(conn, &queued))
+        .await
+        .map_err(internal)?;
+    let task_id = task.id.expect("created task must have an id");
+    executor.enqueue_match_approval(task_id, ids, registry.register(task_id));
+    Ok(Json(ApprovalDto {
+        task_id,
+        progress: 0,
+        total,
+    }))
 }
 
 #[openapi]

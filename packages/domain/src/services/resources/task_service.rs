@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use diesel::SqliteConnection;
 
@@ -26,6 +26,43 @@ impl TaskService {
         self.task_repo.get_all(conn)
     }
 
+    /// Tasks of a type that are waiting or running.
+    pub fn get_active(
+        &self,
+        conn: &mut SqliteConnection,
+        task_type: TaskType,
+    ) -> shared::types::SoundomeResult<Vec<Task>> {
+        let mut tasks = self.task_repo.get_all(conn)?;
+        tasks.retain(|t| {
+            t.task_type == task_type
+                && matches!(t.status, TaskStatus::Pending | TaskStatus::Running)
+        });
+        Ok(tasks)
+    }
+
+    /// The latest sync of every playlist by its link, whatever became of it.
+    pub fn latest_playlist_syncs(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> shared::types::SoundomeResult<HashMap<String, Task>> {
+        let mut tasks = self.task_repo.get_all(conn)?;
+        tasks.retain(|t| t.task_type == TaskType::SyncPlaylist);
+        // Not by update time: a restart also touches old tasks it finds unfinished.
+        // One that is running again is current, however old.
+        tasks.sort_by_key(|t| {
+            let active = matches!(t.status, TaskStatus::Pending | TaskStatus::Running);
+            (active, t.id)
+        });
+        Ok(tasks
+            .into_iter()
+            .filter_map(|task| {
+                let payload: serde_json::Value = serde_json::from_str(&task.payload).ok()?;
+                let url = fetcher::curate_source_url(payload.get("url")?.as_str()?);
+                Some((url, task))
+            })
+            .collect())
+    }
+
     /// Create a new pending task for a one-shot library maintenance backfill.
     pub fn create_backfill(
         &self,
@@ -41,6 +78,28 @@ impl TaskService {
             label: Some(label.to_string()),
             progress: 0,
             total: None,
+            error: None,
+            stats: None,
+            created_at: None,
+            updated_at: None,
+        };
+        self.task_repo.create(conn, &task)
+    }
+
+    /// Create a new pending task that adds matched tracks to the library.
+    pub fn create_match_approval(
+        &self,
+        conn: &mut SqliteConnection,
+        track_ids: &[i32],
+    ) -> shared::types::SoundomeResult<Task> {
+        let task = Task {
+            id: None,
+            task_type: TaskType::ApproveMatches,
+            status: TaskStatus::Pending,
+            payload: serde_json::json!({ "track_ids": track_ids }).to_string(),
+            label: Some("Add matched tracks".to_string()),
+            progress: 0,
+            total: Some(track_ids.len() as i32),
             error: None,
             stats: None,
             created_at: None,

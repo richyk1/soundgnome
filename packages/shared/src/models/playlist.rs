@@ -26,3 +26,16 @@ pub struct PlaylistTrack {
     #[serde(default)]
     pub original_available: Option<bool>,
 }
+
+/// A playlist listed by a connected account, whether or not it is in the library.
+#[derive(Debug, Clone)]
+pub struct AccountPlaylist {
+    pub url: String,
+    pub name: String,
+    /// Who made it, when it is someone else's and the platform gives a readable name.
+    pub owner: Option<String>,
+    /// Made by the connected account, as opposed to saved or followed.
+    pub own: bool,
+    pub track_count: Option<i32>,
+    pub cover: Option<String>,
+}
