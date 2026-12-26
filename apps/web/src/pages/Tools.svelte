@@ -4,13 +4,14 @@
   import { slide } from 'svelte/transition';
   import BackfillPanel from '../lib/BackfillPanel.svelte';
   import MissingFiles from '../lib/MissingFiles.svelte';
+  import YoutubeMusicConnect from '../lib/YoutubeMusicConnect.svelte';
   import StatefulButton from '../lib/StatefulButton.svelte';
   import { collapse, duration, slideIndicator } from '../lib/motion';
   import { buildCron, HOUR_STEPS, parseCron, shiftSchedule, type Schedule } from '../lib/cron-schedule';
   import { formatFull, formatWhen, parseServerTime } from '../lib/server-time';
   import { getStorageStats, getSyncSchedules, createSyncSchedule, updateSyncSchedule, deleteSyncSchedule, triggerSyncSchedule,
     getSyncSettings, updateSyncSettings, triggerAllSyncSchedules,
-    getYoutubeMusicStatus, connectYoutubeMusic, disconnectYoutubeMusic,
+    getYoutubeMusicStatus, disconnectYoutubeMusic,
     getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
     getSpotifyAudioStatus, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, downloadUrl, embedArtwork, backfillFingerprints } from '../lib/api';
   import type { StorageStatsDto, SyncScheduleDto, SyncSettingsDto, SoundcloudStatusDto, SpotifyAudioStatusDto } from '../lib/api';
@@ -329,35 +330,18 @@
 
   // ── YouTube Music ───────────────────────────────────────────────────────────
   let ytConnected: boolean | null = $state(null);
-  let ytCookies = $state('');
-  let ytPending = $state(false);
   let ytError: string | null = $state(null);
 
   async function loadYoutubeMusic() {
     try {
-      ytConnected = await getYoutubeMusicStatus();
+      ytConnected = (await getYoutubeMusicStatus()).connected;
     } catch (e: unknown) {
       ytError = message(e);
-    }
-  }
-
-  async function handleYoutubeMusicConnect(e: SubmitEvent) {
-    e.preventDefault();
-    if (!ytCookies.trim() || ytPending) return;
-    ytPending = true;
-    ytError = null;
-    try {
-      ytConnected = await connectYoutubeMusic(ytCookies);
-      ytCookies = '';
-    } catch (e: unknown) {
-      ytError = message(e);
-    } finally {
-      ytPending = false;
     }
   }
 
   async function handleYoutubeMusicDisconnect() {
-    ytConnected = await disconnectYoutubeMusic();
+    ytConnected = (await disconnectYoutubeMusic()).connected;
   }
 
   // ── Spotify audio (librespot) ─────────────────────────────────────────────────
@@ -931,39 +915,10 @@
 
         {#if ytConnected === false}
           <p class="provider-note">
-            Lists your playlists and Liked Music under Playlists, private ones too. Downloads don't need it.
+            Lists your playlists and Liked Music under Playlists, private ones too. It covers YouTube
+            only, not the rest of your Google account.
           </p>
-          <form class="rows" onsubmit={handleYoutubeMusicConnect}>
-            <div class="row">
-              <label class="row-label" for="yt-cookies">Login</label>
-              <div class="control stack">
-                <textarea
-                  id="yt-cookies"
-                  class="secret"
-                  rows="3"
-                  bind:value={ytCookies}
-                  disabled={ytPending}
-                  autocomplete="off"
-                  spellcheck="false"
-                ></textarea>
-                <ol class="hint steps">
-                  <li>On a computer, open a private browser window and sign in at music.youtube.com.</li>
-                  <li>Open the developer tools (F12), choose Network, then reload the page.</li>
-                  <li>Right-click the first line, music.youtube.com, and choose Copy, Copy as cURL.</li>
-                  <li>Paste it here, then close the private window without signing out.</li>
-                </ol>
-                <p class="hint">
-                  This gives access to your Google account. It is stored on this server only and used
-                  only to read playlists.
-                </p>
-              </div>
-            </div>
-            <div class="form-actions">
-              <button type="submit" class="btn-primary" disabled={ytPending || !ytCookies.trim()}>
-                {#if ytPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Connecting{:else}Connect{/if}
-              </button>
-            </div>
-          </form>
+          <YoutubeMusicConnect onConnected={() => (ytConnected = true)} />
         {/if}
       </div>
 
@@ -1448,9 +1403,6 @@
     color: var(--text);
   }
   .state.attention { color: var(--warning); }
-  /* Pasted logins stay unreadable to anyone looking at the screen. */
-  .secret { width: 100%; box-sizing: border-box; resize: vertical; -webkit-text-security: disc; }
-  .steps { display: grid; gap: 4px; margin: 0; padding-left: 18px; }
   .provider-note {
     margin: 0;
     max-width: 64ch;

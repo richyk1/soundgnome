@@ -371,8 +371,11 @@ pub async fn get_account_playlists(
             };
             let connected = playlists.is_some();
             let mut playlists = playlists.flatten().unwrap_or_default();
-            // YouTube Music lists its likes among the playlists.
-            playlists.retain(|p| p.url != likes.url);
+            // YouTube Music lists its likes among the playlists, with more details.
+            let likes = match playlists.iter().position(|p| p.url == likes.url) {
+                Some(i) => playlists.remove(i),
+                None => likes,
+            };
             let from_account = connected.then_some(likes).into_iter();
             let mut choices: Vec<PlaylistChoiceDto> = from_account
                 .chain(playlists)

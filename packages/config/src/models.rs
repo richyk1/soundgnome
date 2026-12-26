@@ -37,7 +37,7 @@ impl Config {
             .join("soundcloud_cookies.txt")
     }
 
-    /// Where the YouTube Music login copied from a browser is stored. Kept beside
+    /// Where the YouTube Music login is stored. Kept beside
     /// the other stored credentials.
     pub fn youtube_music_session_path(&self) -> PathBuf {
         Path::new(&self.database.url)

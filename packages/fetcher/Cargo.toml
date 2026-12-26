@@ -15,7 +15,7 @@ rsoundcloud = { version = "0.2.6" }
 # rsoundcloud = { path = "../../../rsoundcloud" } # for local testing purposes
 
 chrono = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 futures = "0.3.31"
 async-trait = { workspace = true }
 fancy-regex = "0.14.0"

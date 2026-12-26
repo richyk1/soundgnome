@@ -40,10 +40,11 @@ changed after that point.
 - **Playlists** lists every playlist of the connected Spotify and SoundCloud
   accounts by platform, private ones included. Nothing syncs until its switch is
   on; each shows how its sync stands, with details, **Sync now** and **Stop**.
-  YouTube Music can be connected too, with a login copied from the browser.
+  YouTube Music can be connected too, by approving a code at Google.
 - Many certain matches in Review can be added at once, after looking through the
   list and unticking any. Titles with words the match doesn't explain, such as an
   edit or a mashup, are left out.
+- Fixed: a crash in one task no longer stops every task after it.
 - Fixed: approving a match renamed the album for every other track on it.
 - Fixed: stopping a playlist sync had no effect while it went through tracks
   already in the library.

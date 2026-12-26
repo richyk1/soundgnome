@@ -1,4 +1,5 @@
 pub mod auth;
+mod library;
 mod mappers;
 
 use async_trait::async_trait;
@@ -61,54 +62,52 @@ impl YoutubeMusic {
 
     /// Playlists the connected account made or saved.
     pub async fn list_account_playlists() -> SoundomeResult<Vec<AccountPlaylist>> {
-        /// "Episodes for later", which holds podcasts.
-        const EPISODES: &str = "SE";
-        let query = auth::query()
-            .ok_or_else(|| Error::Custom("YouTube Music is not connected".to_string()))?;
-        let failed = |e| Error::Network(format!("YouTube Music playlists: {e}"));
-        let mut saved = query.music_saved_playlists().await.map_err(failed)?;
-        saved.extend_limit(&query, 1000).await.map_err(failed)?;
-        Ok(saved
-            .items
-            .into_iter()
-            .filter(|p| !p.is_podcast && p.id != EPISODES)
-            .map(|p| AccountPlaylist {
-                url: format!("https://music.youtube.com/playlist?list={}", p.id),
-                name: p.name,
-                // YouTube lists made and saved ones together without telling which.
-                owner: match p.channel {
-                    Some(channel) => Some(channel.name),
-                    None => p.from_ytm.then(|| "YouTube Music".to_string()),
-                },
-                own: true,
-                track_count: p.track_count.map(|n| n as i32),
-                cover: p.thumbnail.last().map(|t| t.url.clone()),
-            })
-            .collect())
+        let tiles = auth::tiles("FEmusic_liked_playlists").await?;
+        Ok(library::playlists(&tiles))
     }
 
-    /// A playlist with all its tracks when `tracks` is set. Public ones are read
-    /// without the account; it is only used for those that need it.
-    async fn read_playlist(&self, id: &str, tracks: bool) -> SoundomeResult<MusicPlaylist> {
-        let anonymous = self.client.query();
-        let (query, mut playlist) = match anonymous.music_playlist(id).await {
-            Ok(playlist) => (anonymous, playlist),
-            Err(e) => {
-                let missing = || Error::NotFound(format!("Youtube Music playlist {id} ({e})"));
-                let query = auth::query().ok_or_else(missing)?;
-                let playlist = query.music_playlist(id).await.map_err(|_| missing())?;
-                (query, playlist)
-            }
-        };
-        if tracks {
-            // A page holds 100 tracks.
-            playlist
-                .tracks
-                .extend_limit(query, 10000)
-                .await
-                .map_err(|e| Error::Custom(format!("Failed to fetch all playlist tracks: {e}")))?;
+    /// Read a playlist anyone can see.
+    async fn read_playlist(&self, id: &str) -> SoundomeResult<MusicPlaylist> {
+        // Never public. Asking anyway costs several requests YouTube counts against us.
+        if id == library::LIKED_MUSIC {
+            return Err(Error::NotFound(
+                "Liked Music without an account".to_string(),
+            ));
         }
-        Ok(playlist)
+        self.client
+            .query()
+            .music_playlist(id)
+            .await
+            .map_err(|_| Error::NotFound("Youtube Music playlist".to_string()))
+    }
+
+    /// Tracks of a playlist only the connected account can see.
+    async fn private_tracks(&self, id: &str) -> SoundomeResult<Vec<Track>> {
+        let semaphore = Semaphore::new(Self::MAX_CONCURRENT_ENRICHMENT);
+        let tiles = auth::tiles(&format!("VL{id}")).await?;
+        let tracks = tiles.iter().map(|tile| async {
+            let _permit = semaphore.acquire().await.ok()?;
+            let id = tile
+                .pointer("/onSelectCommand/watchEndpoint/videoId")?
+                .as_str()?;
+            // The TV has no albums or artist ids, but the tracks themselves are public.
+            match self.client.query().music_details(id).await {
+                Ok(details) => Some(
+                    self.get_complete_track_from_music_track(details.track)
+                        .await,
+                ),
+                Err(e) => {
+                    tracing::warn!("No details for YouTube Music track {id}: {e}");
+                    let (title, lines) = auth::title_and_lines(tile)?;
+                    Some(mappers::track_from_names(
+                        id,
+                        title,
+                        lines.into_iter().next(),
+                    ))
+                }
+            }
+        });
+        Ok(join_all(tracks).await.into_iter().flatten().collect())
     }
 
     pub fn new() -> SoundomeResult<Self> {
@@ -245,7 +244,25 @@ impl Source for YoutubeMusic {
         let playlist_id = self
             .get_playlist_id_from_url(url)
             .ok_or(Error::InvalidUrl(url.to_string()))?;
-        let playlist = self.read_playlist(&playlist_id, false).await?;
+        let playlist = match self.read_playlist(&playlist_id).await {
+            Ok(playlist) => playlist,
+            // Private, so the account's own list has to name it.
+            Err(e) => {
+                let listed = Self::list_account_playlists().await.map_err(|_| e)?;
+                let id = format!("list={playlist_id}");
+                let found = listed.into_iter().find(|p| p.url.ends_with(&id));
+                let found =
+                    found.ok_or_else(|| Error::NotFound("Youtube Music playlist".to_string()))?;
+                return Ok(Playlist {
+                    id: None,
+                    name: found.name,
+                    source: Platform::YoutubeMusic,
+                    owner: found.owner,
+                    source_url: Some(url.to_string()),
+                    cover: found.cover,
+                });
+            }
+        };
 
         let cover = playlist.thumbnail.first().map(|t| t.url.clone());
         let owner = playlist.channel.map(|channel| channel.name);
@@ -263,16 +280,26 @@ impl Source for YoutubeMusic {
         let playlist_id = self
             .get_playlist_id_from_url(_url)
             .ok_or(Error::InvalidUrl(_url.to_string()))?;
-        let playlist = self.read_playlist(&playlist_id, true).await?;
-
+        let tracks = match self.read_playlist(&playlist_id).await {
+            Ok(mut playlist) => {
+                // A page holds 100 tracks.
+                playlist
+                    .tracks
+                    .extend_limit(self.client.query(), 10000)
+                    .await
+                    .map_err(|e| {
+                        Error::Custom(format!("Failed to fetch all playlist tracks: {e}"))
+                    })?;
+                self.enrich_tracks_with_limit(playlist.tracks.items.into_iter())
+                    .await
+            }
+            Err(e) if !auth::is_connected() => return Err(e),
+            Err(_) => self.private_tracks(&playlist_id).await?,
+        };
         tracing::info!(
             "Fetched {} tracks from YouTube Music playlist",
-            playlist.tracks.items.len()
+            tracks.len()
         );
-
-        let tracks = self
-            .enrich_tracks_with_limit(playlist.tracks.items.iter().cloned())
-            .await;
 
         Ok(tracks
             .iter()

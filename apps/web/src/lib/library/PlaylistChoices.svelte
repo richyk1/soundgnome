@@ -3,6 +3,7 @@
   // switch is on.
   import { onMount } from 'svelte';
   import { getAccountPlaylists, type PlaylistGroupDto, type PlaylistChoiceDto } from '../api';
+  import YoutubeMusicConnect from '../YoutubeMusicConnect.svelte';
   import LoadError from './LoadError.svelte';
   import PlaylistRow from './PlaylistRow.svelte';
   import { openFromCard } from './morph';
@@ -46,13 +47,13 @@
   });
 
   // Own ones first, then what was saved from others, as the platforms list them.
-  // YouTube Music doesn't tell the two apart, so there only links are separate.
+  const isYoutubeMusic = (g: PlaylistGroupDto) => g.platform.toLowerCase() === 'youtubemusic';
+
   function parts(g: PlaylistGroupDto): { label: string; list: PlaylistChoiceDto[] }[] {
     if (g.account !== 'listed') return [{ label: '', list: g.playlists }];
-    const mixed = g.platform.toLowerCase() === 'youtubemusic';
     return [
-      { label: mixed ? '' : 'Yours', list: g.playlists.filter((p) => p.own) },
-      { label: mixed ? 'Added by link' : 'Saved', list: g.playlists.filter((p) => !p.own) },
+      { label: 'Yours', list: g.playlists.filter((p) => p.own) },
+      { label: 'Saved', list: g.playlists.filter((p) => !p.own) },
     ].filter((p) => p.list.length > 0);
   }
 </script>
@@ -75,6 +76,9 @@
         <h2 id="group-{g.platform}">{platform}</h2>
         {#if g.account === 'failed'}
           <p class="note problem">{platform} didn't answer, so only playlists already in your library are shown.</p>
+        {:else if g.account === 'not_connected' && isYoutubeMusic(g)}
+          <p class="note">Connect it to see your playlists and Liked Music here.</p>
+          <div class="connect"><YoutubeMusicConnect onConnected={() => void load(true)} /></div>
         {:else if g.account === 'not_connected'}
           <p class="note">Connect {platform} under Providers in Tools to see your playlists here.</p>
         {:else if g.account === 'links_only'}
@@ -105,6 +109,7 @@
   .hint, .note { margin: 0; max-width: 64ch; font-size: 14px; line-height: 1.45; color: var(--muted); }
   .note { margin-bottom: 8px; font-size: 13px; }
   .problem { color: var(--error); }
+  .connect { margin: 0 0 16px; }
   .search-field { position: relative; width: 100%; max-width: 360px; }
   .search-field .pxi { position: absolute; top: 50%; left: 12px; margin-top: -8px; font-size: 16px; line-height: 1; color: var(--muted-2); pointer-events: none; }
   .search-field .search { width: 100%; max-width: none; padding-left: 36px; }

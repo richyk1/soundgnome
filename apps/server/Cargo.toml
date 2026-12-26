@@ -16,6 +16,7 @@ keywords = [
 ]
 
 [dependencies]
+futures = "0.3.31"
 domain = { path = "../../packages/domain" }
 fetcher = { path = "../../packages/fetcher" }
 downloader = { path = "../../packages/downloader" }

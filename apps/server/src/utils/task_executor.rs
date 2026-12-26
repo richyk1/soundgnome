@@ -22,12 +22,14 @@
 //! - `Completed` / `Failed` / `Cancelled` — set by the worker when the job
 //!   returns.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use config::Config;
 use domain::services::ServiceLayer;
+use futures::FutureExt;
 use shared::errors::Error;
 use shared::models::Track;
 use shared::types::SoundomeResult;
@@ -91,6 +93,23 @@ pub enum QueuedJob {
 ///
 /// Cheap to clone (wraps an `mpsc::UnboundedSender`), lives inside
 /// `rocket::State<Arc<TaskExecutor>>`.
+impl QueuedJob {
+    /// The task that tracks this job. Single tracks answer their caller instead.
+    fn task_id(&self) -> Option<i32> {
+        match self {
+            Self::PlaylistSync { task_id, .. }
+            | Self::ArtistSync { task_id, .. }
+            | Self::AlbumSync { task_id, .. }
+            | Self::IngestDir { task_id, .. }
+            | Self::ReferenceAudit { task_id, .. }
+            | Self::EmbedArtwork { task_id }
+            | Self::BackfillFingerprints { task_id }
+            | Self::ApproveMatches { task_id, .. } => Some(*task_id),
+            Self::SingleTrack { .. } => None,
+        }
+    }
+}
+
 pub struct TaskExecutor {
     sender: UnboundedSender<QueuedJob>,
 }
@@ -214,7 +233,17 @@ async fn worker_loop(
     tracing::info!("Task executor started (serial, concurrency = 1)");
 
     while let Some(job) = receiver.recv().await {
-        run_job(job, &services, &registry).await;
+        let task_id = job.task_id();
+        // Libraries for the platforms can panic on an unexpected answer. That ends
+        // this job, not the queue with everything waiting in it.
+        let ran = AssertUnwindSafe(run_job(job, &services, &registry))
+            .catch_unwind()
+            .await;
+        if let (Err(_), Some(task_id)) = (ran, task_id) {
+            let conn = &mut database::init_connection(&Config::get().database.url);
+            let crashed = Error::Internal("the task stopped unexpectedly".to_string());
+            finalize_task(&services, &registry, conn, task_id, Err(crashed));
+        }
     }
 
     tracing::warn!("Task executor channel closed, worker exiting");

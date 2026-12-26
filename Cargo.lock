@@ -5018,6 +5018,7 @@ dependencies = [
  "dotenvy",
  "downloader",
  "fetcher",
+ "futures",
  "libsqlite3-sys",
  "md5",
  "okapi",

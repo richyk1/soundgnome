@@ -148,3 +148,37 @@ pub fn convert_track(
         }],
     }
 }
+
+/// A track known by little more than its names.
+pub fn track_from_names(id: &str, title: String, artist: Option<String>) -> Track {
+    let artist = artist.map(|name| Artist {
+        id: None,
+        name,
+        icon: None,
+        references: vec![],
+    });
+    Track {
+        id: None,
+        needs_validation: false,
+        validation_reason: None,
+        soundome_id: None,
+        title,
+        artists: artist.into_iter().collect(),
+        album: None,
+        genre: None,
+        duration: None,
+        file_path: None,
+        track_number: None,
+        disc_number: None,
+        label: None,
+        date: None,
+        cover: None,
+        references: vec![Reference {
+            id: None,
+            ref_type: shared::models::ReferenceType::Source,
+            platform: shared::models::Platform::YoutubeMusic,
+            external_id: Some(id.to_string()),
+            external_url: Some(format!("https://music.youtube.com/watch?v={id}")),
+        }],
+    }
+}

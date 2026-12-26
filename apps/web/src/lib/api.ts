@@ -1069,25 +1069,25 @@ export async function disconnectSoundcloud(): Promise<SoundcloudStatusDto> {
 // Providers: YouTube Music
 // ================================================================================================
 
-async function youtubeMusic(init?: RequestInit): Promise<boolean> {
-  const res = await fetch(`${BASE}/providers/youtube-music`, init);
+export interface YoutubeMusicStatusDto {
+  connected: boolean;
+  /** A code waiting to be approved at `url`. */
+  login: { code: string; url: string } | null;
+}
+
+async function youtubeMusic(path: string, method: string): Promise<YoutubeMusicStatusDto> {
+  const res = await fetch(`${BASE}/providers/youtube-music${path}`, { method });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(body.message ?? res.statusText);
   }
-  return ((await res.json()) as { connected: boolean }).connected;
+  return res.json();
 }
 
-/** These resolve to whether an account is connected. */
-export const getYoutubeMusicStatus = () => youtubeMusic();
-export const disconnectYoutubeMusic = () => youtubeMusic({ method: 'DELETE' });
-/** `cookies`: a cookies.txt file, a request copied as cURL, or a Cookie header. */
-export const connectYoutubeMusic = (cookies: string) =>
-  youtubeMusic({
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cookies }),
-  });
+export const getYoutubeMusicStatus = () => youtubeMusic('', 'GET');
+export const disconnectYoutubeMusic = () => youtubeMusic('', 'DELETE');
+export const beginYoutubeMusicLogin = () => youtubeMusic('/login', 'POST');
+export const cancelYoutubeMusicLogin = () => youtubeMusic('/login', 'DELETE');
 
 // ================================================================================================
 // Providers: Spotify audio (librespot)
