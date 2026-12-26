@@ -124,7 +124,7 @@ Obtain an API key at <https://openrouter.ai>.
 | Key | Type | Default | Description | Environment variable |
 |---|---|---|---|---|
 | `ai.openrouter.api_key` | string | — | OpenRouter API key. | `SOUNDOME__AI__OPENROUTER__API_KEY` |
-| `ai.openrouter.model` | string | app default | Model identifier, e.g. `"openai/gpt-4o-mini"`. | `SOUNDOME__AI__OPENROUTER__MODEL` |
+| `ai.openrouter.model` | string | app default | Model identifier, e.g. `"~deepseek/deepseek-flash-latest"`. | `SOUNDOME__AI__OPENROUTER__MODEL` |
 | `ai.openrouter.provider` | string | — | Preferred inference provider within OpenRouter, e.g. `"openai"`. | `SOUNDOME__AI__OPENROUTER__PROVIDER` |
 | `ai.openrouter.base_url` | string | OpenRouter default | Override the API base URL. Useful for local proxies or testing. | `SOUNDOME__AI__OPENROUTER__BASE_URL` |
 | `ai.openrouter.timeout` | integer | — | HTTP request timeout in seconds. | `SOUNDOME__AI__OPENROUTER__TIMEOUT` |

@@ -16,8 +16,9 @@ use settings::{AiSettings, Provider};
 use shared::{errors::Error, models::SimplifiedTrack, types::SoundomeResult};
 
 /// Model used with OpenRouter when none is chosen: cheap, and it supports the
-/// structured answers cleanup relies on.
-pub const DEFAULT_MODEL: &str = "anthropic/claude-haiku-5.5";
+/// structured answers cleanup relies on. OpenRouter keeps this name pointed at
+/// the newest DeepSeek Flash.
+pub const DEFAULT_MODEL: &str = "~deepseek/deepseek-flash-latest";
 
 #[async_trait]
 pub trait AIBackend {
@@ -136,13 +137,18 @@ impl AIClient {
     }
 
     pub fn from_settings(settings: &AiSettings) -> SoundomeResult<AIBackendInstance> {
-        if settings.enabled && settings.provider == Provider::Custom {
-            return CompatibleAI::new(
+        if settings.enabled && settings.provider != Provider::Ollama {
+            let official = settings.provider == Provider::OpenRouter;
+            let fallback = if official { DEFAULT_MODEL } else { "" };
+            let mut backend = CompatibleAI::new(
                 &settings.url()?,
                 settings.api_key.clone(),
-                settings.model.clone().unwrap_or_default(),
-            )
-            .map(AIBackendInstance::Compatible);
+                settings.model.clone().unwrap_or(fallback.to_string()),
+            )?;
+            if official {
+                backend = backend.with_openrouter_options();
+            }
+            return Ok(AIBackendInstance::Compatible(backend));
         }
         Self::from_config(&settings.to_config()?)
     }

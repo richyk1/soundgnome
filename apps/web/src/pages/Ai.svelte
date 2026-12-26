@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import ModelPicker from '../lib/ModelPicker.svelte';
   import {
     connectOpenRouter,
     exchangeOpenRouterCode,
@@ -7,6 +8,7 @@
     getAiStatus,
     getAiUsage,
     listAiModels,
+    modelPrice,
     removeAiConnection,
     saveAiConnection,
     updateAiOptions,
@@ -71,9 +73,7 @@
     return url.trim().replace(/\/+$/, '');
   }
 
-  function price(value: number): string {
-    return `$${value.toFixed(2)}`;
-  }
+  const dollars = (value: number) => `$${value.toFixed(2)}`;
 
   function fail(e: unknown) {
     success = null;
@@ -382,37 +382,30 @@
         {/if}
       {/if}
 
-      <label class="field">
-        <span class="label">Model</span>
-        <input
-          type="text"
-          list="ai-models"
+      <div class="field">
+        <span class="label" id="model-label">Model</span>
+        <ModelPicker
           bind:value={model}
-          placeholder="Choose or type a model"
+          {models}
+          recommended={provider === 'openrouter' ? status.default_model : undefined}
+          strict={provider === 'openrouter'}
           disabled={busy !== null}
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
+          labelledby="model-label"
         />
-        <datalist id="ai-models">
-          {#each models as m (m.id)}
-            <option value={m.id}>{m.input_price !== null ? `${price(m.input_price)} per million tokens` : ''}</option>
-          {/each}
-        </datalist>
         <span class="hint">
           {#if modelsLoading}
             Loading models…
           {:else if chosen && chosen.input_price !== null && chosen.output_price !== null}
-            {price(chosen.input_price)} in, {price(chosen.output_price)} out per million tokens.
+            {modelPrice(chosen.input_price)} in, {modelPrice(chosen.output_price)} out per million tokens. <span class="mono">{chosen.id}</span>
           {:else if models.length > 0 && model.trim() && !chosen}
-            Not in this provider's list. Check the name, or clear the field to see the choices.
+            Not in this provider's list. Check the name, or choose another.
           {:else if models.length > 0}
-            {models.length} models available. Clear the field to see them.
+            {models.length} models available.
           {:else if modelsError}
             Couldn't list models. {modelsError} You can still type a name.
           {/if}
         </span>
-      </label>
+      </div>
 
       <div class="actions">
         <button type="submit" class="btn-accent" disabled={busy !== null || !canSave}>
@@ -427,7 +420,7 @@
 
       {#if usage && provider === 'openrouter'}
         <p class="note">
-          Spent this month: <strong class="mono">{price(usage.usage_monthly)}</strong>{#if usage.limit_remaining !== null}, with <strong class="mono">{price(usage.limit_remaining)}</strong> left on this key{/if}
+          Spent this month: <strong class="mono">{dollars(usage.usage_monthly)}</strong>{#if usage.limit_remaining !== null}, with <strong class="mono">{dollars(usage.limit_remaining)}</strong> left on this key{/if}
         </p>
       {/if}
     </form>

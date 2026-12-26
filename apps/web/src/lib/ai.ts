@@ -28,6 +28,9 @@ export interface AiConnection {
 
 export interface AiModelDto {
   id: string;
+  name: string | null;
+  /** When the provider added it, in Unix seconds. */
+  created: number | null;
   /** US dollars per million tokens. */
   input_price: number | null;
   output_price: number | null;
@@ -36,6 +39,11 @@ export interface AiModelDto {
 export interface AiUsageDto {
   usage_monthly: number;
   limit_remaining: number | null;
+}
+
+/** Prices run from under a cent to tens of dollars, so keep two digits that matter. */
+export function modelPrice(value: number): string {
+  return `$${value >= 0.1 || value === 0 ? value.toFixed(2) : Number(value.toPrecision(2))}`;
 }
 
 async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {

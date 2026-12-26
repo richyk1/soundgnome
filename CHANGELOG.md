@@ -17,7 +17,8 @@ changed after that point.
 - AI page: connect OpenRouter with one click, or use your own key with any
   OpenAI-style server or Ollama. Connections are tested before they are saved and
   apply without a restart. The API key stays on the server. Choose what AI is
-  used for, and see this month's OpenRouter spend.
+  used for, and see this month's OpenRouter spend. Models are picked from a
+  searchable list with prices, newest first.
 - `pnpm ship` builds the checkout and deploys it to the local systemd service, with
   a backup and automatic rollback.
 
@@ -41,8 +42,9 @@ changed after that point.
   Songs keep their original titles, and cleanup pauses for five minutes.
 - Signing out behind Cloudflare Access now ends the whole session instead of
   signing straight back in.
-- The default OpenRouter model is now `anthropic/claude-haiku-5.5`; OpenRouter no
-  longer lists the previous default.
+- The default OpenRouter model is now the newest DeepSeek Flash
+  (`~deepseek/deepseek-flash-latest`); OpenRouter no longer lists the previous
+  default.
 - Tapped buttons no longer stay highlighted on phones: hover styles now apply
   only on devices that can hover (a PostCSS step in `apps/web/vite.config.ts`
   gates every `:hover` rule, component styles included).

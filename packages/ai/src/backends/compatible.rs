@@ -1,12 +1,13 @@
 //! Any server speaking the OpenAI chat completions API.
 //!
 //! Separate from the OpenRouter backend because its client library only accepts
-//! OpenRouter-style keys, which rules out keyless servers and other providers.
+//! OpenRouter-style keys, which rules out keyless servers and other providers,
+//! and cannot turn reasoning off.
 
 use std::time::Duration;
 
 use async_trait::async_trait;
-use reqwest::{StatusCode, Url};
+use reqwest::{Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use shared::{errors::Error, http::HttpClientBuilder, types::SoundomeResult};
@@ -18,6 +19,7 @@ pub struct CompatibleAI {
     endpoint: Url,
     api_key: Option<String>,
     model: String,
+    openrouter: bool,
 }
 
 impl CompatibleAI {
@@ -31,6 +33,26 @@ impl CompatibleAI {
                 .map_err(|e| Error::Config(e.to_string()))?,
             api_key,
             model,
+            openrouter: false,
+        })
+    }
+
+    /// Send OpenRouter's own request options along.
+    pub fn with_openrouter_options(mut self) -> Self {
+        self.openrouter = true;
+        self
+    }
+
+    async fn send(&self, body: &Value) -> SoundomeResult<Response> {
+        let mut request = HttpClientBuilder::get_reqwest_client()?
+            .post(self.endpoint.clone())
+            .timeout(Self::TIMEOUT)
+            .json(body);
+        if let Some(key) = &self.api_key {
+            request = request.bearer_auth(key);
+        }
+        request.send().await.map_err(|e| {
+            Error::Network(format!("The AI server didn't respond: {}", e.without_url()))
         })
     }
 
@@ -46,16 +68,22 @@ impl CompatibleAI {
             });
         }
 
-        let mut request = HttpClientBuilder::get_reqwest_client()?
-            .post(self.endpoint.clone())
-            .timeout(Self::TIMEOUT)
-            .json(&body);
-        if let Some(key) = &self.api_key {
-            request = request.bearer_auth(key);
+        let mut response = None;
+        if self.openrouter {
+            // Only use hosts that honor the answer schema.
+            body["provider"] = json!({ "require_parameters": true });
+            // Tidying a title needs no reasoning, which many models do by default.
+            let mut quick = body.clone();
+            quick["reasoning"] = json!({ "effort": "none" });
+            // Some models insist on reasoning (400), others have no such option,
+            // leaving no host that supports it (404).
+            response = Some(self.send(&quick).await?)
+                .filter(|r| !matches!(r.status(), StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND));
         }
-        let response = request.send().await.map_err(|e| {
-            Error::Network(format!("The AI server didn't respond: {}", e.without_url()))
-        })?;
+        let response = match response {
+            Some(response) => response,
+            None => self.send(&body).await?,
+        };
 
         let status = response.status();
         if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
@@ -93,5 +121,65 @@ impl AIBackend for CompatibleAI {
             .complete(&request.prompt, Some(&request.schema))
             .await?;
         request.parse(serde_json::from_str(&answer).map_err(Error::Json)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    use super::*;
+
+    /// Models that insist on reasoning reject the request that turns it off.
+    #[tokio::test]
+    async fn retries_with_reasoning_when_it_cannot_be_turned_off() {
+        // The HTTP client reads its proxy settings from here.
+        let _ = config::Config::init();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = thread::spawn(move || {
+            [
+                ("400 Bad Request", r#"{"error":{"message":"mandatory"}}"#),
+                ("200 OK", r#"{"choices":[{"message":{"content":"hi"}}]}"#),
+            ]
+            .map(|(status, answer)| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim().to_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .unwrap();
+                serde_json::from_slice::<Value>(&body).unwrap()["reasoning"].clone()
+            })
+        });
+
+        let backend = CompatibleAI::new(&base, None, "m".to_string())
+            .unwrap()
+            .with_openrouter_options();
+        assert_eq!(backend.generate("hello").await.unwrap(), "hi");
+        assert_eq!(
+            server.join().unwrap(),
+            [json!({ "effort": "none" }), Value::Null]
+        );
     }
 }

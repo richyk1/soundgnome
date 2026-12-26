@@ -95,6 +95,7 @@ ollama pull qwen2.5:7b
 
 | Model | Notes |
 |---|---|
+| `~deepseek/deepseek-flash-latest` | Default. Always the newest DeepSeek Flash, very cheap |
 | `openai/gpt-4o-mini` | Excellent quality, fast, very cheap |
 | `mistralai/mistral-7b-instruct` | Good quality, cheapest option |
 | `anthropic/claude-3-haiku` | High quality, low cost |
@@ -106,7 +107,7 @@ provider_order = ["openrouter"]
 
 [ai.openrouter]
 api_key = "sk-or-..."
-model = "openai/gpt-4o-mini"
+model = "~deepseek/deepseek-flash-latest"
 timeout = 30
 ```
 
@@ -130,7 +131,7 @@ model = "qwen2.5:7b"
 
 [ai.openrouter]
 api_key = "sk-or-..."
-model = "openai/gpt-4o-mini"
+model = "~deepseek/deepseek-flash-latest"
 ```
 
 ## How it works in practice

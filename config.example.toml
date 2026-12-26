@@ -194,10 +194,10 @@ provider_order = ["openrouter"]
 # ENV: SOUNDOME__AI__OPENROUTER__API_KEY
 # api_key = "your_openrouter_api_key"
 
-# Model identifier to use for completions, e.g. "openai/gpt-4o-mini".
+# Model identifier to use for completions, e.g. "~deepseek/deepseek-flash-latest".
 # Omit to use the application default.
 # ENV: SOUNDOME__AI__OPENROUTER__MODEL
-# model = "openai/gpt-4o-mini"
+# model = "~deepseek/deepseek-flash-latest"
 
 # Preferred inference provider within OpenRouter, e.g. "openai".
 # Omit to let OpenRouter choose.

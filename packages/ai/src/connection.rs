@@ -18,6 +18,10 @@ use crate::{
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ModelInfo {
     pub id: String,
+    /// Display name, when it differs from the id.
+    pub name: Option<String>,
+    /// When the provider added it, in Unix seconds.
+    pub created: Option<i64>,
     /// US dollars per million input tokens, when the provider publishes it.
     pub input_price: Option<f64>,
     pub output_price: Option<f64>,
@@ -139,7 +143,7 @@ pub async fn test(settings: &AiSettings) -> SoundomeResult<()> {
     }
 }
 
-/// Models the connection offers, limited to those that can return the
+/// Models the connection offers, newest first, limited to those that can return the
 /// structured answers cleanup needs where the provider says so.
 pub async fn models(settings: &AiSettings) -> SoundomeResult<Vec<ModelInfo>> {
     #[derive(Deserialize)]
@@ -149,6 +153,8 @@ pub async fn models(settings: &AiSettings) -> SoundomeResult<Vec<ModelInfo>> {
     #[derive(Deserialize)]
     struct Model {
         id: String,
+        name: Option<String>,
+        created: Option<i64>,
         #[serde(default)]
         supported_parameters: Vec<String>,
         pricing: Option<Pricing>,
@@ -176,6 +182,8 @@ pub async fn models(settings: &AiSettings) -> SoundomeResult<Vec<ModelInfo>> {
             .into_iter()
             .map(|m| ModelInfo {
                 id: m.name,
+                name: None,
+                created: None,
                 input_price: None,
                 output_price: None,
             })
@@ -183,7 +191,9 @@ pub async fn models(settings: &AiSettings) -> SoundomeResult<Vec<ModelInfo>> {
     } else {
         let official = settings.provider == Provider::OpenRouter;
         let per_million = |price: Option<&String>| -> Option<f64> {
-            price?.parse::<f64>().ok().map(|p| p * 1_000_000.0)
+            // Routers, whose price depends on the model they pick, report -1.
+            let price = price?.parse::<f64>().ok().filter(|p| *p >= 0.0)?;
+            Some(price * 1_000_000.0)
         };
         get_json::<List>(settings, "models")
             .await?
@@ -198,11 +208,13 @@ pub async fn models(settings: &AiSettings) -> SoundomeResult<Vec<ModelInfo>> {
             .map(|m| ModelInfo {
                 input_price: per_million(m.pricing.as_ref().and_then(|p| p.prompt.as_ref())),
                 output_price: per_million(m.pricing.as_ref().and_then(|p| p.completion.as_ref())),
+                name: m.name.filter(|name| *name != m.id),
+                created: m.created,
                 id: m.id,
             })
             .collect()
     };
-    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.id.cmp(&b.id)));
     Ok(models)
 }
 
