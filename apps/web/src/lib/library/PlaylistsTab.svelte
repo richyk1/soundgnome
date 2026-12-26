@@ -89,7 +89,7 @@
   {#if lib.drillPlaylistTracksLoading}
     <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading tracks…</p>
   {:else if lib.drillPlaylistTracksError}
-    <LoadError what="tracks" onRetry={() => lib.ensureTabLoaded()} />
+    <LoadError what="tracks" onRetry={() => lib.drillPlaylistId != null && lib.loadDrillPlaylistTracks(lib.drillPlaylistId)} />
   {:else}
     {@const playlist = lib.drillPlaylist}
     {#if playlist}

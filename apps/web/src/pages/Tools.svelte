@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount } from 'svelte';
+  import { currentSection, replaceSection } from '../lib/place';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import BackfillPanel from '../lib/BackfillPanel.svelte';
@@ -29,13 +30,12 @@
     { id: 'missing', label: 'Missing files' },
   ];
 
-  let {
-    initialTab = 'sync',
-  }: {
-    initialTab?: Tab;
-  } = $props();
+  let activeTab = $state(currentSection(TABS.map((tab) => tab.id)));
 
-  let activeTab = $state<Tab>(untrack(() => initialTab));
+  function openTab(tab: Tab) {
+    activeTab = tab;
+    replaceSection(tab);
+  }
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^custom error:\s*/i, '');
 
@@ -485,7 +485,7 @@
         role="tab"
         aria-selected={activeTab === tab.id}
         aria-controls="tools-panel"
-        onclick={() => (activeTab = tab.id)}
+        onclick={() => openTab(tab.id)}
       >{tab.label}</button>
     {/each}
   </div>

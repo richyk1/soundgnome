@@ -31,13 +31,6 @@
     lib.ensureTabLoaded();
   });
 
-  // Browser back / forward
-  $effect(() => {
-    function onPopState() { runNavigation(() => lib.applyHash()); }
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  });
-
   // Keyboard shortcuts
   $effect(() => {
     function onKeydown(e: KeyboardEvent) {

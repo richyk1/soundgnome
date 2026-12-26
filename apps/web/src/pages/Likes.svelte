@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, getContext, setContext } from 'svelte';
+  import { currentSection, replaceSection } from '../lib/place';
   import { lib, LIBRARY_PLAYER, createLibraryPlayer } from '../lib/library/store.svelte';
   import { entityCache } from '../lib/library/entityCache.svelte';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
@@ -12,7 +13,7 @@
   import type { LibraryTrackDto } from '../lib/types';
 
   // ── Tabs & server-paginated rated tracks ──────────────────────────────────
-  let tab: 'liked' | 'disliked' = $state('liked');
+  let tab: 'liked' | 'disliked' = $state(currentSection(['liked', 'disliked']));
   let search = $state('');
   let deleting = $state(false);
 
@@ -90,6 +91,7 @@
     if (tab === next) return;
     void runNavigation(() => {
       tab = next;
+      replaceSection(next);
       trackIds = [];
       void loadPage(true);
     });

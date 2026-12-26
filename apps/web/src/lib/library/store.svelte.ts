@@ -1,3 +1,4 @@
+import { placeParts } from '../place';
 import {
   getLibraryCounts,
   getTracksPage, updateTrack, cleanTrackWithAI, deleteTrack, setTrackRating,
@@ -132,8 +133,7 @@ function mapTrackFilterToApi(f: TrackFilter): 'ok' | 'pending' | 'lossless' | 'l
 
 function createLibraryStore() {
   const _initHash = (() => {
-    const raw = location.hash.replace('#', '');
-    const p = raw.split('/');
+    const p = placeParts();
     const t = (['artists', 'albums', 'tracks', 'playlists'] as const).find(x => x === p[0]) ?? 'albums';
     const aid = t === 'artists' && p[1] ? (parseInt(p[1]) || null) : null;
     const bid =
@@ -681,15 +681,21 @@ function createLibraryStore() {
     }
   }
 
+  // Which playlist the tracks belong to. An empty list can be a loaded one.
+  let drillPlaylistTracksOf: number | null = null;
+
   async function loadDrillPlaylistTracks(id: number) {
+    if (drillPlaylistTracksOf !== id) drillPlaylistTracks = [];
+    drillPlaylistTracksOf = id;
     drillPlaylistTracksLoading = true;
     drillPlaylistTracksError = null;
     try {
-      drillPlaylistTracks = await getPlaylistTracks(id);
+      const tracks = await getPlaylistTracks(id);
+      if (drillPlaylistTracksOf === id) drillPlaylistTracks = tracks;
     } catch (e) {
-      drillPlaylistTracksError = e instanceof Error ? e.message : String(e);
+      if (drillPlaylistTracksOf === id) drillPlaylistTracksError = e instanceof Error ? e.message : String(e);
     } finally {
-      drillPlaylistTracksLoading = false;
+      if (drillPlaylistTracksOf === id) drillPlaylistTracksLoading = false;
     }
   }
 
@@ -765,7 +771,7 @@ function createLibraryStore() {
     } else {
       if (!playlistsLoaded) void loadPlaylists({ reset: true });
       else if (now - playlistsFetchedAt > STALE_MS) void loadPlaylists({ reset: true, background: true });
-      if (drillPlaylistId != null && drillPlaylistTracks.length === 0 && !drillPlaylistTracksLoading) {
+      if (drillPlaylistId != null && drillPlaylistTracksOf !== drillPlaylistId) {
         void loadDrillPlaylistTracks(drillPlaylistId);
       }
     }
@@ -866,6 +872,11 @@ function createLibraryStore() {
     ensureTabLoaded(t);
   }
 
+  /** Come back from another page to where the library was left. */
+  function reopen() {
+    navigate(tab, drillArtistId ?? undefined, drillAlbumId ?? undefined, drillPlaylistId ?? undefined);
+  }
+
   function switchTab(t: Tab) { navigate(t); clearArtistSelection(); clearAlbumSelection(); }
   function clearDrill() { navigate(tab); }
 
@@ -882,9 +893,8 @@ function createLibraryStore() {
   function backToRoot() { navigate(tab); }
   function drillIntoPlaylist(p: LibraryPlaylistDto) {
     entityCache.upsertPlaylist(p);
-    drillPlaylistTracks = [];
+    drillPlaylistTracksOf = null;
     navigate('playlists', undefined, undefined, p.id);
-    void loadDrillPlaylistTracks(p.id);
   }
 
   // ── Search / Sort / Filter setters (trigger server queries cleanly) ────────
@@ -1433,7 +1443,7 @@ function createLibraryStore() {
     get refreshing() { return refreshing; },
     get lastRefreshed() { return lastRefreshed; },
 
-    navigate, applyHash, switchTab, clearDrill, handleRefresh, loadAll,
+    navigate, applyHash, reopen, loadDrillPlaylistTracks, switchTab, clearDrill, handleRefresh, loadAll,
     ensureTabLoaded, invalidateAll, loadCounts,
     drillIntoArtist, drillIntoAlbum, backToArtist, backToRoot,
     drillIntoPlaylist, reloadPlaylistTracks,

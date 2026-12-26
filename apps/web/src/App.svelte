@@ -26,6 +26,7 @@
   import { returningFromOpenRouter } from './lib/ai';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
+  import { currentPage, pushPage, type Page } from './lib/place';
   import { duration, roll } from './lib/motion';
   import { flip } from 'svelte/animate';
   import { fly } from 'svelte/transition';
@@ -35,11 +36,9 @@
     type PlayerTrack,
     type PlayerHandle,
   } from './lib/player';
-  type Page = 'download' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search' | 'data-quality' | 'ai';
   type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
 
-  let page: Page = $state(returningFromOpenRouter() ? 'ai' : 'library');
-  let qualitySection: 'review' | 'cleanup' = $state('review');
+  let page: Page = $state(returningFromOpenRouter() ? 'ai' : currentPage());
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
   let themeOpen = $state(false);
@@ -96,6 +95,7 @@
   }
 
   onMount(() => {
+    if (page === 'ai') pushPage('ai');
     const stopViewport = observeViewport();
     const stopTheme = observeTheme();
     const stopHaptics = installHaptics();
@@ -123,19 +123,31 @@
     }
     document.addEventListener('keydown', onKeydown);
 
+    function onPopState() {
+      void runNavigation(() => {
+        page = currentPage();
+        if (page === 'library') lib.applyHash();
+      });
+    }
+    window.addEventListener('popstate', onPopState);
+
     return () => {
       stopViewport();
       stopTheme();
       stopHaptics();
       clearInterval(interval);
       document.removeEventListener('keydown', onKeydown);
+      window.removeEventListener('popstate', onPopState);
       document.documentElement.removeAttribute('data-player-loaded');
     };
   });
 
-  function navigate(to: Page, section: 'review' | 'cleanup' = 'review') {
+  function navigate(to: Page, section?: string) {
     void runNavigation(() => {
-      qualitySection = section;
+      if (to !== page) {
+        if (to === 'library') lib.reopen();
+        else pushPage(to, section);
+      }
       page = to;
       contentPanel?.scrollTo({ top: 0 });
     });
@@ -318,7 +330,7 @@
     {:else if page === 'search'}
       <Search />
     {:else if page === 'data-quality'}
-      <DataQuality initialSection={qualitySection} onReviewed={() => void lib.loadCounts(true)} onOpenInLibrary={openInLibrary} />
+      <DataQuality onReviewed={() => void lib.loadCounts(true)} onOpenInLibrary={openInLibrary} />
     {:else if page === 'ai'}
       <Ai onNavigateLog={() => navigate('data-quality', 'cleanup')} />
     {:else}

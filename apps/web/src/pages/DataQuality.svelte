@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { currentSection, replaceSection } from '../lib/place';
   import { slideIndicator } from '../lib/motion';
   import CleanupSection from '../lib/quality/CleanupSection.svelte';
   import DuplicatesSection from '../lib/quality/DuplicatesSection.svelte';
@@ -14,27 +15,24 @@
   ];
 
   let {
-    initialSection = 'review',
     onReviewed,
     onOpenInLibrary,
   }: {
-    initialSection?: 'review' | 'cleanup';
     /** A track was added to the library or removed. */
     onReviewed?: () => void;
     onOpenInLibrary?: (tab: 'artists' | 'albums', id: number) => void;
   } = $props();
 
-  // The page is remounted on each visit, so reading the prop once is intended.
-  // svelte-ignore state_referenced_locally
-  let section: Section = $state(initialSection);
+  const landed = currentSection(sections.map((tab) => tab.value));
+  let section: Section = $state(landed);
 
   // Sections load on first visit (the duplicate scan alone takes seconds), then
   // stay mounted, so a scan or a half-reviewed list survives a tab switch.
-  // svelte-ignore state_referenced_locally
-  let opened: Section[] = $state([initialSection]);
+  let opened: Section[] = $state([landed]);
 
   function open(next: Section) {
     section = next;
+    replaceSection(next);
     if (!opened.includes(next)) opened.push(next);
   }
 </script>

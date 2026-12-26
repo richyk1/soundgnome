@@ -44,6 +44,7 @@ changed after that point.
 - Many certain matches in Review can be added at once, after looking through the
   list and unticking any. Titles with words the match doesn't explain, such as an
   edit or a mashup, are left out.
+- Every page and tab has its own address, so a refresh stays where you are, and opening the app continues where you left off.
 - Fixed: a crash in one task no longer stops every task after it.
 - Fixed: approving a match renamed the album for every other track on it.
 - Fixed: stopping a playlist sync had no effect while it went through tracks
