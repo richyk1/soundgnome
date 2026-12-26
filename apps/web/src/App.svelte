@@ -428,13 +428,13 @@
     width: 100%;
     height: var(--app-height, 100dvh);
     display: grid;
-    grid-template-columns: 244px minmax(0, 1fr);
+    --sidebar-width: 244px;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     grid-template-areas:
       'side main'
       'dock dock';
     padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-    background: var(--bg);
     overflow: hidden;
   }
 
@@ -576,7 +576,6 @@
     overflow-y: auto;
     overscroll-behavior-y: contain;
     scroll-padding-block: var(--space-page);
-    background: var(--bg);
   }
   /* Named only while a route change runs (navigation-motion adds .page-nav).
      A permanent name would make the Now Playing morph toggle it, which rebuilds
@@ -586,7 +585,6 @@
   /* ── Dock: player bar on desktop; player + tabs on phones ───────────── */
   .footer-dock {
     grid-area: dock;
-    background: var(--bg);
   }
   .footer-dock.loaded { border-top: 1px solid var(--border); }
   /* Rises into place with the first song, and takes no room before that. */
@@ -723,6 +721,7 @@
   /* ── Phones ──────────────────────────────────────────────────────────── */
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .app-shell {
+      --sidebar-width: 0px;
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr);
       grid-template-areas: 'main';

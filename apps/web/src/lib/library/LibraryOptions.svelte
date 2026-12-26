@@ -31,7 +31,7 @@
   });
 </script>
 
-<div class="collection-toolbar">
+<div class="collection-toolbar on-ground">
   <div class="search-slot">
     {@render search()}
     <!-- Shown while the field is empty; the same key works on every library tab. -->
@@ -58,7 +58,8 @@
     min-width: 0;
     margin-bottom: 8px;
     padding: 4px 0 12px;
-    background: var(--bg);
+    --ground-x: calc(var(--sidebar-width) + var(--safe-left) + var(--space-page));
+    --ground-y: calc(var(--safe-top) + var(--library-header-height, 0px));
     box-shadow: 0 1px 0 var(--border);
   }
 

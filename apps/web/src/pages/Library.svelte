@@ -85,7 +85,7 @@
 
 <div class="library-page" style:--library-header-height={`${libraryHeaderHeight}px`}>
   <!-- Title row and section tabs stay pinned while the collection scrolls. -->
-  <div class="lib-top" bind:clientHeight={libraryHeaderHeight}>
+  <div class="lib-top on-ground" bind:clientHeight={libraryHeaderHeight}>
   <header class="page-header">
     <div class="header-titles">
       {#if back}
@@ -145,7 +145,8 @@
     z-index: 20;
     margin: calc(-1 * var(--space-page)) calc(-1 * var(--space-page)) 0;
     padding: var(--space-page) var(--space-page) 12px;
-    background: var(--bg);
+    --ground-x: calc(var(--sidebar-width) + var(--safe-left));
+    --ground-y: var(--safe-top);
   }
   .page-header {
     display: flex;

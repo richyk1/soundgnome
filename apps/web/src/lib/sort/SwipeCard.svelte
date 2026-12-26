@@ -129,7 +129,7 @@
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-panel);
-    background: var(--bg);
+    background: linear-gradient(color-mix(in srgb, var(--accent) 9%, var(--bg)), var(--bg) 85%);
     touch-action: pan-y;
     user-select: none;
     -webkit-user-select: none;

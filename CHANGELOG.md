@@ -39,6 +39,8 @@ changed after that point.
 - Covers are saved in files at the best quality their site has, such as the original
   upload on SoundCloud. **Embed artwork** in Tools also replaces smaller ones. A cover
   its site has taken down is shown from the file.
+- A faint glow in the background of every theme, and in **Data quality** the colors of the
+  current cover behind the cards.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

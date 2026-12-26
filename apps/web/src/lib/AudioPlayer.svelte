@@ -1777,7 +1777,8 @@
     z-index: 300;
     flex-direction: column;
     align-items: center;
-    background: var(--bg);
+    background: var(--ground);
+    background-color: var(--bg);
     padding: calc(var(--safe-top) + 4px) calc(var(--space-page) + var(--safe-right)) calc(var(--safe-bottom) + 24px) calc(var(--space-page) + var(--safe-left));
     /* Everything fits one screen; only the opened EQ (non-iOS) may need to scroll. */
     overflow: hidden;

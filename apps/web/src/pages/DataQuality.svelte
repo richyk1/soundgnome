@@ -5,11 +5,13 @@
   import TrackCard from '../lib/TrackCard.svelte';
   import { approveValidation, rejectValidation } from '../lib/api';
   import { haptic } from '../lib/haptics';
-  import { roll } from '../lib/motion';
+  import { fade } from 'svelte/transition';
+  import { artwork } from '../lib/artwork';
+  import { duration, roll } from '../lib/motion';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import CardFace from '../lib/sort/CardFace.svelte';
   import SwipeCard from '../lib/sort/SwipeCard.svelte';
-  import { deck, nameOf, ROUND, type Answer, type Card, type Done, type Tally } from '../lib/sort/deck.svelte';
+  import { deck, nameOf, ROUND, type Answer, type Card, type Tally } from '../lib/sort/deck.svelte';
   import { heard, toPlayer } from '../lib/sort/listen';
 
   let { onReviewed }: {
@@ -24,6 +26,9 @@
 
   const top = $derived(deck.cards[0] as Card | undefined);
   const editable = $derived(top && 'track' in top ? top.track : null);
+  const usable = (src: string | null) => (src && /^(https?:\/\/|\/)/.test(src) ? src : null);
+  /** The colours of the cover on top, behind the stack. */
+  const light = $derived(usable(top ? artOf(top).src : null));
   const n = (count: number) => count.toLocaleString();
 
   /** The question, and what each side of it does. */
@@ -110,12 +115,11 @@
     if (!event.repeat) run();
   }
 
-  function artOf({ card }: Done): { src: string | null; seed: string } {
+  function artOf(card: Card): { src: string | null; seed: string } {
     if (card.kind === 'pair') return { src: deck.about.get(`${card.type}:${card.keep}`)?.art ?? null, seed: `${card.type}:${card.keep}` };
     if ('track' in card) return { src: (card.kind === 'match' ? card.candidate.cover : null) ?? card.track.cover, seed: `track:${card.track.id}` };
     return { src: null, seed: card.key };
   }
-  const usable = (src: string | null) => (src && /^(https?:\/\/|\/)/.test(src) ? src : null);
 </script>
 
 <svelte:document onkeydowncapture={keydown} />
@@ -136,7 +140,7 @@
       <p class="sub">{result}</p>
       <ul class="wall">
         {#each deck.done as entry, i (entry.card.key)}
-          {@const art = artOf(entry)}
+          {@const art = artOf(entry.card)}
           <li class:out={entry.answer === 'later' || entry.tally === 'removed'} style:--i={i} title={`${nameOf(entry.card)}: ${entry.tally}`}>
             <PixelCover src={usable(art.src)} seed={art.seed} alt={`${nameOf(entry.card)}: ${entry.tally}`} />
           </li>
@@ -175,6 +179,9 @@
       </div>
 
       <div class="stack">
+        {#key light}
+          {#if light}<img class="light" src={artwork(light, 'small')} alt="" aria-hidden="true" transition:fade={{ duration: duration(500) }} onerror={(e) => ((e.currentTarget as HTMLElement).hidden = true)} />{/if}
+        {/key}
         {#if !top}
           <div class="blank" role="status" aria-label="Loading"><span class="sk blank-art"></span><span class="sk blank-a"></span><span class="sk blank-b"></span></div>
         {/if}
@@ -225,7 +232,9 @@
 
 <style>
   /* The stack takes the height that is left, so the buttons stay in one place. */
-  .page { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; padding: var(--space-page); }
+  .page { isolation: isolate; box-sizing: border-box; display: flex; flex-direction: column; width: 100%; padding: var(--space-page);
+    /* Centred on the window, like the player under it, as far as the space allows. */
+    padding-right: clamp(var(--space-page), 100% - 420px - var(--space-page), var(--sidebar-width) + var(--space-page)); }
   .page.playing { flex: 1 0 auto; height: 0; min-height: 500px; }
   header, .game, .end, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
   .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -236,12 +245,13 @@
   .failed { margin-bottom: 12px; font-size: 13px; line-height: 1.45; color: var(--error); }
 
   .round { display: flex; gap: 3px; margin-bottom: 16px; }
-  .round span { flex: 1; height: 4px; border-radius: 1px; background: var(--surface-2); transition: background-color var(--motion-normal) var(--ease-out); }
+  .round span { flex: 1; height: 4px; border-radius: 1px; background: var(--border-strong); transition: background-color var(--motion-normal) var(--ease-out); }
   .round .on { background: var(--accent); }
   .round .later { background: var(--border-heavy); }
 
   /* Room below for the edges of the cards underneath. */
-  .stack { flex: 1; min-height: 0; max-height: 600px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin-bottom: 36px; }
+  .stack { position: relative; flex: 1; min-height: 0; max-height: 600px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin-bottom: 36px; }
+  .light { position: absolute; z-index: -1; inset: -4% -14%; width: 128%; height: 108%; object-fit: cover; border-radius: 50%; filter: blur(64px) saturate(1.4); opacity: var(--ambient); pointer-events: none; }
   .blank { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-panel); }
   .blank-art { flex: 1; width: 100%; border-radius: 0; }
   .blank-a { width: 50%; height: 18px; margin: 4px 20px 0; }
