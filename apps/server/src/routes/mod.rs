@@ -18,6 +18,7 @@ pub mod sync_schedules;
 pub mod sync_settings;
 pub mod tasks;
 pub mod validations;
+pub mod youtube_music;
 
 /* resources */
 pub mod albums;

@@ -46,13 +46,15 @@
   });
 
   // Own ones first, then what was saved from others, as the platforms list them.
-  const parts = (g: PlaylistGroupDto): { label: string; list: PlaylistChoiceDto[] }[] =>
-    g.account === 'links_only'
-      ? [{ label: '', list: g.playlists }]
-      : [
-          { label: 'Yours', list: g.playlists.filter((p) => p.own) },
-          { label: 'Saved', list: g.playlists.filter((p) => !p.own) },
-        ].filter((p) => p.list.length > 0);
+  // YouTube Music doesn't tell the two apart, so there only links are separate.
+  function parts(g: PlaylistGroupDto): { label: string; list: PlaylistChoiceDto[] }[] {
+    if (g.account !== 'listed') return [{ label: '', list: g.playlists }];
+    const mixed = g.platform.toLowerCase() === 'youtubemusic';
+    return [
+      { label: mixed ? '' : 'Yours', list: g.playlists.filter((p) => p.own) },
+      { label: mixed ? 'Added by link' : 'Saved', list: g.playlists.filter((p) => !p.own) },
+    ].filter((p) => p.list.length > 0);
+  }
 </script>
 
 <div class="choices" bind:this={root}>

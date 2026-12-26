@@ -40,6 +40,7 @@ changed after that point.
 - **Playlists** lists every playlist of the connected Spotify and SoundCloud
   accounts by platform, private ones included. Nothing syncs until its switch is
   on; each shows how its sync stands, with details, **Sync now** and **Stop**.
+  YouTube Music can be connected too, with a login copied from the browser.
 - Many certain matches in Review can be added at once, after looking through the
   list and unticking any. Titles with words the match doesn't explain, such as an
   edit or a mashup, are left out.

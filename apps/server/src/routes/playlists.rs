@@ -305,7 +305,8 @@ pub async fn get_account_playlists(
     let refresh = refresh.unwrap_or(false);
     let has_spotify = downloader::spotify::auth::is_connected();
     let has_soundcloud = fetcher::soundcloud::auth::stored_token().is_some();
-    let (spotify, soundcloud) = rocket::tokio::join!(
+    let has_youtube_music = fetcher::youtube_music::auth::is_connected();
+    let (spotify, soundcloud, youtube_music) = rocket::tokio::join!(
         async {
             match has_spotify {
                 true => Some(accounts.spotify(refresh).await),
@@ -315,6 +316,12 @@ pub async fn get_account_playlists(
         async {
             match has_soundcloud {
                 true => Some(accounts.soundcloud(refresh).await),
+                false => None,
+            }
+        },
+        async {
+            match has_youtube_music {
+                true => Some(accounts.youtube_music(refresh).await),
                 false => None,
             }
         }
@@ -341,6 +348,14 @@ pub async fn get_account_playlists(
                 "SoundCloud Likes",
             ),
         ),
+        (
+            Platform::YoutubeMusic,
+            youtube_music,
+            likes(
+                fetcher::youtube_music::YoutubeMusic::LIKED_URL,
+                "Liked Music",
+            ),
+        ),
     ];
 
     let services = Arc::clone(services);
@@ -355,9 +370,12 @@ pub async fn get_account_playlists(
                 Some(Some(_)) => AccountState::Listed,
             };
             let connected = playlists.is_some();
+            let mut playlists = playlists.flatten().unwrap_or_default();
+            // YouTube Music lists its likes among the playlists.
+            playlists.retain(|p| p.url != likes.url);
             let from_account = connected.then_some(likes).into_iter();
             let mut choices: Vec<PlaylistChoiceDto> = from_account
-                .chain(playlists.flatten().unwrap_or_default())
+                .chain(playlists)
                 .map(|p| {
                     let found = library
                         .iter()

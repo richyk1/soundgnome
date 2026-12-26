@@ -1,3 +1,4 @@
+pub mod auth;
 mod mappers;
 
 use async_trait::async_trait;
@@ -7,12 +8,12 @@ use futures::future::join_all;
 use mappers::convert_track;
 use rustypipe::{
     client::RustyPipe,
-    model::{MusicArtist, TrackItem},
+    model::{MusicArtist, MusicPlaylist, TrackItem},
 };
 use shared::{
     errors::Error,
     http::HttpClientBuilder,
-    models::{Album, Artist, Platform, Playlist, PlaylistTrack, Track},
+    models::{AccountPlaylist, Album, Artist, Platform, Playlist, PlaylistTrack, Track},
     types::SoundomeResult,
 };
 use std::sync::Arc;
@@ -53,6 +54,61 @@ impl YoutubeMusic {
             }
         });
         join_all(futures).await
+    }
+
+    /// The connected account's Liked Music, which YouTube treats as a playlist.
+    pub const LIKED_URL: &'static str = "https://music.youtube.com/playlist?list=LM";
+
+    /// Playlists the connected account made or saved.
+    pub async fn list_account_playlists() -> SoundomeResult<Vec<AccountPlaylist>> {
+        /// "Episodes for later", which holds podcasts.
+        const EPISODES: &str = "SE";
+        let query = auth::query()
+            .ok_or_else(|| Error::Custom("YouTube Music is not connected".to_string()))?;
+        let failed = |e| Error::Network(format!("YouTube Music playlists: {e}"));
+        let mut saved = query.music_saved_playlists().await.map_err(failed)?;
+        saved.extend_limit(&query, 1000).await.map_err(failed)?;
+        Ok(saved
+            .items
+            .into_iter()
+            .filter(|p| !p.is_podcast && p.id != EPISODES)
+            .map(|p| AccountPlaylist {
+                url: format!("https://music.youtube.com/playlist?list={}", p.id),
+                name: p.name,
+                // YouTube lists made and saved ones together without telling which.
+                owner: match p.channel {
+                    Some(channel) => Some(channel.name),
+                    None => p.from_ytm.then(|| "YouTube Music".to_string()),
+                },
+                own: true,
+                track_count: p.track_count.map(|n| n as i32),
+                cover: p.thumbnail.last().map(|t| t.url.clone()),
+            })
+            .collect())
+    }
+
+    /// A playlist with all its tracks when `tracks` is set. Public ones are read
+    /// without the account; it is only used for those that need it.
+    async fn read_playlist(&self, id: &str, tracks: bool) -> SoundomeResult<MusicPlaylist> {
+        let anonymous = self.client.query();
+        let (query, mut playlist) = match anonymous.music_playlist(id).await {
+            Ok(playlist) => (anonymous, playlist),
+            Err(e) => {
+                let missing = || Error::NotFound(format!("Youtube Music playlist {id} ({e})"));
+                let query = auth::query().ok_or_else(missing)?;
+                let playlist = query.music_playlist(id).await.map_err(|_| missing())?;
+                (query, playlist)
+            }
+        };
+        if tracks {
+            // A page holds 100 tracks.
+            playlist
+                .tracks
+                .extend_limit(query, 10000)
+                .await
+                .map_err(|e| Error::Custom(format!("Failed to fetch all playlist tracks: {e}")))?;
+        }
+        Ok(playlist)
     }
 
     pub fn new() -> SoundomeResult<Self> {
@@ -189,12 +245,7 @@ impl Source for YoutubeMusic {
         let playlist_id = self
             .get_playlist_id_from_url(url)
             .ok_or(Error::InvalidUrl(url.to_string()))?;
-        let playlist = self
-            .client
-            .query()
-            .music_playlist(playlist_id)
-            .await
-            .map_err(|_| Error::NotFound("Youtube Music playlist".to_string()))?;
+        let playlist = self.read_playlist(&playlist_id, false).await?;
 
         let cover = playlist.thumbnail.first().map(|t| t.url.clone());
         let owner = playlist.channel.map(|channel| channel.name);
@@ -212,19 +263,7 @@ impl Source for YoutubeMusic {
         let playlist_id = self
             .get_playlist_id_from_url(_url)
             .ok_or(Error::InvalidUrl(_url.to_string()))?;
-        let mut playlist = self
-            .client
-            .query()
-            .music_playlist(playlist_id)
-            .await
-            .map_err(|_| Error::NotFound("Youtube Music playlist".to_string()))?;
-
-        // Fetch all tracks using extend_limit to avoid 100-track limit
-        playlist
-            .tracks
-            .extend_limit(self.client.query(), 10000)
-            .await
-            .map_err(|e| Error::Custom(format!("Failed to fetch all playlist tracks: {}", e)))?;
+        let playlist = self.read_playlist(&playlist_id, true).await?;
 
         tracing::info!(
             "Fetched {} tracks from YouTube Music playlist",

@@ -1066,6 +1066,30 @@ export async function disconnectSoundcloud(): Promise<SoundcloudStatusDto> {
 }
 
 // ================================================================================================
+// Providers: YouTube Music
+// ================================================================================================
+
+async function youtubeMusic(init?: RequestInit): Promise<boolean> {
+  const res = await fetch(`${BASE}/providers/youtube-music`, init);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(body.message ?? res.statusText);
+  }
+  return ((await res.json()) as { connected: boolean }).connected;
+}
+
+/** These resolve to whether an account is connected. */
+export const getYoutubeMusicStatus = () => youtubeMusic();
+export const disconnectYoutubeMusic = () => youtubeMusic({ method: 'DELETE' });
+/** `cookies`: a cookies.txt file, a request copied as cURL, or a Cookie header. */
+export const connectYoutubeMusic = (cookies: string) =>
+  youtubeMusic({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cookies }),
+  });
+
+// ================================================================================================
 // Providers: Spotify audio (librespot)
 // ================================================================================================
 

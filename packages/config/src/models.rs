@@ -37,6 +37,15 @@ impl Config {
             .join("soundcloud_cookies.txt")
     }
 
+    /// Where the YouTube Music login copied from a browser is stored. Kept beside
+    /// the other stored credentials.
+    pub fn youtube_music_session_path(&self) -> PathBuf {
+        Path::new(&self.database.url)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("youtube_music_session.json")
+    }
+
     /// The file to hand yt-dlp via `--cookies` for YouTube downloads, if any.
     ///
     /// Uses `downloader.youtube_cookies_file` when set, falling back to the

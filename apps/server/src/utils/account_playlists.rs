@@ -45,6 +45,7 @@ impl Account {
 pub struct AccountPlaylists {
     spotify: Account,
     soundcloud: Account,
+    youtube_music: Account,
 }
 
 impl AccountPlaylists {
@@ -52,6 +53,20 @@ impl AccountPlaylists {
         self.spotify
             .get(refresh, fetcher::spotify::webapi::list_account_playlists)
             .await
+    }
+
+    pub async fn youtube_music(&self, refresh: bool) -> Listed {
+        self.youtube_music
+            .get(
+                refresh,
+                fetcher::youtube_music::YoutubeMusic::list_account_playlists,
+            )
+            .await
+    }
+
+    /// The account was connected or disconnected.
+    pub async fn forget_youtube_music(&self) {
+        *self.youtube_music.0.lock().await = None;
     }
 
     pub async fn soundcloud(&self, refresh: bool) -> Listed {
