@@ -14,7 +14,7 @@ use std::path::Path;
 use lofty::config::WriteOptions;
 use lofty::file::TaggedFileExt;
 use lofty::ogg::{OggPictureStorage, VorbisComments};
-use lofty::picture::{MimeType, Picture, PictureType};
+use lofty::picture::{Picture, PictureType};
 use lofty::prelude::TagExt;
 use lofty::probe::Probe;
 use shared::{errors::Error, models::Track, types::SoundomeResult};
@@ -112,7 +112,7 @@ pub fn tag_file(
         comments.remove_picture_type(PictureType::CoverFront);
         let picture = Picture::new_unchecked(
             PictureType::CoverFront,
-            Some(MimeType::Jpeg),
+            crate::file::cover_mime(bytes),
             None,
             bytes.to_vec(),
         );

@@ -497,7 +497,7 @@
     <section class="tab-content">
       <BackfillPanel
         title="Embed artwork"
-        description="Saves each track's cover art inside its file, so it also shows in other players and offline. Missing covers are looked up online."
+        description="Saves each track's cover art inside its file, so it also shows in other players and offline. Missing covers are looked up online, and small ones are replaced by the best copy there is."
         taskType="EmbedArtworkBackfill"
         activeLabel="Embedding artwork"
         okLabel="embedded"

@@ -36,6 +36,9 @@ changed after that point.
 - What AI changed is listed on the **AI** page. Finding missing images and checking
   names online moved to **Tools**.
 - Fixed: blurry covers. Every picture is requested at the size it is shown, instead of the small preview a site hands out.
+- Covers are saved in files at the best quality their site has, such as the original
+  upload on SoundCloud. **Embed artwork** in Tools also replaces smaller ones. A cover
+  its site has taken down is shown from the file.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

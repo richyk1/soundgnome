@@ -72,6 +72,25 @@ pub fn read_cover_from_path(file_path: &Path) -> Option<(Vec<u8>, String)> {
     Some((pic.data().to_vec(), mime))
 }
 
+/// Width and height of a JPEG or PNG, the formats every player can show. `None`
+/// for anything else, such as an error page.
+pub fn cover_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    cover_mime(bytes)?;
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
+pub(crate) fn cover_mime(bytes: &[u8]) -> Option<lofty::picture::MimeType> {
+    match image::guess_format(bytes).ok()? {
+        image::ImageFormat::Jpeg => Some(lofty::picture::MimeType::Jpeg),
+        image::ImageFormat::Png => Some(lofty::picture::MimeType::Png),
+        _ => None,
+    }
+}
+
 /// Downscale raw image bytes to a small JPEG thumbnail no larger than `max_px`
 /// on its long edge, preserving aspect ratio. Serves fast list-sized covers
 /// instead of the multi-megabyte artwork embedded in downloads. Returns `None`
@@ -133,7 +152,7 @@ pub fn tag_file_with_track_and_cover(
     if let Some(bytes) = cover_bytes {
         let picture = lofty::picture::Picture::new_unchecked(
             lofty::picture::PictureType::CoverFront,
-            Some(lofty::picture::MimeType::Jpeg),
+            cover_mime(bytes),
             None,
             bytes.to_vec(),
         );

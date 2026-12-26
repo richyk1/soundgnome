@@ -179,62 +179,70 @@ pub struct DedupeReport {
     pub bytes_freed: u64,
 }
 
-/// Fetch cover-art bytes for a URL, preferring a higher-resolution variant of
-/// known image hosts and falling back to the original when the upgrade is not
-/// available. Runs the blocking request off the async runtime.
+/// The largest a cover may be: FLAC can't hold a picture over 16 MB.
+const MAX_COVER_BYTES: usize = 15 * 1024 * 1024;
+
+/// Fetch the best copy of a cover its host has: the uploaded original when it is
+/// available, else the largest size, else the URL itself. Runs the blocking
+/// requests off the async runtime.
 async fn fetch_cover_bytes(url: String) -> Option<Vec<u8>> {
-    for candidate in higher_res_cover_candidates(&url) {
-        let bytes = tokio::task::spawn_blocking(move || {
-            reqwest::blocking::get(&candidate)
-                .and_then(|r| r.error_for_status())
-                .and_then(|r| r.bytes().map(|b| b.to_vec()))
-                .ok()
-        })
-        .await
-        .ok()
-        .flatten();
-        if bytes.is_some() {
-            return bytes;
-        }
-    }
-    None
+    tokio::task::spawn_blocking(move || {
+        higher_res_cover_candidates(&url)
+            .into_iter()
+            .find_map(|candidate| {
+                let bytes = reqwest::blocking::get(&candidate)
+                    .and_then(|r| r.error_for_status())
+                    .and_then(|r| r.bytes())
+                    .ok()?;
+                (bytes.len() <= MAX_COVER_BYTES && tagger::file::cover_size(&bytes).is_some())
+                    .then(|| bytes.to_vec())
+            })
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
-/// Higher-resolution cover variants to try, in order, ending with the original.
+/// Versions of a cover to try, best first, ending with the URL itself.
 ///
-/// - SoundCloud artwork (`i1.sndcdn.com/artworks-...-large.jpg`) defaults to
-///   `-large` at only 100x100; the `-t<N>x<N>` tokens go far higher, so
-///   `t1080x1080` then `t500x500` are tried before the original.
+/// - SoundCloud artwork (`i1.sndcdn.com/artworks-...-large.jpg`) is only 100x100
+///   as `-large`. `-original` is the upload, up to 5000x5000, whose extension can
+///   differ from the preview's; `-t<N>x<N>` are resized copies.
 /// - YouTube thumbnails ship at fixed sizes; `hqdefault` is only 480x360.
 ///   `maxresdefault` (1280x720) exists for most music uploads but 404s on some,
-///   so `sddefault` (640x480) then the original follow it.
-/// - Google-hosted images (YouTube Music covers) encode size in a `=w<W>-h<H>`
-///   suffix that can be requested larger; Google clamps to the source
-///   resolution, so asking for 1200 is safe.
-/// - Spotify images encode size in the id prefix (`00001e02` = 300,
-///   `0000b273` = 640, its maximum); the 300 variant is rewritten to 640.
+///   so `sddefault` (640x480) then the URL itself follow it.
+/// - Google-hosted images (YouTube Music covers) encode their size in a suffix;
+///   `=s0` is the original.
+/// - Spotify images encode size in the id prefix (`00001e02` = 300, `0000b273` =
+///   640, `000082c1` = the original, up to 2000).
 fn higher_res_cover_candidates(url: &str) -> Vec<String> {
     let mut candidates = Vec::new();
 
     if url.contains("ytimg.com/vi/") || url.contains("img.youtube.com/vi/") {
         for name in ["maxresdefault", "sddefault", "hqdefault"] {
-            if let Some(upgraded) = replace_youtube_thumb_name(url, name) {
-                candidates.push(upgraded);
-            }
+            candidates.extend(replace_youtube_thumb_name(url, name));
         }
     } else if url.contains("googleusercontent.com") || url.contains("ggpht.com") {
-        if let Some(upgraded) = bump_google_image_size(url, 1200) {
-            candidates.push(upgraded);
-        }
+        let base = url.split_once('=').map_or(url, |(base, _)| base);
+        candidates.push(format!("{base}=s0"));
+        candidates.push(format!("{base}=w1200-h1200-l90-rj"));
     } else if url.contains("sndcdn.com/artworks-") {
-        for size in ["t1080x1080", "t500x500"] {
-            if let Some(upgraded) = replace_soundcloud_size(url, size) {
-                candidates.push(upgraded);
+        candidates.extend(replace_soundcloud_size(url, "original"));
+        for (from, to) in [(".jpg", ".png"), (".png", ".jpg")] {
+            if let Some(path) = url.strip_suffix(from) {
+                candidates.extend(replace_soundcloud_size(&format!("{path}{to}"), "original"));
             }
         }
-    } else if url.contains("scdn.co/image/") || url.contains("spotifycdn.com/image/") {
-        if url.contains("ab67616d00001e02") {
-            candidates.push(url.replace("ab67616d00001e02", "ab67616d0000b273"));
+        for size in ["t1080x1080", "t500x500"] {
+            candidates.extend(replace_soundcloud_size(url, size));
+        }
+    } else if let Some((_, id)) = url
+        .split_once("/image/ab67616d")
+        .filter(|_| url.contains("scdn.co/") || url.contains("spotifycdn.com/"))
+    {
+        if let Some(art) = id.get(8..) {
+            candidates.push(format!("https://i.scdn.co/image/ab67616d000082c1{art}"));
+            candidates.push(format!("https://i.scdn.co/image/ab67616d0000b273{art}"));
         }
     }
 
@@ -249,12 +257,6 @@ fn replace_youtube_thumb_name(url: &str, name: &str) -> Option<String> {
     let (prefix, rest) = url.split_once("/vi/")?;
     let (id, _file) = rest.split_once('/')?;
     Some(format!("{prefix}/vi/{id}/{name}.jpg"))
-}
-
-/// Replace or append the `=w<W>-h<H>` size suffix on a Google-hosted image URL.
-fn bump_google_image_size(url: &str, size: u32) -> Option<String> {
-    let base = url.split_once('=').map(|(b, _)| b).unwrap_or(url);
-    Some(format!("{base}=w{size}-h{size}-l90-rj"))
 }
 
 /// Rewrite the trailing `-<size>.<ext>` token on a SoundCloud artwork URL.
@@ -398,12 +400,22 @@ impl DownloadService {
                 continue;
             };
 
-            // If the file already carries embedded art (downloads embed it, and
-            // many local imports have it too), there is nothing to fetch or
-            // rewrite - just ensure `cover` points at something displayable. This
-            // keeps the backfill cheap and idempotent instead of re-encoding
-            // every file in the library on every run.
-            if tagger::file::read_cover_from_path(&path).is_some() {
+            // Art already in the file is only replaced by a larger copy of the cover.
+            // One that is this large already is left alone without asking its host.
+            let embedded = tagger::file::read_cover_from_path(&path)
+                .map(|(bytes, _)| tagger::file::cover_size(&bytes).map_or(0, |(w, h)| w.min(h)));
+            let done = match embedded {
+                None => false,
+                Some(size) => size >= 1400 || !url.starts_with("http"),
+            };
+            let larger = match embedded {
+                _ if done => None,
+                Some(size) => fetch_cover_bytes(url.clone()).await.filter(|bytes| {
+                    tagger::file::cover_size(bytes).is_some_and(|(w, h)| w.min(h) > size)
+                }),
+                None => fetch_cover_bytes(url.clone()).await,
+            };
+            if embedded.is_some() && larger.is_none() {
                 if track.cover.is_none() {
                     if let Some(id) = track.id {
                         track.cover = Some(url);
@@ -416,7 +428,7 @@ impl DownloadService {
                 continue;
             }
 
-            let Some(bytes) = fetch_cover_bytes(url.clone()).await else {
+            let Some(bytes) = larger else {
                 s.errors += 1;
                 continue;
             };

@@ -16,15 +16,17 @@
   }
 
   let { src = null, seed, alt = '', loading = 'lazy', size = 'small' }: Props = $props();
-  /** Addresses that didn't load for this `src`: first the right size, then the original. */
+  /** Addresses that didn't load for this `src`. In order: the right size, the address
+   *  itself, and for a track the copy saved in its file, which outlives the site's. */
   let failed = $state<{ src: string | null; count: number }>({ src: null, count: 0 });
-  const options = $derived(src ? [...new Set([artwork(src, size), src])] : []);
+  const saved = $derived(/^track:\d+$/.test(seed) ? artwork(`/api/tracks/${seed.slice(6)}/cover`, size) : null);
+  const options = $derived(src ? [...new Set([artwork(src, size), src, saved])].filter((o) => o !== null) : []);
   const art = $derived(options[failed.src === src ? failed.count : 0] ?? null);
   const fail = () => { failed = { src, count: (failed.src === src ? failed.count : 0) + 1 }; };
 </script>
 
 {#if art}
-  <img class="cover-art" src={art} {alt} {loading} decoding="async" use:loadFade onerror={fail} onload={(e) => { if (options.length > 1 && art !== src && isPlaceholder(e.currentTarget as HTMLImageElement)) fail(); }} />
+  <img class="cover-art" src={art} {alt} {loading} decoding="async" use:loadFade onerror={fail} onload={(e) => { if (art !== src && isPlaceholder(e.currentTarget as HTMLImageElement)) fail(); }} />
 {:else}
   <img class="cover-art pixel" src={pixelCover(seed, theme.current)} {alt} decoding="async" />
 {/if}
