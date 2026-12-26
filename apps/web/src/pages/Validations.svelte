@@ -1,15 +1,17 @@
+<!-- The Review tab of Data quality. -->
 <script lang="ts">
   import { getPendingValidations, approveValidation, rejectValidation } from '../lib/api';
   import TrackCard from '../lib/TrackCard.svelte';
   import type { PendingValidationDto, PatchValidationBody } from '../lib/types';
   import { flip } from 'svelte/animate';
   import { untrack } from 'svelte';
-  import { collapse, duration, roll, slideIndicator } from '../lib/motion';
+  import { collapse, duration, roll } from '../lib/motion';
 
   interface Props {
-    onDownloaded?: () => void;
+    /** A track was added to the library or removed. */
+    onReviewed?: () => void;
   }
-  let { onDownloaded }: Props = $props();
+  let { onReviewed }: Props = $props();
 
   type Tab = 'check' | 'no_match' | 'drm';
 
@@ -62,8 +64,8 @@
   const tabs: { id: Tab; label: string; hint: string }[] = [
     {
       id: 'check',
-      label: 'Needs review',
-      hint: 'Possible matches were found, but none is certain enough to apply on its own.',
+      label: 'Possible match',
+      hint: 'A match was found for these tracks, but not one certain enough to apply on its own.',
     },
     {
       id: 'no_match',
@@ -112,12 +114,12 @@
   // says why. The row leaves only after it reports it is done.
   async function handleApprove(id: number, patch: PatchValidationBody) {
     await approveValidation(id, patch);
-    onDownloaded?.();
+    onReviewed?.();
   }
 
   async function handleReject(id: number) {
     await rejectValidation(id);
-    onDownloaded?.();
+    onReviewed?.();
   }
 
   function handleResolved(id: number) {
@@ -127,11 +129,6 @@
 </script>
 
 <div class="validations-page">
-  <header class="page-head">
-    <h1>Review</h1>
-    <button class="btn-header" onclick={load} disabled={loading || refreshing}>Refresh</button>
-  </header>
-
   {#if error}
     <div class="callout callout-error" role="alert">
       <i class="pxi pxi-square-alert" aria-hidden="true"></i>
@@ -161,19 +158,23 @@
       </div>
     {/if}
   {:else}
-    <div class="tabs" role="tablist" aria-label="Why tracks need review" use:slideIndicator>
-      {#each tabs as t (t.id)}
-        <button
-          role="tab"
-          class="tab"
-          class:active={activeTab === t.id}
-          aria-selected={activeTab === t.id}
-          onclick={() => pick(t.id)}
-        >
-          {t.label}
-          <span class="tab-count" use:roll={counts[t.id]}>{counts[t.id]}</span>
-        </button>
-      {/each}
+    <div class="toolbar">
+      <div class="filter-group" role="group" aria-label="Why tracks need review">
+        {#each tabs as t (t.id)}
+          <button
+            class="filter-btn"
+            class:active={activeTab === t.id}
+            aria-pressed={activeTab === t.id}
+            onclick={() => pick(t.id)}
+          >
+            {t.label}
+            <span class="tab-count" use:roll={counts[t.id]}>{counts[t.id]}</span>
+          </button>
+        {/each}
+      </div>
+      <button class="btn-secondary btn-sm refresh" onclick={load} disabled={refreshing}>
+        {#if refreshing}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Refreshing…{:else}Refresh{/if}
+      </button>
     </div>
 
     <p class="tab-hint">{tabs.find((t) => t.id === activeTab)?.hint}</p>
@@ -239,30 +240,13 @@
   .validations-page {
     width: 100%;
     box-sizing: border-box;
-    padding: var(--space-page);
     display: flex;
     flex-direction: column;
     gap: 16px;
   }
 
-  .page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    font-weight: 600;
-    line-height: 1.1;
-    letter-spacing: -0.035em;
-  }
-  @media (min-width: 768px) {
-    h1 { font-size: 32px; }
-  }
-
-  .tabs { margin-bottom: 0; gap: 20px; }
+  .toolbar { margin-bottom: 0; }
+  .refresh { margin-left: auto; }
   .tab-count {
     font-variant-numeric: tabular-nums;
     color: var(--muted-2);
@@ -353,6 +337,9 @@
   .sk-sub { width: 26%; height: 12px; }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    /* Let Refresh share the last row of wrapped filters. */
+    .toolbar { gap: 4px; }
+    .filter-group { display: contents; }
     .search-field { max-width: none; flex-basis: 100%; }
     .search-field input.search { min-height: 44px; }
     .more { min-height: 44px; }

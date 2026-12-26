@@ -3,25 +3,40 @@
   import CleanupSection from '../lib/quality/CleanupSection.svelte';
   import DuplicatesSection from '../lib/quality/DuplicatesSection.svelte';
   import LinksSection from '../lib/quality/LinksSection.svelte';
+  import Validations from './Validations.svelte';
 
-  type Section = 'duplicates' | 'links' | 'cleanup';
+  type Section = 'review' | 'duplicates' | 'links' | 'cleanup';
   const sections: { value: Section; label: string }[] = [
+    { value: 'review', label: 'Review' },
     { value: 'duplicates', label: 'Duplicates' },
     { value: 'links', label: 'Online links' },
     { value: 'cleanup', label: 'Cleanup' },
   ];
 
   let {
-    initialSection = 'duplicates',
+    initialSection = 'review',
+    onReviewed,
     onOpenInLibrary,
   }: {
-    initialSection?: 'duplicates' | 'cleanup';
+    initialSection?: 'review' | 'cleanup';
+    /** A track was added to the library or removed. */
+    onReviewed?: () => void;
     onOpenInLibrary?: (tab: 'artists' | 'albums', id: number) => void;
   } = $props();
 
   // The page is remounted on each visit, so reading the prop once is intended.
   // svelte-ignore state_referenced_locally
   let section: Section = $state(initialSection);
+
+  // Sections load on first visit (the duplicate scan alone takes seconds), then
+  // stay mounted, so a scan or a half-reviewed list survives a tab switch.
+  // svelte-ignore state_referenced_locally
+  let opened: Section[] = $state([initialSection]);
+
+  function open(next: Section) {
+    section = next;
+    if (!opened.includes(next)) opened.push(next);
+  }
 </script>
 
 <div class="dq-page">
@@ -34,17 +49,25 @@
         class="tab"
         class:active={section === tab.value}
         aria-selected={section === tab.value}
-        onclick={() => { section = tab.value; }}
+        onclick={() => open(tab.value)}
       >
         {tab.label}
       </button>
     {/each}
   </div>
 
-  <!-- All three stay mounted so a scan or a half-reviewed list survives a tab switch. -->
-  <div hidden={section !== 'duplicates'}><DuplicatesSection /></div>
-  <div hidden={section !== 'links'}><LinksSection active={section === 'links'} {onOpenInLibrary} /></div>
-  <div hidden={section !== 'cleanup'}><CleanupSection active={section === 'cleanup'} /></div>
+  {#if opened.includes('review')}
+    <div hidden={section !== 'review'}><Validations {onReviewed} /></div>
+  {/if}
+  {#if opened.includes('duplicates')}
+    <div hidden={section !== 'duplicates'}><DuplicatesSection /></div>
+  {/if}
+  {#if opened.includes('links')}
+    <div hidden={section !== 'links'}><LinksSection active={section === 'links'} {onOpenInLibrary} /></div>
+  {/if}
+  {#if opened.includes('cleanup')}
+    <div hidden={section !== 'cleanup'}><CleanupSection active={section === 'cleanup'} /></div>
+  {/if}
 </div>
 
 <style>

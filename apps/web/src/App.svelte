@@ -3,7 +3,6 @@
   import { getActiveTasksCount, getVersion, getSoundcloudStreamUrl } from './lib/api';
   import { lib } from './lib/library/store.svelte';
   import Home from './pages/Home.svelte';
-  import Validations from './pages/Validations.svelte';
   import Tasks from './pages/Tasks.svelte';
   import Library from './pages/Library.svelte';
   import Tools from './pages/Tools.svelte';
@@ -36,11 +35,11 @@
     type PlayerTrack,
     type PlayerHandle,
   } from './lib/player';
-  type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search' | 'data-quality' | 'ai';
+  type Page = 'download' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search' | 'data-quality' | 'ai';
   type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
 
   let page: Page = $state(returningFromOpenRouter() ? 'ai' : 'library');
-  let qualitySection: 'duplicates' | 'cleanup' = $state('duplicates');
+  let qualitySection: 'review' | 'cleanup' = $state('review');
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
   let themeOpen = $state(false);
@@ -134,12 +133,11 @@
     };
   });
 
-  function navigate(to: Page, section: 'duplicates' | 'cleanup' = 'duplicates') {
+  function navigate(to: Page, section: 'review' | 'cleanup' = 'review') {
     void runNavigation(() => {
       qualitySection = section;
       page = to;
       contentPanel?.scrollTo({ top: 0 });
-      if (to === 'validations') refreshCounts();
     });
   }
 
@@ -178,7 +176,6 @@
   const musicNav: { id: Page; label: string; icon: string }[] = [
     { id: 'download', label: 'Download', icon: 'download' },
     { id: 'ingest', label: 'Add music', icon: 'upload' },
-    { id: 'validations', label: 'Review', icon: 'checkbox-on' },
     { id: 'data-quality', label: 'Data quality', icon: 'database' },
     { id: 'tasks', label: 'Activity', icon: 'bell' },
   ];
@@ -226,7 +223,7 @@
   <button class="nav-item" class:active={page === item.id} aria-current={page === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
     <i class="pxi pxi-{item.icon}" aria-hidden="true"></i>
     <span class="nav-text">{item.label}</span>
-    {#if item.id === 'validations' && lib.needsReviewCount > 0}
+    {#if item.id === 'data-quality' && lib.needsReviewCount > 0}
       <span class="side-count" aria-label="{lib.needsReviewCount} to review" use:roll={lib.needsReviewCount}>{lib.needsReviewCount}</span>
     {:else if item.id === 'tasks' && activeTasksCount > 0}
       <span class="badge-live" aria-label="{activeTasksCount} running" use:roll={activeTasksCount}>{activeTasksCount}</span>
@@ -314,20 +311,18 @@
       <Library onNavigateLiked={() => navigate('likes')} />
     {:else if page === 'tools'}
       <Tools />
-    {:else if page === 'validations'}
-      <Validations onDownloaded={refreshCounts} />
     {:else if page === 'ingest'}
-      <Ingest onNavigateValidations={() => navigate('validations')} />
+      <Ingest onNavigateValidations={() => navigate('data-quality')} />
     {:else if page === 'likes'}
       <Likes />
     {:else if page === 'search'}
       <Search />
     {:else if page === 'data-quality'}
-      <DataQuality initialSection={qualitySection} onOpenInLibrary={openInLibrary} />
+      <DataQuality initialSection={qualitySection} onReviewed={() => void lib.loadCounts(true)} onOpenInLibrary={openInLibrary} />
     {:else if page === 'ai'}
       <Ai onNavigateLog={() => navigate('data-quality', 'cleanup')} />
     {:else}
-      <Tasks onNavigateValidations={() => navigate('validations')} />
+      <Tasks onNavigateValidations={() => navigate('data-quality')} />
     {/if}
   </main>
 
@@ -375,15 +370,12 @@
     <button class="more-item" onclick={() => { navigate('ingest'); moreOpen = false; }}>
       <i class="pxi pxi-upload" aria-hidden="true"></i>Add music
     </button>
-    <button class="more-item" onclick={() => { navigate('validations'); moreOpen = false; }}>
-      <i class="pxi pxi-checkbox-on" aria-hidden="true"></i>Review
-      {#if lib.needsReviewCount > 0}<span class="more-value" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>{/if}
-    </button>
     <button class="more-item" onclick={() => { navigate('likes'); moreOpen = false; }}>
       <i class="pxi pxi-heart" aria-hidden="true"></i>Liked
     </button>
     <button class="more-item" onclick={() => { navigate('data-quality'); moreOpen = false; }}>
       <i class="pxi pxi-database" aria-hidden="true"></i>Data quality
+      {#if lib.needsReviewCount > 0}<span class="more-value" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>{/if}
     </button>
     <button class="more-item" onclick={() => { navigate('tasks'); moreOpen = false; }}>
       <i class="pxi pxi-bell" aria-hidden="true"></i>Activity

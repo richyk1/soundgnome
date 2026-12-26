@@ -149,7 +149,7 @@
           {/if}
         </p>
       {:else if result.needs_validation}
-        <p>“{result.title}” needs a quick check in Review before it joins your library.</p>
+        <p>“{result.title}” needs a quick check in Data quality before it joins your library.</p>
       {/if}
     {/if}
   </div>

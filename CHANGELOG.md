@@ -28,8 +28,8 @@ changed after that point.
   instead of internal terms, each number shown once, and status colors only for
   work that is running, failed, or needs attention. Small animations show where a
   selection, row, or track went, and are off when reduced motion is requested.
-- **Validations** is now **Review** and says what a suggested match would change
-  before you accept it. **Ingest** is now **Add music**.
+- **Validations** is now the **Review** tab of **Data quality** and says what a
+  suggested match would change before you accept it. **Ingest** is now **Add music**.
 - The sync schedule is set in words (every day, every few hours, every week); a
   custom cron expression still works.
 - Synced with Soundome's `develop` branch (after `v0.4.1`): scheduled sync for

@@ -127,7 +127,8 @@
   $effect(() => {
     if (!editing) return;
     function onKeydown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+      // An open form on a hidden tab keeps what was typed.
+      if (e.key === 'Escape' && rowEl?.offsetParent) {
         e.preventDefault();
         editing = false;
       }

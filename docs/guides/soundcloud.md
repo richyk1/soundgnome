@@ -127,7 +127,7 @@ Some SoundCloud tracks are protected and cannot be downloaded by `scdl`. When th
 
 **To resolve a DRM-protected track manually:**
 
-1. Open **Review**.
+1. Open **Data quality**, then **Review**, then **Blocked**.
 2. Find the track with reason `soundcloud_drm_protected`.
 3. Click **Show YouTube candidates** — Soundome searches both YouTube and YouTube Music for matching results.
 4. Select the correct match from the list.

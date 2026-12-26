@@ -104,7 +104,7 @@ This means you can safely ingest a folder of tracks without worrying about creat
 
 ## After ingest
 
-Tracks successfully ingested appear in your library immediately. Tracks that could not be fully enriched appear in **Review** with reason `metadata_partial_match` or `metadata_no_match`.
+Tracks successfully ingested appear in your library immediately. Tracks that could not be fully enriched appear in **Data quality → Review** with reason `metadata_partial_match` or `metadata_no_match`.
 
 ## Library scan (reconcile files vs database)
 

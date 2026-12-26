@@ -10,9 +10,9 @@ When Soundome cannot confidently determine the correct metadata for a track, it 
 | `metadata_no_match` | No enrichment provider returned any usable match. The track uses whatever metadata the source provided. |
 | `soundcloud_drm_protected` | SoundCloud's API refused to provide a download URL. Soundome already tried an automatic fallback (downloading via a known Spotify metadata match through YouTube/YouTube Music) — this reason means that fallback was unavailable or also failed. No audio file has been staged yet. |
 
-## The Review page
+## The Review tab
 
-Open **Review** in the web UI. Each row shows the track as it was found, the best suggested match if there is one, and what that match would change. Choose one:
+Open **Data quality** in the web UI; **Review** is the first tab. Each row shows the track as it was found, the best suggested match if there is one, and what that match would change. Choose one:
 
 - **Use this match**: apply the suggested metadata and add the track to the library.
 - **Keep as it is**: add it with its current metadata. Tracks without a suggestion show **Add to library** instead.
