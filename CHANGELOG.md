@@ -48,6 +48,10 @@ changed after that point.
   longer downloads them again. Downloading the link itself brings one back.
 - Fixed: removing or approving several tracks at once could delete or move a file and
   then fail to save, which left a track without its audio.
+- Fixed: different songs by one artist could be taken for the same song, which replaced or
+  deleted the audio of one of them. Their titles now have to fit too.
+- Fixed: a track never overwrites another track's file; with the same name it gets a number.
+- Uploading a track whose audio file is gone puts the file back.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

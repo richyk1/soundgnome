@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, fs::File, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fs::File,
+    path::PathBuf,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -10,7 +14,7 @@ use crate::{
         artist::Artist,
         Platform,
     },
-    utils::string::{string_similarity, SimilarityAlgorithm},
+    utils::string::{normalize_string, string_similarity, SimilarityAlgorithm},
 };
 
 use super::{Reference, ReferenceType};
@@ -264,6 +268,41 @@ fn extract_version_qualifiers(title: &str) -> BTreeSet<&'static str> {
 /// qualifiers (e.g. an original track vs. a remix, live, acoustic, or slowed version).
 pub fn version_qualifiers_conflict(title1: &str, title2: &str) -> bool {
     extract_version_qualifiers(title1) != extract_version_qualifiers(title2)
+}
+
+/// Words in a title that don't name the song.
+const TITLE_EXTRAS: &[&str] = &[
+    "audio", "bootleg", "download", "dl", "edit", "feat", "flip", "free", "ft", "lyric", "lyrics",
+    "music", "official", "prod", "remix", "version", "video", "w", "with",
+];
+
+/// Whether two titles name different songs. Artist names and extras don't count, so
+/// "BLEED (Colin Hennerz Remix)" and "TROLLZ (Colin Hennerz Remix)" differ, and
+/// "Rumble" and "Skrillex - Rumble (Edit)" may be the same.
+fn titles_differ(a: &Track, b: &Track) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        normalize_string(text)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let artists: HashSet<String> = a
+        .artists
+        .iter()
+        .chain(&b.artists)
+        .flat_map(|artist| words(&artist.name))
+        .collect();
+    let name = |title: &str| -> Vec<String> {
+        let mut words = words(title);
+        words.retain(|w| !artists.contains(w) && !TITLE_EXTRAS.contains(&w.as_str()));
+        words
+    };
+    let (a, b) = (name(&a.title), name(&b.title));
+    let contains = |a: &[String], b: &[String]| b.iter().all(|word| a.contains(word));
+    !contains(&a, &b)
+        && !contains(&b, &a)
+        && string_similarity(&a.join(" "), &b.join(" "), SimilarityAlgorithm::Smart) < 0.7
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -604,7 +643,11 @@ impl Track {
         };
 
         // Guard against auto-matching conflicting versions (e.g. original vs remix/live/slowed).
-        if version_qualifiers_conflict(&self.title, &other_track.title) {
+        // Neither may two titles that have nothing in common, however well the rest fits:
+        // songs of one album share the artist, the album, the year and often the length.
+        if version_qualifiers_conflict(&self.title, &other_track.title)
+            || titles_differ(self, other_track)
+        {
             normalized.min(VERSION_CONFLICT_SCORE_CAP)
         } else {
             normalized
@@ -909,5 +952,30 @@ mod tests {
         let mut t3 = track("Song", vec![artist("Artist")]);
         t3.date = Some("2010-01-01".to_string());
         assert!(t1.compare(&t3) < 0.9);
+    }
+
+    #[test]
+    fn songs_of_one_album_are_not_the_same_song() {
+        let on_album = |title: &str| Track {
+            album: Some(Album {
+                id: None,
+                title: "Long Term Effects of SUFFERING".to_string(),
+                artists: Vec::new(),
+                album_type: AlbumType::Album,
+                cover: None,
+                date: None,
+                references: Vec::new(),
+            }),
+            date: Some("2021-08-13".to_string()),
+            duration: Some(166),
+            ..track(title, vec![artist("$uicideboy$")])
+        };
+        let a = on_album("Materialism as a Means to an End");
+        let b = on_album("The Number You Have Dialed Is Not in Service");
+        assert!(a.compare(&b) < 0.8);
+        assert!(a.compare(&on_album("Materialism As A Means To An End (Audio)")) >= 0.8);
+        let bleed = on_album("BLEED ($uicideboy$ Remix)");
+        assert!(bleed.compare(&on_album("TROLLZ ($uicideboy$ Remix)")) < 0.8);
+        assert!(bleed.compare(&on_album("$uicideboy$ - BLEED (Remix)")) >= 0.8);
     }
 }

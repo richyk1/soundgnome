@@ -46,10 +46,19 @@ pub fn cleanup_empty_parent_dirs(file_path: &Path, base_library_dir: &str) -> So
     Ok(())
 }
 
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Moves the track file to the organized library structure based on artist and album.
 /// Updates the track's file_path to the new location.
-/// If the destination file already exists, it will be replaced.
-pub fn move_track_file(track: &mut Track, base_library_dir: &str) -> SoundomeResult<()> {
+/// A file that is already there belongs to another track and stays: this one is then
+/// numbered, "Title (2).flac". Only `replaced`, the track's own previous file, is overwritten.
+pub fn move_track_file(
+    track: &mut Track,
+    base_library_dir: &str,
+    replaced: Option<&Path>,
+) -> SoundomeResult<()> {
     tracing::info!("Moving track file: {:?}", track.file_path);
 
     let file_path = track
@@ -62,9 +71,6 @@ pub fn move_track_file(track: &mut Track, base_library_dir: &str) -> SoundomeRes
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("mp3");
-
-    // Build the new filename using the current track title and the original extension
-    let new_file_name = format!("{}.{}", sanitize_filename(&track.title), file_extension);
 
     let artist_folder_name = track
         .artists
@@ -82,8 +88,6 @@ pub fn move_track_file(track: &mut Track, base_library_dir: &str) -> SoundomeRes
         .join(artist_folder_name)
         .join(album_folder_name);
 
-    let destination_path = target_folder.join(new_file_name);
-
     fs::create_dir_all(&target_folder).map_err(|e| {
         Error::Custom(format!(
             "Failed to create library folder {:?}: {}",
@@ -92,6 +96,18 @@ pub fn move_track_file(track: &mut Track, base_library_dir: &str) -> SoundomeRes
     })?;
 
     let old_path = file_path.clone();
+
+    // Name the file after the title, with the original extension.
+    let title = sanitize_filename(&track.title);
+    let free = |path: &PathBuf| {
+        !path.exists() || same_file(path, &old_path) || replaced.is_some_and(|r| same_file(path, r))
+    };
+    let mut destination_path = target_folder.join(format!("{title}.{file_extension}"));
+    let mut number = 2;
+    while !free(&destination_path) {
+        destination_path = target_folder.join(format!("{title} ({number}).{file_extension}"));
+        number += 1;
+    }
 
     if old_path == destination_path {
         tracing::debug!("File already at destination {:?}", destination_path);
@@ -110,4 +126,52 @@ pub fn move_track_file(track: &mut Track, base_library_dir: &str) -> SoundomeRes
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(path: &Path) -> Track {
+        serde_json::from_value(serde_json::json!({
+            "id": null, "needs_validation": false, "validation_reason": null,
+            "soundome_id": null, "title": "Ibiza", "artists": [], "album": null,
+            "date": null, "genre": null, "cover": null, "duration": null,
+            "track_number": null, "disc_number": null, "label": null,
+            "file_path": path, "references": []
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn another_tracks_file_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let library = root.join("library");
+        let base = library.to_str().unwrap();
+        fs::create_dir_all(&library).unwrap();
+        let staged = |name: &str| {
+            let path = root.join(name);
+            fs::write(&path, name).unwrap();
+            path
+        };
+        let read = |t: &Track| fs::read_to_string(t.file_path.as_ref().unwrap()).unwrap();
+
+        let mut first = track(&staged("first.ogg"));
+        move_track_file(&mut first, base, None).unwrap();
+        let mut second = track(&staged("second.ogg"));
+        move_track_file(&mut second, base, None).unwrap();
+        assert_eq!(read(&first), "first.ogg");
+        assert_eq!(read(&second), "second.ogg");
+
+        // Filing it again keeps its number, and a better copy replaces only its own.
+        let numbered = second.file_path.clone();
+        move_track_file(&mut second, base, None).unwrap();
+        assert_eq!(second.file_path, numbered);
+        let mut better = track(&staged("better.ogg"));
+        move_track_file(&mut better, base, first.file_path.as_deref()).unwrap();
+        assert_eq!(better.file_path, first.file_path);
+        assert_eq!(read(&better), "better.ogg");
+        assert_eq!(read(&second), "second.ogg");
+    }
 }

@@ -1764,11 +1764,17 @@ impl DownloadService {
         // Step 1: Exact-duplicate short-circuit via the raw-bytes hash.
         let content_key = format!("soundome:sha256:{content_hash}");
         if let Some(existing) = self.track_service.get_by_url(conn, &content_key) {
-            tracing::info!(
-                "Ingest: exact duplicate (content hash) of {}, skipping",
-                existing.display()
-            );
-            return Ok((existing, IngestOutcome::Duplicate));
+            if existing.file_path.as_ref().is_some_and(|p| p.exists()) {
+                tracing::info!(
+                    "Ingest: exact duplicate (content hash) of {}, skipping",
+                    existing.display()
+                );
+                return Ok((existing, IngestOutcome::Duplicate));
+            }
+            // Known, but its file is gone: this one takes its place.
+            return self
+                .resolve_existing_match(conn, existing, &track, &file_path)
+                .await;
         }
         track.references.push(Reference {
             id: None,
@@ -3055,7 +3061,7 @@ impl DownloadService {
         // path so the organizer moves *this* file. In the dedup-replace path the
         // track carries a stale existing-library path; honoring that instead fails
         // the move with ENOENT (the old file may be gone or in a different folder).
-        track.file_path = Some(file_path.to_path_buf());
+        let replaced = track.file_path.replace(file_path.to_path_buf());
 
         // When the source metadata carried no cover, derive one from the track's
         // references so the artwork gets embedded into the file at tag time. This
@@ -3083,7 +3089,8 @@ impl DownloadService {
 
         // Move the file to the correct location
         let base_library_dir = Config::get().general.base_library_dir.clone();
-        organizer::move_track_file(track, &base_library_dir)?;
+        let replaced = replaced.map(|path| self.resolve_library_path(&path));
+        organizer::move_track_file(track, &base_library_dir, replaced.as_deref())?;
 
         Ok(())
     }
@@ -3163,7 +3170,7 @@ impl DownloadService {
             // Update the file_path in new_track to the resolved absolute path before organizing
             new_track.file_path = Some(file_path);
             let base_library_dir = Config::get().general.base_library_dir.clone();
-            organizer::move_track_file(new_track, &base_library_dir)?;
+            organizer::move_track_file(new_track, &base_library_dir, None)?;
 
             // Normalize the file_path back to relative for storage in DB
             // The file_path is now absolute, so make it relative to base_library_dir

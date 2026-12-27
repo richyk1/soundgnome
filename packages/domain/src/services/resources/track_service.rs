@@ -501,8 +501,16 @@ impl TrackService {
     }
 
     /// Compares file quality of two tracks.
-    /// Lossless always wins over lossy; otherwise higher bitrate wins.
+    /// Lossless always wins over lossy; otherwise higher bitrate wins. Any audio beats
+    /// a file that is gone.
     pub fn is_better_quality(&self, existing_track: &Track, new_track: &Track) -> bool {
+        if !existing_track
+            .file_path
+            .as_ref()
+            .is_some_and(|p| p.exists())
+        {
+            return new_track.audio_quality().is_some();
+        }
         // Never replace a complete file with a materially shorter (truncated)
         // one, however good its format: a 70s lossless clip must not beat a full
         // lossy track.
