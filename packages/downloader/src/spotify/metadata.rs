@@ -20,8 +20,8 @@ use protobuf::Message;
 use shared::{
     errors::Error,
     models::{
-        AccountPlaylist, Album, AlbumType, Artist, Platform, Playlist, PlaylistTrack, Reference,
-        ReferenceType, Track, ISRC_PREFIX,
+        AccountPlaylist, Album, AlbumType, Artist, Platform, Playlist, PlaylistListing,
+        PlaylistTrack, Reference, ReferenceType, Track, ISRC_PREFIX,
     },
     types::SoundomeResult,
 };
@@ -227,7 +227,7 @@ impl SpotifyCatalogueProvider for LibrespotCatalogueProvider {
         &self,
         id: &str,
         track_ref: ReferenceType,
-    ) -> SoundomeResult<Vec<PlaylistTrack>> {
+    ) -> SoundomeResult<PlaylistListing> {
         let sid = parse_spotify_id(id, "playlist")?;
         let session = auth::session().await?;
         let playlist = SpPlaylist::get(
@@ -241,6 +241,7 @@ impl SpotifyCatalogueProvider for LibrespotCatalogueProvider {
         .map_err(|e| Error::Custom(format!("Spotify spclient playlist '{id}' failed: {e}")))?;
 
         let mut out = Vec::with_capacity(playlist.contents.items.len());
+        let mut unread = Vec::new();
         for (pos, item) in playlist.contents.items.iter().enumerate() {
             if !matches!(item.id, SpotifyUri::Track { .. }) {
                 continue;
@@ -257,6 +258,12 @@ impl SpotifyCatalogueProvider for LibrespotCatalogueProvider {
                     });
                 }
                 Err(e) => {
+                    unread.extend(
+                        item.id
+                            .to_id()
+                            .ok()
+                            .map(|id| format!("https://open.spotify.com/track/{id}")),
+                    );
                     tracing::warn!(
                         "Spotify spclient track metadata failed in playlist '{id}' at pos {pos}: {e}"
                     );
@@ -264,7 +271,12 @@ impl SpotifyCatalogueProvider for LibrespotCatalogueProvider {
             }
         }
 
-        Ok(out)
+        Ok(PlaylistListing {
+            tracks: out,
+            unread,
+            complete: !playlist.contents.is_truncated
+                && playlist.contents.items.len() as i32 >= playlist.length,
+        })
     }
 
     async fn list_account_playlists(&self) -> SoundomeResult<Vec<AccountPlaylist>> {

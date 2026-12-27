@@ -27,6 +27,36 @@ pub struct PlaylistTrack {
     pub original_available: Option<bool>,
 }
 
+/// What a source lists for a playlist.
+#[derive(Debug, Clone, Default)]
+pub struct PlaylistListing {
+    pub tracks: Vec<PlaylistTrack>,
+    /// Links of tracks that are in the playlist, but couldn't be read this time.
+    pub unread: Vec<String>,
+    /// Whether that is the whole playlist. When it isn't, a track that is missing here
+    /// can still be in it.
+    pub complete: bool,
+}
+
+impl PlaylistListing {
+    pub fn whole(tracks: Vec<PlaylistTrack>) -> Self {
+        Self {
+            tracks,
+            unread: Vec::new(),
+            complete: true,
+        }
+    }
+
+    /// The links of everything that is known to be in the playlist.
+    pub fn urls(&self) -> Vec<String> {
+        self.tracks
+            .iter()
+            .filter_map(|pt| pt.track.get_source()?.external_url)
+            .chain(self.unread.iter().cloned())
+            .collect()
+    }
+}
+
 /// A playlist listed by a connected account, whether or not it is in the library.
 #[derive(Debug, Clone)]
 pub struct AccountPlaylist {

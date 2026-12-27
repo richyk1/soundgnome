@@ -26,17 +26,21 @@ use domain::{
     services::{
         download_service::MatchCandidate,
         match_service::{self, Certain},
+        track_service::ValidationPatch,
         ServiceLayer,
     },
 };
 use shared::{
-    models::{TaskType, Track},
+    models::{Rating, TaskTrackValidation, TaskType, Track},
     types::SoundomeResult,
 };
 use tagger::enricher::CandidateSearch;
 use tokio::sync::Notify;
 
-use crate::utils::task_executor::{TaskExecutor, Work};
+use crate::utils::{
+    match_approval::CHANGING,
+    task_executor::{TaskExecutor, Work},
+};
 
 /// How long a request for visible tracks counts. The page repeats it while it
 /// waits, so an old one means the user has moved on.
@@ -73,6 +77,9 @@ struct State {
     /// No new match has come in since the last round of approving.
     auto_settled: bool,
     auto_ran_at: Option<Instant>,
+    /// Nothing was looked up since the last round of keeping liked songs.
+    likes_settled: bool,
+    likes_ran_at: Option<Instant>,
 }
 
 impl State {
@@ -221,6 +228,73 @@ impl MatchLookup {
                 .is_none_or(|at| at.elapsed() >= AUTO_APPROVE_EVERY)
     }
 
+    fn likes_due(&self) -> bool {
+        let state = self.state();
+        !state.likes_settled
+            && state
+                .likes_ran_at
+                .is_none_or(|at| at.elapsed() >= AUTO_APPROVE_EVERY)
+    }
+
+    /// Add songs the user liked on Spotify or SoundCloud when no music database has them.
+    /// Asking would add nothing: the user picked them already, and there is no match to
+    /// confirm.
+    async fn keep_likes(
+        &self,
+        conn: &mut SqliteConnection,
+        services: &ServiceLayer,
+    ) -> SoundomeResult<()> {
+        if tasks_active(conn, services)? {
+            return Ok(());
+        }
+        {
+            let mut state = self.state();
+            state.likes_settled = true;
+            state.likes_ran_at = Some(Instant::now());
+        }
+        let mut liked = services.playlist_service.liked_track_ids(conn)?;
+        for (id, rating) in services.track_service.get_ratings(conn)? {
+            if rating == Rating::Disliked {
+                liked.remove(&id);
+            }
+        }
+        let mut kept = Vec::new();
+        for track in services.match_service.unmatched(conn, &liked)? {
+            let Some(id) = track.id.filter(|id| self.state().auto_approved.insert(*id)) else {
+                continue;
+            };
+            let _turn = CHANGING.lock().await;
+            // Dealt with while the others were added.
+            if !services
+                .track_service
+                .get_by_id(conn, id)
+                .is_ok_and(|t| t.needs_validation)
+            {
+                continue;
+            }
+            match services
+                .download_service
+                .finalize_validated_track(conn, id, ValidationPatch::default())
+                .await
+            {
+                Ok(track) => kept.push(TaskTrackValidation {
+                    track: track.display(),
+                    track_id: None,
+                    reason: None,
+                }),
+                Err(e) => tracing::warn!("Could not keep liked song {id}: {e}"),
+            }
+        }
+        if !kept.is_empty() {
+            let label = match kept.len() {
+                1 => "Added a liked track".to_string(),
+                n => format!("Added {n} liked tracks"),
+            };
+            services.task_service.record_change(conn, label, kept);
+        }
+        Ok(())
+    }
+
     fn take_wanted(&self) -> Option<i32> {
         let mut state = self.state();
         if !state.wanted_now() {
@@ -274,6 +348,11 @@ impl MatchLookup {
             if self.auto_approve_due() {
                 if let Err(e) = self.auto_approve(conn, services, false) {
                     tracing::warn!("Could not approve matches: {e}");
+                }
+            }
+            if self.likes_due() {
+                if let Err(e) = self.keep_likes(conn, services).await {
+                    tracing::warn!("Could not keep liked songs: {e}");
                 }
             }
             match self.take_queued(conn, services, &mut recheck) {
@@ -390,6 +469,7 @@ impl MatchLookup {
         if saved {
             state.failed.remove(&id);
             state.auto_settled = false;
+            state.likes_settled = false;
         } else {
             state.failed.insert(
                 id,

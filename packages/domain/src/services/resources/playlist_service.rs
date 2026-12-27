@@ -1,7 +1,8 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use config::Config;
 use diesel::SqliteConnection;
+use shared::models::PlaylistListing;
 
 use crate::ports::repositories::{
     AlbumRepository, ArtistRepository, PlaylistRepository, TrackRepository,
@@ -133,6 +134,55 @@ impl PlaylistService {
         playlist_id: i32,
     ) -> shared::types::SoundomeResult<()> {
         self.playlist_repo.renumber_positions(conn, playlist_id)
+    }
+
+    /// Whether a playlist is the liked songs of an account.
+    pub fn is_liked(url: &str) -> bool {
+        fetcher::soundcloud::Soundcloud::is_likes_url(url)
+            || fetcher::spotify::Spotify::is_liked_url(url)
+    }
+
+    /// The tracks the user liked on Spotify or SoundCloud.
+    pub fn liked_track_ids(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> shared::types::SoundomeResult<HashSet<i32>> {
+        let mut liked = HashSet::new();
+        for playlist in self.playlist_repo.get_all(conn)? {
+            if let (Some(id), Some(url)) = (playlist.id, &playlist.source_url) {
+                if Self::is_liked(url) {
+                    liked.extend(self.playlist_repo.get_track_ids(conn, id)?);
+                }
+            }
+        }
+        Ok(liked)
+    }
+
+    /// Take tracks out of a playlist that its source doesn't list anymore. They stay in
+    /// the library. Returns how many there were.
+    pub fn drop_missing(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+        listing: &PlaylistListing,
+    ) -> shared::types::SoundomeResult<usize> {
+        let urls = listing.urls();
+        if !listing.complete || urls.is_empty() {
+            return Ok(0);
+        }
+        let mut listed = HashSet::new();
+        for url in &urls {
+            if let Ok(track) = self.track_repo.get_by_url(conn, url) {
+                listed.extend(track.id);
+            }
+        }
+        let mut missing = self.playlist_repo.get_track_ids(conn, playlist_id)?;
+        missing.retain(|id| !listed.contains(id));
+        if !missing.is_empty() {
+            self.playlist_repo
+                .remove_tracks(conn, playlist_id, &missing)?;
+        }
+        Ok(missing.len())
     }
 
     /// The ids of all tracks in the playlist.

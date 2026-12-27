@@ -1219,7 +1219,8 @@ impl DownloadService {
             }
         }
 
-        let playlist_tracks = fetcher.get_playlist_tracks_from_url(url).await?;
+        let listing = fetcher.get_playlist_tracks_from_url(url).await?;
+        let playlist_tracks = &listing.tracks;
         let total_tracks = playlist_tracks.len();
         tracing::info!("Found {} tracks in playlist", total_tracks);
 
@@ -1228,7 +1229,7 @@ impl DownloadService {
         let mut stats = task_id
             .map(|id| self.task_service.carried_over(conn, id))
             .unwrap_or_default();
-        for pt in &playlist_tracks {
+        for pt in playlist_tracks {
             // Checking for better audio takes seconds per track, so this can be long.
             if cancel_flag
                 .as_ref()
@@ -1304,11 +1305,15 @@ impl DownloadService {
             new_tracks.len()
         );
 
-        let urls: Vec<String> = playlist_tracks
-            .iter()
-            .filter_map(|pt| pt.track.get_source()?.external_url)
-            .collect();
-        self.spotify_queue.keep_only(conn, playlist_id, &urls)?;
+        if listing.complete {
+            self.spotify_queue
+                .keep_only(conn, playlist_id, &listing.urls())?;
+            stats.unlinked = self
+                .playlist_service
+                .drop_missing(conn, playlist_id, &listing)? as i32;
+        } else {
+            tracing::warn!("The source didn't list the whole playlist; nothing leaves it");
+        }
         let new_tracks =
             self.leave_spotify_for_the_night(conn, Some(playlist_id), new_tracks, &mut stats)?;
         self.save_stats(conn, task_id, &stats, total_tracks);

@@ -149,6 +149,8 @@ export interface TaskStatsDto {
   skipped: number;
   /** Songs left for the nightly downloads from Spotify. */
   waiting: number;
+  /** Tracks that aren't in the playlist anymore, but stay in the library. */
+  unlinked: number;
   errors: TaskTrackErrorDto[];
   /** What is being worked on right now. */
   current: string | null;

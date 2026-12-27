@@ -55,7 +55,7 @@ pub fn set_token_minter(minter: TokenMinter) {
 /// by the downloader. Preferred over the throttled `/me/tracks` Web API since
 /// it uses the session's login5 auth against a different endpoint.
 type LikedProvider = Box<
-    dyn Fn() -> Pin<Box<dyn Future<Output = SoundomeResult<Vec<SavedTrack>>> + Send>> + Send + Sync,
+    dyn Fn() -> Pin<Box<dyn Future<Output = SoundomeResult<SavedTracks>> + Send>> + Send + Sync,
 >;
 
 static LIKED_PROVIDER: OnceLock<LikedProvider> = OnceLock::new();
@@ -267,6 +267,16 @@ pub struct SavedTrack {
     pub spotify_url: String,
 }
 
+/// The signed-in user's Liked Songs.
+#[derive(Clone)]
+pub struct SavedTracks {
+    pub tracks: Vec<SavedTrack>,
+    /// Links of liked songs that couldn't be read this time.
+    pub unread: Vec<String>,
+    /// Whether that is all of them.
+    pub complete: bool,
+}
+
 impl SavedTrack {
     /// Convert to the shared model, carrying a Spotify `Source` reference so
     /// the downloader routes it the same way as a pasted Spotify URL.
@@ -346,42 +356,39 @@ pub async fn store_user_token(
 /// Every liked track, newest first.
 ///
 /// Read-only: this lists what the account has saved and downloads nothing.
-pub async fn saved_tracks() -> SoundomeResult<Vec<SavedTrack>> {
+pub async fn saved_tracks() -> SoundomeResult<SavedTracks> {
     if let Some(cached) = cached_likes() {
-        tracing::debug!("Serving {} liked tracks from cache", cached.len());
+        tracing::debug!("Serving {} liked tracks from cache", cached.tracks.len());
         return Ok(cached);
     }
 
     // Prefer the librespot-native collection read (no throttled /me/tracks Web
     // API) when the downloader has registered it.
-    if let Some(provider) = LIKED_PROVIDER.get() {
-        let fetched = provider().await?;
-        store_likes(&fetched);
-        return Ok(fetched);
-    }
-
-    let (fetched, complete) = fetch_saved_tracks().await?;
+    let fetched = match LIKED_PROVIDER.get() {
+        Some(provider) => provider().await?,
+        None => fetch_saved_tracks().await?,
+    };
     // Only cache a complete listing. A partial (rate-limited) fetch must be
     // retried next time rather than masquerading as the full library.
-    if complete {
+    if fetched.complete {
         store_likes(&fetched);
     }
     Ok(fetched)
 }
 
 /// Cached copy of the last full fetch, with the moment it was taken.
-static LIKES_CACHE: LazyLock<Mutex<Option<(Instant, Vec<SavedTrack>)>>> =
+static LIKES_CACHE: LazyLock<Mutex<Option<(Instant, SavedTracks)>>> =
     LazyLock::new(|| Mutex::new(None));
 
-fn cached_likes() -> Option<Vec<SavedTrack>> {
+fn cached_likes() -> Option<SavedTracks> {
     let cache = LIKES_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let (taken_at, tracks) = cache.as_ref()?;
     (taken_at.elapsed() < LIKES_CACHE_TTL).then(|| tracks.clone())
 }
 
-fn store_likes(tracks: &[SavedTrack]) {
+fn store_likes(tracks: &SavedTracks) {
     let mut cache = LIKES_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    *cache = Some((Instant::now(), tracks.to_vec()));
+    *cache = Some((Instant::now(), tracks.clone()));
 }
 
 /// Drop the cached list, so the next read reflects a different account or a
@@ -391,7 +398,12 @@ pub fn clear_likes_cache() {
     *cache = None;
 }
 
-async fn fetch_saved_tracks() -> SoundomeResult<(Vec<SavedTrack>, bool)> {
+async fn fetch_saved_tracks() -> SoundomeResult<SavedTracks> {
+    let listed = |tracks, complete| SavedTracks {
+        tracks,
+        unread: Vec::new(),
+        complete,
+    };
     let token = access_token().await?;
     let client = HttpClientBuilder::get_reqwest_client()?;
 
@@ -440,7 +452,7 @@ async fn fetch_saved_tracks() -> SoundomeResult<(Vec<SavedTrack>, bool)> {
                      the rest next sync.",
                     tracks.len()
                 );
-                return Ok((tracks, false));
+                return Ok(listed(tracks, false));
             }
 
             tracing::warn!(
@@ -465,7 +477,7 @@ async fn fetch_saved_tracks() -> SoundomeResult<(Vec<SavedTrack>, bool)> {
                 response.status(),
                 tracks.len()
             );
-            return Ok((tracks, false));
+            return Ok(listed(tracks, false));
         }
 
         let body: serde_json::Value = response
@@ -529,7 +541,7 @@ async fn fetch_saved_tracks() -> SoundomeResult<(Vec<SavedTrack>, bool)> {
     }
 
     tracing::info!("Fetched {} liked tracks from Spotify", tracks.len());
-    Ok((tracks, true))
+    Ok(listed(tracks, true))
 }
 
 pub fn stored_session() -> Option<SpotifySession> {

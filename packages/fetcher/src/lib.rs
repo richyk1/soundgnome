@@ -6,7 +6,9 @@ pub mod youtube_music;
 use ai::AIBackend;
 use async_trait::async_trait;
 use shared::errors::Error;
-use shared::models::{Album, Artist, Platform, Playlist, PlaylistTrack, SimplifiedTrack, Track};
+use shared::models::{
+    Album, Artist, Platform, Playlist, PlaylistListing, PlaylistTrack, SimplifiedTrack, Track,
+};
 use shared::types::SoundomeResult;
 use soundcloud::Soundcloud;
 use spotify::Spotify;
@@ -146,7 +148,7 @@ pub trait Source {
     async fn get_track_from_url(&self, url: &str) -> SoundomeResult<Track>;
     async fn get_tracks_from_query(&self, search: &str) -> SoundomeResult<Vec<Track>>;
     async fn get_playlist_from_url(&self, url: &str) -> SoundomeResult<Playlist>;
-    async fn get_playlist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<PlaylistTrack>>;
+    async fn get_playlist_tracks_from_url(&self, url: &str) -> SoundomeResult<PlaylistListing>;
     async fn get_artist_from_url(&self, url: &str) -> SoundomeResult<Artist>;
     async fn get_artist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<Track>>;
     async fn get_artists_from_query(&self, search: &str) -> SoundomeResult<Vec<Artist>>;
@@ -286,20 +288,25 @@ impl Source for Fetcher {
         }
     }
 
-    async fn get_playlist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<PlaylistTrack>> {
+    async fn get_playlist_tracks_from_url(&self, url: &str) -> SoundomeResult<PlaylistListing> {
         if Spotify::is_liked_url(url) {
             let saved = spotify::session::saved_tracks().await?;
-            return Ok(saved
-                .into_iter()
-                .enumerate()
-                .map(|(i, saved)| PlaylistTrack {
-                    id: None,
-                    track: saved.to_track(),
-                    added_at: None,
-                    position: Some(i as u32),
-                    original_available: Some(false),
-                })
-                .collect());
+            return Ok(PlaylistListing {
+                unread: saved.unread,
+                complete: saved.complete,
+                tracks: saved
+                    .tracks
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, saved)| PlaylistTrack {
+                        id: None,
+                        track: saved.to_track(),
+                        added_at: None,
+                        position: Some(i as u32),
+                        original_available: Some(false),
+                    })
+                    .collect(),
+            });
         }
 
         match url {

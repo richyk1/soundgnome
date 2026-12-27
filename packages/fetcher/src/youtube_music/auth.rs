@@ -162,7 +162,8 @@ async fn browse(body: Value) -> SoundomeResult<Value> {
 }
 
 /// All tiles of a page: playlists in the library, tracks in a playlist.
-pub(super) async fn tiles(browse_id: &str) -> SoundomeResult<Vec<Value>> {
+/// The second value tells whether that is all of them.
+pub(super) async fn tiles(browse_id: &str) -> SoundomeResult<(Vec<Value>, bool)> {
     /// A page holds about 15.
     const MAX_PAGES: usize = 700;
     let mut page = browse(json!({ "browseId": browse_id })).await?;
@@ -172,7 +173,7 @@ pub(super) async fn tiles(browse_id: &str) -> SoundomeResult<Vec<Value>> {
             if tiles.is_empty() {
                 return Err(Error::NotFound(format!("YouTube Music page {browse_id}")));
             }
-            break;
+            return Ok((tiles, false));
         };
         let next = list
             .pointer("/continuations/0/nextContinuationData/continuation")
@@ -188,11 +189,11 @@ pub(super) async fn tiles(browse_id: &str) -> SoundomeResult<Vec<Value>> {
             }
         }
         let Some(next) = next else {
-            break;
+            return Ok((tiles, true));
         };
         page = browse(json!({ "continuation": next })).await?;
     }
-    Ok(tiles)
+    Ok((tiles, false))
 }
 
 /// The part of a page that holds its tiles.

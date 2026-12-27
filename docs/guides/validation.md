@@ -36,6 +36,10 @@ With an [AcoustID key](../getting-started/configuration.md#tagger), tracks are a
 
 You are still asked when the length differs by more than 8 seconds, when either title names another version (a remix, an instrumental, a live recording), or when the recording is already in the library.
 
+### Liked songs
+
+A song you liked on Spotify or SoundCloud is added without asking when the lookup finds it in no music database, because there is no match to confirm. You are still asked when it is blocked, when you may have it already, or when you disliked it here.
+
 ### Adding many at once
 
 When at least five matches are 90% sure by sound, one card offers to add them all. A track is left out when its length differs by more than 8 seconds, when its title has words the match doesn't explain (an edit, a flip, a second song), or when the recording is already in the library.

@@ -461,6 +461,12 @@ pub trait PlaylistRepository: Send + Sync {
         track_id: i32,
         position: Option<i32>,
     ) -> SoundomeResult<()>;
+    fn remove_tracks(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+        track_ids: &[i32],
+    ) -> SoundomeResult<()>;
     /// The ids of all tracks in a playlist.
     fn get_track_ids(
         &self,

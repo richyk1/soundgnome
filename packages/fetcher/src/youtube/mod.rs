@@ -5,7 +5,7 @@ use serde::Deserialize;
 use shared::{
     errors::Error,
     http::HttpClientBuilder,
-    models::{Album, Artist, Platform, Playlist, PlaylistTrack, Reference, ReferenceType, Track},
+    models::{Album, Artist, Platform, Playlist, PlaylistListing, Reference, ReferenceType, Track},
     types::SoundomeResult,
 };
 use std::process::Command;
@@ -202,7 +202,7 @@ impl Source for Youtube {
         })
     }
 
-    async fn get_playlist_tracks_from_url(&self, _url: &str) -> SoundomeResult<Vec<PlaylistTrack>> {
+    async fn get_playlist_tracks_from_url(&self, _url: &str) -> SoundomeResult<PlaylistListing> {
         Err(Error::NotImplemented(
             "YouTube playlist track retrieval is not yet implemented".to_string(),
         ))

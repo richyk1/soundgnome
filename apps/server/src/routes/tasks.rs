@@ -57,6 +57,8 @@ pub struct TaskStatsDto {
     pub skipped: i32,
     /// Songs left for the nightly downloads from Spotify.
     pub waiting: i32,
+    /// Tracks that aren't in the playlist anymore, but stay in the library.
+    pub unlinked: i32,
     /// Per-track failures that did not abort the whole sync.
     pub errors: Vec<TaskTrackErrorDto>,
     /// What is being worked on right now.
@@ -146,6 +148,7 @@ impl TaskDto {
             to_validate: s.to_validate,
             skipped: s.skipped,
             waiting: s.waiting,
+            unlinked: s.unlinked,
             errors: s
                 .errors
                 .into_iter()

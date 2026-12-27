@@ -48,6 +48,7 @@ pub async fn list_likes() -> Result<Json<SavedTracks>, Error> {
         .map_err(|e| bad_request("LikesUnavailable", e.to_string()))?;
 
     let tracks: Vec<SavedTrackDto> = tracks
+        .tracks
         .into_iter()
         .map(|t| SavedTrackDto {
             id: t.id,

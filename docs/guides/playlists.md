@@ -210,4 +210,6 @@ M3U8 files are not deleted automatically when a playlist is removed from Soundom
 
 ## Labels in the library
 
-A track in a list shows a label for your Spotify and SoundCloud likes, and one for every playlist that syncs automatically. A playlist loses its label when you turn its automatic sync off; the likes always have one. Syncing only adds tracks, so taking a track out of a playlist or unliking it at the source doesn't remove its label.
+A track in a list shows a label for your Spotify and SoundCloud likes, and one for every playlist that syncs automatically. A playlist loses its label when you turn its automatic sync off; the likes always have one. 
+
+When you unlike a track or take it out of a playlist, the next sync removes its label and takes it out of that playlist. The track stays in your library. This also happens when the platform itself deletes the track. When a platform doesn't send the whole list, nothing is taken out until a later sync gets all of it.

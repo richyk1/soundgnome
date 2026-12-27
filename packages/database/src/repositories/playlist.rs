@@ -127,6 +127,26 @@ impl PlaylistRepository for DieselPlaylistRepository {
         Ok(())
     }
 
+    fn remove_tracks(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+        track_ids: &[i32],
+    ) -> SoundomeResult<()> {
+        diesel::delete(
+            schema::playlist_tracks::table
+                .filter(schema::playlist_tracks::playlist_id.eq(playlist_id))
+                .filter(schema::playlist_tracks::track_id.eq_any(track_ids)),
+        )
+        .execute(conn)
+        .map(|_| ())
+        .map_err(|e| {
+            shared::errors::Error::Database(format!(
+                "Failed to remove tracks from playlist {playlist_id}: {e}"
+            ))
+        })
+    }
+
     fn get_track_ids(
         &self,
         conn: &mut SqliteConnection,

@@ -35,6 +35,9 @@ pub struct TaskStats {
     /// Songs a sync left for the nights to download from Spotify.
     #[serde(default)]
     pub waiting: i32,
+    /// Tracks the source took out of the playlist since the last sync. They stay in the library.
+    #[serde(default)]
+    pub unlinked: i32,
     /// Per-track failures that did not abort the whole sync.
     pub errors: Vec<TaskTrackError>,
     /// Tracks saved as needs_validation, with details for display and navigation.

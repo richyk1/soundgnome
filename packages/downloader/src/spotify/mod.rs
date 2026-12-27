@@ -53,7 +53,7 @@ fn extract_track_id(value: &str) -> SoundomeResult<String> {
 /// `/me/tracks` Web API. The first page comes back as a protobuf `Context`;
 /// subsequent pages are JSON fetched via `next_page_url`. Resolves per-track
 /// metadata (skipping any that fail).
-pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::SavedTrack>> {
+pub async fn liked_tracks() -> SoundomeResult<fetcher::spotify::session::SavedTracks> {
     let session = auth::session().await?;
     let user = session.username();
     let spclient = session.spclient();
@@ -80,6 +80,7 @@ pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::Sav
 
     // Follow next_page_url until exhausted. A visited set guards against loops.
     let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut complete = true;
     while let Some(url) = next.take() {
         if !visited.insert(url.clone()) {
             break;
@@ -88,6 +89,7 @@ pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::Sav
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!("Spotify collection next page failed: {e}");
+                complete = false;
                 break;
             }
         };
@@ -95,6 +97,7 @@ pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::Sav
             Ok(v) => v,
             Err(e) => {
                 tracing::warn!("Spotify collection page parse failed: {e}");
+                complete = false;
                 break;
             }
         };
@@ -109,6 +112,7 @@ pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::Sav
 
     let total = uris.len();
     let mut out = Vec::new();
+    let mut unread = Vec::new();
     for (i, uri) in uris.iter().enumerate() {
         let id = uri.rsplit(':').next().unwrap_or("").to_string();
         let Ok(sid) = SpotifyId::from_base62(&id) else {
@@ -118,6 +122,7 @@ pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::Sav
             Ok(t) => t,
             Err(e) => {
                 tracing::warn!("Spotify metadata for {} failed: {}", uri, e);
+                unread.push(format!("https://open.spotify.com/track/{id}"));
                 continue;
             }
         };
@@ -148,7 +153,11 @@ pub async fn liked_tracks() -> SoundomeResult<Vec<fetcher::spotify::session::Sav
         "Spotify collection: {} liked tracks ready to sync",
         out.len()
     );
-    Ok(out)
+    Ok(fetcher::spotify::session::SavedTracks {
+        tracks: out,
+        unread,
+        complete,
+    })
 }
 
 /// Recursively collect `spotify:track:` uris from any `"uri"` fields in a JSON

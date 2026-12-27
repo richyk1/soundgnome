@@ -111,6 +111,7 @@ export function result(task: TaskDto): Part[] {
   add(s.removed, 'removed');
   add(s.skipped, task.task_type === 'ApproveMatches' ? 'skipped' : 'already in your library');
   add(s.waiting, 'waiting for the nightly downloads');
+  add(s.unlinked, 'not in the playlist anymore');
   add(s.errors.length, 'failed', 'error');
   return parts;
 }

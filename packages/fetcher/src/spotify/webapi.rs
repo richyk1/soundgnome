@@ -23,8 +23,8 @@ use shared::{
     errors::Error,
     http::HttpClientBuilder,
     models::{
-        AccountPlaylist, Album, AlbumType, Artist, Platform, Playlist, PlaylistTrack, Reference,
-        ReferenceType, Track,
+        AccountPlaylist, Album, AlbumType, Artist, Platform, Playlist, PlaylistListing,
+        PlaylistTrack, Reference, ReferenceType, Track,
     },
     types::SoundomeResult,
 };
@@ -479,7 +479,7 @@ pub trait SpotifyCatalogueProvider: Send + Sync {
         &self,
         id: &str,
         track_ref: ReferenceType,
-    ) -> SoundomeResult<Vec<PlaylistTrack>>;
+    ) -> SoundomeResult<PlaylistListing>;
     /// Playlists the connected account made or follows.
     async fn list_account_playlists(&self) -> SoundomeResult<Vec<AccountPlaylist>>;
     async fn get_artist(&self, id: &str) -> SoundomeResult<Artist>;
@@ -569,7 +569,7 @@ pub async fn list_account_playlists() -> SoundomeResult<Vec<AccountPlaylist>> {
 pub async fn get_playlist_tracks(
     id: &str,
     track_ref: ReferenceType,
-) -> SoundomeResult<Vec<PlaylistTrack>> {
+) -> SoundomeResult<PlaylistListing> {
     if let Some(provider) = CATALOGUE_PROVIDER.get() {
         return provider.get_playlist_tracks(id, track_ref).await;
     }
@@ -601,7 +601,7 @@ pub async fn get_playlist_tracks(
         offset += limit;
     }
 
-    Ok(all)
+    Ok(PlaylistListing::whole(all))
 }
 
 pub async fn get_artist(id: &str) -> SoundomeResult<Artist> {

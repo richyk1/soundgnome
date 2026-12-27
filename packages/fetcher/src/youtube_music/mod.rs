@@ -14,7 +14,9 @@ use rustypipe::{
 use shared::{
     errors::Error,
     http::HttpClientBuilder,
-    models::{AccountPlaylist, Album, Artist, Platform, Playlist, PlaylistTrack, Track},
+    models::{
+        AccountPlaylist, Album, Artist, Platform, Playlist, PlaylistListing, PlaylistTrack, Track,
+    },
     types::SoundomeResult,
 };
 use std::sync::Arc;
@@ -62,7 +64,7 @@ impl YoutubeMusic {
 
     /// Playlists the connected account made or saved.
     pub async fn list_account_playlists() -> SoundomeResult<Vec<AccountPlaylist>> {
-        let tiles = auth::tiles("FEmusic_liked_playlists").await?;
+        let tiles = auth::tiles("FEmusic_liked_playlists").await?.0;
         Ok(library::playlists(&tiles))
     }
 
@@ -82,9 +84,10 @@ impl YoutubeMusic {
     }
 
     /// Tracks of a playlist only the connected account can see.
-    async fn private_tracks(&self, id: &str) -> SoundomeResult<Vec<Track>> {
+    /// The links that couldn't be read come second, and whether that is all of it last.
+    async fn private_tracks(&self, id: &str) -> SoundomeResult<(Vec<Track>, Vec<String>, bool)> {
         let semaphore = Semaphore::new(Self::MAX_CONCURRENT_ENRICHMENT);
-        let tiles = auth::tiles(&format!("VL{id}")).await?;
+        let (tiles, complete) = auth::tiles(&format!("VL{id}")).await?;
         let tracks = tiles.iter().map(|tile| async {
             let _permit = semaphore.acquire().await.ok()?;
             let id = tile
@@ -92,22 +95,30 @@ impl YoutubeMusic {
                 .as_str()?;
             // The TV has no albums or artist ids, but the tracks themselves are public.
             match self.client.query().music_details(id).await {
-                Ok(details) => Some(
-                    self.get_complete_track_from_music_track(details.track)
-                        .await,
-                ),
+                Ok(details) => Some(Ok(self
+                    .get_complete_track_from_music_track(details.track)
+                    .await)),
                 Err(e) => {
                     tracing::warn!("No details for YouTube Music track {id}: {e}");
-                    let (title, lines) = auth::title_and_lines(tile)?;
-                    Some(mappers::track_from_names(
-                        id,
-                        title,
-                        lines.into_iter().next(),
-                    ))
+                    Some(match auth::title_and_lines(tile) {
+                        Some((title, lines)) => Ok(mappers::track_from_names(
+                            id,
+                            title,
+                            lines.into_iter().next(),
+                        )),
+                        None => Err(format!("https://music.youtube.com/watch?v={id}")),
+                    })
                 }
             }
         });
-        Ok(join_all(tracks).await.into_iter().flatten().collect())
+        let (mut read, mut unread) = (Vec::new(), Vec::new());
+        for track in join_all(tracks).await.into_iter().flatten() {
+            match track {
+                Ok(track) => read.push(track),
+                Err(url) => unread.push(url),
+            }
+        }
+        Ok((read, unread, complete))
     }
 
     pub fn new() -> SoundomeResult<Self> {
@@ -276,11 +287,11 @@ impl Source for YoutubeMusic {
         })
     }
 
-    async fn get_playlist_tracks_from_url(&self, _url: &str) -> SoundomeResult<Vec<PlaylistTrack>> {
+    async fn get_playlist_tracks_from_url(&self, _url: &str) -> SoundomeResult<PlaylistListing> {
         let playlist_id = self
             .get_playlist_id_from_url(_url)
             .ok_or(Error::InvalidUrl(_url.to_string()))?;
-        let tracks = match self.read_playlist(&playlist_id).await {
+        let (tracks, unread, complete) = match self.read_playlist(&playlist_id).await {
             Ok(mut playlist) => {
                 // A page holds 100 tracks.
                 playlist
@@ -290,8 +301,10 @@ impl Source for YoutubeMusic {
                     .map_err(|e| {
                         Error::Custom(format!("Failed to fetch all playlist tracks: {e}"))
                     })?;
-                self.enrich_tracks_with_limit(playlist.tracks.items.into_iter())
-                    .await
+                let tracks = self
+                    .enrich_tracks_with_limit(playlist.tracks.items.into_iter())
+                    .await;
+                (tracks, Vec::new(), true)
             }
             Err(e) if !auth::is_connected() => return Err(e),
             Err(_) => self.private_tracks(&playlist_id).await?,
@@ -301,7 +314,7 @@ impl Source for YoutubeMusic {
             tracks.len()
         );
 
-        Ok(tracks
+        let tracks = tracks
             .iter()
             .enumerate()
             .map(|(i, track)| PlaylistTrack {
@@ -311,7 +324,12 @@ impl Source for YoutubeMusic {
                 position: Some(i as u32),
                 original_available: None,
             })
-            .collect())
+            .collect();
+        Ok(PlaylistListing {
+            tracks,
+            unread,
+            complete,
+        })
     }
 
     async fn get_artist_from_url(&self, url: &str) -> SoundomeResult<Artist> {

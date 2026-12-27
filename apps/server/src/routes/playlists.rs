@@ -5,7 +5,7 @@ use std::{
 
 use diesel::SqliteConnection;
 use domain::ports::repositories::PlaylistQuery;
-use domain::services::ServiceLayer;
+use domain::services::{playlist_service::PlaylistService, ServiceLayer};
 use rocket::{delete, get, http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
@@ -271,8 +271,7 @@ pub async fn get_labels(
         let mut labels = Vec::new();
         for playlist in services.playlist_service.get_all(conn)? {
             let url = playlist.source_url.as_deref().unwrap_or_default();
-            let liked = fetcher::soundcloud::Soundcloud::is_likes_url(url)
-                || fetcher::spotify::Spotify::is_liked_url(url);
+            let liked = PlaylistService::is_liked(url);
             let Some(id) = playlist.id.filter(|_| liked || synced.contains(url)) else {
                 continue;
             };

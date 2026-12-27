@@ -16,7 +16,8 @@ use shared::{
     errors::Error,
     http::HttpClientBuilder,
     models::{
-        AccountPlaylist, Album, Artist, Platform, Playlist, PlaylistTrack, SimplifiedTrack, Track,
+        AccountPlaylist, Album, Artist, Platform, Playlist, PlaylistListing, PlaylistTrack,
+        SimplifiedTrack, Track,
     },
     types::SoundomeResult,
 };
@@ -97,6 +98,7 @@ impl Soundcloud {
         Ok(self
             .get_all_liked_tracks()
             .await?
+            .0
             .into_iter()
             .map(|basic_track| {
                 let waveform_url =
@@ -220,7 +222,8 @@ impl Soundcloud {
             .ok_or_else(|| Error::NotFound(format!("signed stream URL for track {}", track_id)))
     }
 
-    async fn get_all_liked_tracks(&self) -> Result<Vec<BasicTrack>, Error> {
+    /// All liked tracks, and whether nothing is missing from them.
+    async fn get_all_liked_tracks(&self) -> Result<(Vec<BasicTrack>, bool), Error> {
         if auth::stored_token().is_none() {
             return Err(Error::Custom(
                 "SoundCloud is not connected. Add your session token in Tools, then Providers."
@@ -242,6 +245,7 @@ impl Soundcloud {
         let mut liked: Vec<BasicTrack> = Vec::new();
         let mut seen_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
         let mut skipped_playlists = 0usize;
+        let mut complete = true;
 
         loop {
             let uri = format!("/users/{}/likes", user_id);
@@ -259,10 +263,12 @@ impl Soundcloud {
             let json: serde_json::Value = serde_json::from_str(&result)
                 .map_err(|e| Error::Internal(format!("Failed to parse likes response: {}", e)))?;
 
-            let items = match json.get("collection").and_then(|c| c.as_array()) {
-                Some(items) if !items.is_empty() => items.clone(),
-                _ => break,
-            };
+            // A page can be empty while there are more after it.
+            let items = json
+                .get("collection")
+                .and_then(|c| c.as_array())
+                .cloned()
+                .ok_or_else(|| Error::Internal("SoundCloud sent no list of likes".to_string()))?;
             for item in items {
                 let Some(track_value) = item.get("track") else {
                     skipped_playlists += 1;
@@ -274,7 +280,10 @@ impl Soundcloud {
                             liked.push(track);
                         }
                     }
-                    Err(e) => tracing::warn!("Skipping unreadable liked track: {}", e),
+                    Err(e) => {
+                        complete = false;
+                        tracing::warn!("Skipping unreadable liked track: {}", e);
+                    }
                 }
             }
 
@@ -289,6 +298,7 @@ impl Soundcloud {
 
             page += 1;
             if page > MAX_LIKES_PAGES {
+                complete = false;
                 tracing::warn!(
                     "Stopping likes pagination after {} pages, {} tracks so far",
                     page,
@@ -304,7 +314,7 @@ impl Soundcloud {
             skipped_playlists
         );
 
-        Ok(liked)
+        Ok((liked, complete))
     }
 
     // =================
@@ -740,10 +750,10 @@ impl Source for Soundcloud {
         })
     }
 
-    async fn get_playlist_tracks_from_url(&self, url: &str) -> Result<Vec<PlaylistTrack>, Error> {
+    async fn get_playlist_tracks_from_url(&self, url: &str) -> Result<PlaylistListing, Error> {
         if Self::is_likes_url(url) {
-            let liked = self.get_all_liked_tracks().await?;
-            return Ok(liked
+            let (liked, complete) = self.get_all_liked_tracks().await?;
+            let tracks = liked
                 .into_iter()
                 .enumerate()
                 .map(|(i, basic_track)| {
@@ -758,7 +768,12 @@ impl Source for Soundcloud {
                         original_available,
                     }
                 })
-                .collect());
+                .collect();
+            return Ok(PlaylistListing {
+                tracks,
+                unread: Vec::new(),
+                complete,
+            });
         }
 
         let tracks = self
@@ -767,7 +782,7 @@ impl Source for Soundcloud {
             .await
             .map_err(|_| Error::NotFound(format!("SoundCloud playlist tracks from {}", url)))?;
 
-        Ok(join_all(
+        let tracks = join_all(
             tracks
                 .into_iter()
                 .map(|track| self.get_complete_track_from_music_track(track)),
@@ -782,7 +797,8 @@ impl Source for Soundcloud {
             position: Some(i as u32),
             original_available: None,
         })
-        .collect())
+        .collect();
+        Ok(PlaylistListing::whole(tracks))
     }
 
     async fn get_artist_from_url(&self, url: &str) -> Result<Artist, Error> {

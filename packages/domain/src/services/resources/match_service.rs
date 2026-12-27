@@ -365,6 +365,31 @@ impl MatchService {
         Ok(sure)
     }
 
+    /// Those of these tracks that were looked up everywhere without finding anything, and
+    /// have no copy the user has yet to choose from.
+    pub fn unmatched(
+        &self,
+        conn: &mut SqliteConnection,
+        among: &HashSet<i32>,
+    ) -> SoundomeResult<Vec<Track>> {
+        let mut tracks = self.worth_a_lookup(conn, ReviewGroup::NoMatch)?;
+        tracks.retain(|t| {
+            t.validation_reason.as_deref() == Some(ReviewGroup::NO_MATCH)
+                && t.id.is_some_and(|id| among.contains(&id))
+                && t.file_path.as_ref().is_some_and(|p| p.exists())
+        });
+        let saved = self.saved(conn, &tracks)?;
+        tracks.retain(|t| {
+            t.id.and_then(|id| saved.get(&id))
+                .is_some_and(|candidates| candidates.is_empty())
+        });
+        if !tracks.is_empty() {
+            let undecided = self.copies_service.undecided(conn)?;
+            tracks.retain(|t| t.id.is_none_or(|id| !undecided.contains(&id)));
+        }
+        Ok(tracks)
+    }
+
     /// The match `certain_matches` offered for this track, unless the track was dealt
     /// with or the recording added since.
     pub fn certain_match_of(

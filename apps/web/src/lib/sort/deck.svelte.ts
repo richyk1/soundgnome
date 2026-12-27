@@ -3,7 +3,7 @@ import {
   applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
   getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
   getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions,
-  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, rejectValidation, removeCopies,
+  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, removeCopies,
 } from '../api';
 import { artwork } from '../artwork';
 import { settled } from '../connection.svelte';
@@ -623,7 +623,7 @@ export class Deck {
       return { tally: 'for later', undo: () => { this.later.delete(id); note(); } };
     }
     if (answer === 'remove' && 'track' in card) {
-      return { tally: 'removed', undo: this.settle(card), send: () => rejectValidation(card.track.id) };
+      return { tally: 'removed', undo: this.settle(card), send: () => removeCopies([card.track.id]) };
     }
     if (answer === 'remove' && card.kind === 'copies') return this.removeSong(card);
     const yes = answer === 'yes';
@@ -634,7 +634,7 @@ export class Deck {
         return {
           tally: yes ? 'added' : 'removed',
           undo: this.settle(card),
-          send: () => (yes ? this.approve(card.track.id, {}) : rejectValidation(card.track.id)),
+          send: () => (yes ? this.approve(card.track.id, {}) : removeCopies([card.track.id])),
         };
       case 'blocked': {
         const version = this.versionOf(card);
@@ -642,7 +642,7 @@ export class Deck {
         return {
           tally: yes ? 'added' : 'removed',
           undo: this.settle(card),
-          send: () => (yes && url ? this.approve(card.track.id, { provider_url: url }) : rejectValidation(card.track.id)),
+          send: () => (yes && url ? this.approve(card.track.id, { provider_url: url }) : removeCopies([card.track.id])),
         };
       }
       case 'pair': {

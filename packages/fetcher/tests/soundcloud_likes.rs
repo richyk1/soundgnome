@@ -57,7 +57,8 @@ async fn fetches_every_liked_track() {
     let tracks = soundcloud
         .get_playlist_tracks_from_url(Soundcloud::LIKES_URL)
         .await
-        .expect("failed to fetch likes");
+        .expect("failed to fetch likes")
+        .tracks;
 
     println!("fetched {} liked tracks", tracks.len());
     if let Some(first) = tracks.first() {

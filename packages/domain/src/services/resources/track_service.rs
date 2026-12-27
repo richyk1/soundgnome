@@ -15,6 +15,7 @@ use crate::services::resources::track_ops::delete_track_with_cascade;
 
 /// Patch applied when a user approves a pending validation.
 /// All fields are optional; only provided fields overwrite the existing value.
+#[derive(Default)]
 pub struct ValidationPatch {
     pub title: Option<String>,
     /// Replaces the track's artists when provided (list of names).
