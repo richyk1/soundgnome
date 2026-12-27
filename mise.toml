@@ -1,0 +1,3 @@
+# pnpm for this project, the same version as "packageManager" in package.json. Node comes from your own mise setup.
+[tools]
+pnpm = "10.8.0"

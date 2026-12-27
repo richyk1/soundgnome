@@ -6,7 +6,7 @@ This guide describes the local setup expected by the current repository.
 
 - Rust stable toolchain
 - [Forge](https://github.com/0xtlt/forge), which the `pnpm` scripts use in place of `cargo`. Plain `cargo` works too
-- `pnpm`
+- `pnpm`. With [mise](https://mise.jdx.dev), `mise install` gets the right version
 - `ffmpeg`
 - `yt-dlp` (used for YouTube/YouTube Music search and download — see [../operations/youtube-search-configuration.md](../operations/youtube-search-configuration.md))
 - SQLite
