@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { fly, slide } from 'svelte/transition';
-  import { getYoutubeCandidates, cleanTrackWithAI } from './api';
+  import { getVersions, cleanTrackWithAI } from './api';
   import { matchLookup } from './matchLookup.svelte';
   import type { PendingValidationDto, PatchValidationBody, MatchCandidateDto } from './types';
   import ArtistMultiSelect from './library/ArtistMultiSelect.svelte';
@@ -30,12 +30,12 @@
   // Which button is working or just finished. Only one action runs per song.
   let busy: { key: string; phase: 'working' | 'done' } | null = $state(null);
 
-  // YouTube versions of a blocked track. The search (yt-dlp, several subprocesses
+  // Versions elsewhere of a blocked track. The search (yt-dlp, several subprocesses
   // per track) is expensive, so it runs on demand.
-  let youtubeRequested = $state(false);
-  let youtubeLoading = $state(false);
-  let youtubeCandidates: MatchCandidateDto[] = $state([]);
-  let youtubeError: string | null = $state(null);
+  let versionsRequested = $state(false);
+  let versionsLoading = $state(false);
+  let versions: MatchCandidateDto[] = $state([]);
+  let versionsError: string | null = $state(null);
   let showOthers = $state(false);
 
   // editable copies, reset whenever the track changes
@@ -63,7 +63,7 @@
   // Metadata matches are looked up ahead of time by the server.
   let lookup = $derived(matchLookup.get(track.id));
   let matchCandidates = $derived(
-    isDrmProtected ? youtubeCandidates : lookup && lookup !== 'failed' ? lookup.candidates : [],
+    isDrmProtected ? versions : lookup && lookup !== 'failed' ? lookup.candidates : [],
   );
 
   // Best first. The first one is the suggestion, the rest sit behind a toggle.
@@ -73,7 +73,7 @@
   // Waiting on an answer: the slot holds its final height so nothing below jumps.
   let looking = $derived(
     isDrmProtected
-      ? youtubeLoading || !youtubeRequested
+      ? versionsLoading || !versionsRequested
       : !lookup || (lookup !== 'failed' && lookup.state === 'searching'),
   );
 
@@ -83,7 +83,7 @@
     if (isDrmProtected)
       return topMatch
         ? { kind: 'pick' as const, label: 'Download this version' }
-        : { kind: 'find' as const, label: 'Find on YouTube' };
+        : { kind: 'find' as const, label: 'Find another version' };
     if (isPartialMatch && (looking || topMatch))
       return { kind: 'pick' as const, label: 'Use this match', disabled: !topMatch };
     return { kind: 'add' as const, label: 'Add to library' };
@@ -152,17 +152,17 @@
 
   onMount(() => { if (startEditing) startEdit(); });
 
-  async function searchYoutube() {
-    if (youtubeLoading) return;
-    youtubeRequested = true;
-    youtubeLoading = true;
-    youtubeError = null;
+  async function searchVersions() {
+    if (versionsLoading) return;
+    versionsRequested = true;
+    versionsLoading = true;
+    versionsError = null;
     try {
-      youtubeCandidates = await getYoutubeCandidates(track.id);
+      versions = await getVersions(track.id);
     } catch (e: unknown) {
-      youtubeError = failure('search YouTube', e, false);
+      versionsError = failure('search for other versions', e, false);
     } finally {
-      youtubeLoading = false;
+      versionsLoading = false;
     }
   }
 
@@ -372,10 +372,10 @@
   <button
     type="button"
     class="btn-primary"
-    aria-busy={youtubeLoading}
-    aria-disabled={youtubeLoading || undefined}
-    onclick={searchYoutube}
-  >Find on YouTube</button>
+    aria-busy={versionsLoading}
+    aria-disabled={versionsLoading || undefined}
+    onclick={searchVersions}
+  >Find another version</button>
 {/snippet}
 
 {#snippet matchBody(c: MatchCandidateDto, tail?: string)}
@@ -488,27 +488,27 @@
             {#if topMatch}
               Saving downloads "{topMatch.title}" from {providerName(topMatch.provider)}.
             {:else}
-              Find a YouTube version to save these changes.
+              Find another version to save these changes.
             {/if}
           </p>
         {/if}
       </div>
-    {:else if showsCandidates && (!isDrmProtected || youtubeRequested)}
+    {:else if showsCandidates && (!isDrmProtected || versionsRequested)}
       <div transition:slide={{ duration: duration(200) }}>
         <div class="match" class:reserve={looking} class:bare={!topMatch && !looking}>
           {#if looking}
-            <p class="m-head">{isDrmProtected ? 'Searching YouTube' : 'Looking for a match'}</p>
+            <p class="m-head">{isDrmProtected ? 'Searching Spotify and YouTube' : 'Looking for a match'}</p>
             <span class="sk sk-a"></span>
             <span class="sk sk-b"></span>
             <span class="sk sk-c"></span>
-          {:else if youtubeError}
-            <p class="error">{youtubeError}</p>
-            <button type="button" class="quiet find" onclick={searchYoutube}>Try again</button>
+          {:else if versionsError}
+            <p class="error">{versionsError}</p>
+            <button type="button" class="quiet find" onclick={searchVersions}>Try again</button>
           {:else if !topMatch}
             <div class="m-headline">
               <p class="m-head">
                 {#if isDrmProtected}
-                  No YouTube version found
+                  No other version found
                 {:else if lookup === 'failed'}
                   Couldn't look for matches. Trying again.
                 {:else if lookup?.state === 'unavailable'}
@@ -524,7 +524,7 @@
           {:else}
             <div class="m-headline">
               <p class="m-head">
-                {isDrmProtected ? 'Best YouTube version' : 'Suggested match'}
+                {isDrmProtected ? 'Best other version' : 'Suggested match'}
                 {#if !isDrmProtected}
                   <span class="score">{sureness(topMatch)}</span>
                 {:else if topMatch.provider}

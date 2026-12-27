@@ -147,8 +147,9 @@ export async function lookUpMatches(ids: number[], refresh = false): Promise<Mat
   return res.json();
 }
 
-export async function getYoutubeCandidates(id: number): Promise<MatchCandidateDto[]> {
-  const res = await fetch(`${BASE}/validations/${id}/youtube-candidates`);
+/** Where a blocked track can be downloaded instead. */
+export async function getVersions(id: number): Promise<MatchCandidateDto[]> {
+  const res = await fetch(`${BASE}/validations/${id}/versions`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(body.message ?? res.statusText);

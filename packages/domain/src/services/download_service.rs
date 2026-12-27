@@ -2097,16 +2097,10 @@ impl DownloadService {
                 provider_url
             );
 
-            let provider_platform = if provider_url.contains("music.youtube.com") {
-                Platform::YoutubeMusic
-            } else {
-                Platform::Youtube
-            };
-
             let provider_ref = Reference {
                 id: None,
                 ref_type: ReferenceType::Provider,
-                platform: provider_platform,
+                platform: Platform::from_url(provider_url),
                 external_id: None,
                 external_url: Some(provider_url.clone()),
             };
@@ -2159,39 +2153,23 @@ impl DownloadService {
     // == Sub private and utils methods (internal)
     // ============================================================================================
 
-    /// Search YouTube and YouTube Music for provider candidates matching a pending track.
-    /// Returns all results unfiltered so the user can select the correct video manually.
-    /// Intended for DRM-protected SoundCloud tracks that could not be auto-downloaded.
-    pub async fn get_youtube_provider_candidates(
-        &self,
-        track: &Track,
-    ) -> SoundomeResult<Vec<tagger::enricher::MatchCandidate>> {
-        let results = downloader::search_youtube_candidates(track).await?;
-
-        let candidates = results
+    /// Versions of a pending track that can be downloaded elsewhere, for when its own
+    /// source blocks it. The user picks one.
+    pub async fn find_versions(&self, track: &Track) -> SoundomeResult<Vec<MatchCandidate>> {
+        let found = downloader::search_versions(track).await?;
+        Ok(found
             .into_iter()
-            .map(|t| {
-                let provider = t
-                    .get_provider()
-                    .and_then(|r| r.external_url.clone())
-                    .map(|u| {
-                        if u.contains("music.youtube.com") {
-                            "youtube_music"
-                        } else {
-                            "youtube"
-                        }
-                    })
-                    .unwrap_or("youtube")
-                    .to_string();
-                tagger::enricher::MatchCandidate {
-                    track: t,
-                    score: 1.0,
-                    provider,
+            .map(|track| MatchCandidate {
+                provider: match track.get_provider().map(|p| p.platform) {
+                    Some(Platform::Spotify) => "spotify",
+                    Some(Platform::YoutubeMusic) => "youtube_music",
+                    _ => "youtube",
                 }
+                .to_string(),
+                score: 1.0,
+                track,
             })
-            .collect();
-
-        Ok(candidates)
+            .collect())
     }
 
     // ============================================================================================

@@ -828,12 +828,14 @@ pub async fn get_recent(
 }
 
 // ================================================================================================
-// YouTube provider candidates (for DRM-protected SoundCloud tracks)
+// Versions elsewhere (for DRM-protected SoundCloud tracks)
 // ================================================================================================
 
+/// Where a track that its own source blocks can be downloaded instead: Spotify,
+/// YouTube Music and YouTube.
 #[openapi]
-#[get("/validations/<id>/youtube-candidates")]
-pub async fn get_youtube_provider_candidates(
+#[get("/validations/<id>/versions")]
+pub async fn get_versions(
     id: i32,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
@@ -847,7 +849,7 @@ pub async fn get_youtube_provider_candidates(
         .map_err(internal)?;
     services
         .download_service
-        .get_youtube_provider_candidates(&track)
+        .find_versions(&track)
         .await
         .map(|candidates| {
             Json(

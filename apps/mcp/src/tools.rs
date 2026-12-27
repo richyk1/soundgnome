@@ -234,10 +234,10 @@ pub fn catalog() -> Vec<Tool> {
         http("count_pending_validations", "Number of tracks awaiting manual validation.", M::GET, "/validations/count", vec![], false),
         http("list_pending_validations", "List tracks awaiting manual validation (staged).", M::GET, "/validations", vec![], false),
         http("get_validation_matches", "MusicBrainz match candidates for a pending track.", M::GET, "/validations/{id}/matches", vec![pid("id", "Pending track ID")], false),
-        http("get_validation_youtube_candidates", "YouTube candidates usable as provider_url for a pending track.", M::GET, "/validations/{id}/youtube-candidates", vec![pid("id", "Pending track ID")], false),
+        http("get_validation_versions", "Versions on Spotify and YouTube usable as provider_url for a pending track.", M::GET, "/validations/{id}/versions", vec![pid("id", "Pending track ID")], false),
         http(
             "approve_validation",
-            "Approve a pending track: optionally override metadata, then tag, move and finalize it. Provide provider_url (YouTube/YT Music) when the track has no staged file (e.g. DRM-protected SoundCloud).",
+            "Approve a pending track: optionally override metadata, then tag, move and finalize it. Provide provider_url (Spotify/YouTube/YT Music) when the track has no staged file (e.g. DRM-protected SoundCloud).",
             M::PATCH, "/validations/{id}",
             vec![
                 pid("id", "Pending track ID"),

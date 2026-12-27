@@ -10,7 +10,7 @@ const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_RESULT_CHARS: usize = 60_000;
 
 const INSTRUCTIONS: &str = "Soundome music library manager. Typical validation flow: \
-list_pending_validations -> get_validation_matches / get_validation_youtube_candidates -> \
+list_pending_validations -> get_validation_matches / get_validation_versions -> \
 approve_validation (with metadata fixes) or reject_validation. Imports: import_url, then get_task for collections.";
 
 pub struct McpServer {

@@ -65,6 +65,7 @@ changed after that point.
   Pages show what you last saw, and playback picks up where it stopped.
 - Fixed: the sidebar and **Data quality** showed different numbers, and a track waiting for
   review was counted twice when you also have another copy of it.
+- A track that SoundCloud blocks can be downloaded from Spotify too, not only from YouTube.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

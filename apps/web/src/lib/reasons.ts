@@ -5,7 +5,7 @@
  */
 const KNOWN: [RegExp, string, boolean][] = [
   [/missing on disk/i, 'Its file is gone. Remove the track, or add the file again.', false],
-  [/no staged file|provider_url/i, "There's no file for this track yet. Pick a YouTube version first.", false],
+  [/no staged file|provider_url/i, "There's no file for this track yet. Pick another version first.", false],
   [/no downloadable source/i, "That version can't be downloaded. Pick another one.", false],
   [/forbidden|\b403\b|read-only/i, "You don't have permission to change the library.", false],
   [/disk is full|no space left/i, 'The disk is full.', false],

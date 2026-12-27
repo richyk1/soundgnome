@@ -477,7 +477,7 @@ fn rocket() -> _ {
                 routes::validations::set_auto_approve,
                 routes::validations::get_sure_matches,
                 routes::validations::approve_sure_matches,
-                routes::validations::get_youtube_provider_candidates,
+                routes::validations::get_versions,
                 routes::validations::reenrich_pending,
                 routes::download::download,
                 routes::tasks::get_all,

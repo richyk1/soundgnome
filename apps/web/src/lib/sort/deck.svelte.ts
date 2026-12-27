@@ -2,7 +2,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import {
   applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
   getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
-  getPendingPage, getRemoteReferenceAudit, getSureMatches, getYoutubeCandidates,
+  getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions,
   ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, rejectValidation,
 } from '../api';
 import { artwork } from '../artwork';
@@ -469,7 +469,7 @@ export class Deck {
 
   private async findVersions(id: number) {
     try {
-      const found = await getYoutubeCandidates(id);
+      const found = await getVersions(id);
       this.versions.set(id, found.toSorted((a, b) => b.score - a.score).filter(versionUrl).slice(0, VERSIONS));
     } catch {
       this.versions.set(id, 'failed');

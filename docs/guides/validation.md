@@ -91,4 +91,4 @@ Enabling AI metadata cleanup ([guides/ai-metadata.md](ai-metadata.md)) before sy
 | `POST` | `/api/validations/sure/approve` | Add these tracks (`ids`) with their match, in a background task |
 | `POST` | `/api/validations/matches` | Saved candidates for several tracks (`ids`); moves missing ones to the front of the queue. `refresh: true` looks them up again |
 | `GET` | `/api/validations/:id/matches` | Candidates for one track: saved ones, else a live lookup |
-| `GET` | `/api/validations/:id/youtube-candidates` | Search YouTube and YouTube Music for DRM fallback |
+| `GET` | `/api/validations/:id/versions` | Where a blocked track can be downloaded instead: Spotify, YouTube Music and YouTube |

@@ -215,8 +215,8 @@ pub(super) async fn download(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_completed_path;
     use super::credential_json;
+    use super::parse_completed_path;
     use std::path::PathBuf;
 
     #[test]
@@ -233,10 +233,8 @@ mod tests {
 
     #[test]
     fn parse_completed_path_requires_last_line_under_tmp_dir() {
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "spotirip-unit-{:016x}",
-            rand::random::<u64>()
-        ));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("spotirip-unit-{:016x}", rand::random::<u64>()));
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let inside = tmp_dir.join("song.flac");
         std::fs::write(&inside, b"x").unwrap();
@@ -246,12 +244,15 @@ mod tests {
             tmp_dir.join("older.ogg").display(),
             inside.display()
         );
-        assert_eq!(parse_completed_path(&stdout, &tmp_dir), Some(inside.clone()));
+        assert_eq!(
+            parse_completed_path(&stdout, &tmp_dir),
+            Some(inside.clone())
+        );
 
-        let outside = tmp_dir
-            .parent()
-            .unwrap()
-            .join(format!("spotirip-outside-{:016x}.flac", rand::random::<u64>()));
+        let outside = tmp_dir.parent().unwrap().join(format!(
+            "spotirip-outside-{:016x}.flac",
+            rand::random::<u64>()
+        ));
         std::fs::write(&outside, b"x").unwrap();
         let escaping = format!("Audio completed: {}\n", outside.display());
         assert_eq!(parse_completed_path(&escaping, &tmp_dir), None);

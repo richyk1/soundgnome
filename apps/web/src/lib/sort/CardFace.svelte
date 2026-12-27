@@ -39,10 +39,10 @@
   }
 </script>
 
-{#snippet art(track: PendingValidationDto, src: string | null)}
+{#snippet art(track: PendingValidationDto, src: string | null, from = track.references)}
   <div class="art">
     <PixelCover size="large" src={usable(deck.about.get(`track:${track.id}`)?.art ?? src)} seed="track:{track.id}" loading="eager" />
-    <span class="source"><SourceTag references={track.references} /></span>
+    <span class="source"><SourceTag references={from} /></span>
     {#if player && playable(track)}
       {@const on = player.isPlaying(track.id, 'library')}
       <button type="button" class="play" aria-label={on ? `Pause ${track.title}` : `Play ${track.title}`} onclick={() => player.play(toPlayer(track))}>
@@ -86,18 +86,18 @@
 {:else if card.kind === 'blocked'}
   {@const version = deck.versionOf(card)}
   {@const found = deck.versions.get(card.track.id)}
-  {@render art(card.track, version?.cover ?? card.track.cover)}
+  {@render art(card.track, version?.cover ?? card.track.cover, version?.references)}
   <div class="text">
     <h2>{question}</h2>
     <dl>
       {@render line('Liked', card.track.title, facts(card.track), page(card.track)?.external_url ?? null)}
-      {#if version}{@render line('YouTube', version.title, facts(version), matchPage(version))}{/if}
+      {#if version}{@render line(platformLabel(version.provider.replace('_', '')), version.title, facts(version), matchPage(version))}{/if}
     </dl>
     <p class="note">
-      {#if version === undefined}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Looking on YouTube
-      {:else if found === 'failed'}Couldn't search YouTube. <button type="button" class="again" onclick={() => deck.retryVersions(card.track.id)}>Try again</button>
+      {#if version === undefined}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Looking on Spotify and YouTube
+      {:else if found === 'failed'}Couldn't search. <button type="button" class="again" onclick={() => deck.retryVersions(card.track.id)}>Try again</button>
       {:else if version}SoundCloud blocks this download.
-      {:else}SoundCloud blocks this download, and YouTube doesn't have it.{/if}
+      {:else}SoundCloud blocks this download, and it isn't on Spotify or YouTube.{/if}
     </p>
   </div>
 {:else if reading}

@@ -213,6 +213,60 @@ pub fn register_providers() {
     register_catalogue_provider();
 }
 
+/// What Spotify's search has for a track. Empty when Spotify is off, or doesn't answer.
+pub(crate) async fn search_versions(track: &Track) -> Vec<Track> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+    if !config::Config::get().downloader.prefer_spotify_audio || !auth::is_connected() {
+        return Vec::new();
+    }
+    let artist = track.artists.first().map_or("", |a| a.name.as_str());
+    let query = format!("{artist} {}", track.title);
+    let found = tokio::time::timeout(LIMIT, search_tracks(&query))
+        .await
+        .unwrap_or_else(|_| Err(Error::Custom("no answer in time".to_string())));
+    found.unwrap_or_else(|e| {
+        tracing::warn!("Spotify search failed for {query:?}: {e}");
+        Vec::new()
+    })
+}
+
+/// Search over the librespot session, like the catalogue reads: the Web API's search
+/// refuses most requests.
+async fn search_tracks(query: &str) -> SoundomeResult<Vec<Track>> {
+    use fetcher::spotify::webapi::SpotifyCatalogueProvider;
+    /// The right one is at the top, or not there.
+    const RESULTS: usize = 5;
+
+    let words: String = query
+        .bytes()
+        .map(|b| match b {
+            b' ' => "+".to_string(),
+            b if b.is_ascii_alphanumeric() => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect();
+    let session = auth::session().await?;
+    let context = session
+        .spclient()
+        .get_context(&format!("spotify:search:{words}"))
+        .await
+        .map_err(|e| Error::Custom(format!("Spotify search failed: {e}")))?;
+
+    let mut found = Vec::new();
+    let uris = context.pages.iter().flat_map(|page| &page.tracks);
+    for id in uris
+        .filter_map(|t| t.uri().strip_prefix("spotify:track:"))
+        .take(RESULTS)
+    {
+        found.push(
+            metadata::LibrespotCatalogueProvider
+                .get_track(id, ReferenceType::Provider)
+                .await?,
+        );
+    }
+    Ok(found)
+}
+
 #[async_trait]
 impl Provider for Spotify {
     /// The provider *is* the Spotify track: no matching is needed, so this just

@@ -179,8 +179,12 @@ pub async fn download(
             youtube_music.download(&url, track_title, output_dir).await
         }
         Platform::SoundCloud => {
-            // DRM fallback: if the provider resolved to YouTube/YTMusic, use that downloader.
+            // Blocked on SoundCloud: the provider is where another version was found.
             match provider.platform {
+                Platform::Spotify => {
+                    let mut sp = spotify::Spotify;
+                    sp.download(&url, track_title, output_dir).await
+                }
                 Platform::Youtube => {
                     let mut youtube = youtube::Youtube::new();
                     youtube.download(&url, track_title, output_dir).await
@@ -199,24 +203,31 @@ pub async fn download(
     }
 }
 
-/// Search YouTube Music and YouTube for all candidates matching the track.
-/// Returns raw results without similarity filtering so the user can pick manually.
-/// Results from YouTube Music are listed first.
-pub async fn search_youtube_candidates(track: &Track) -> SoundomeResult<Vec<Track>> {
-    let youtube = youtube::Youtube::new();
-    let youtube_music = youtube_music::YoutubeMusic::new();
+/// How alike a version on Spotify has to be to be offered. Its search always answers
+/// with something, also when it doesn't have the track.
+const SPOTIFY_VERSION_MIN: f64 = 0.7;
 
-    let mut all: Vec<Track> = Vec::new();
+/// Every version of a track that can be downloaded elsewhere, for the user to pick
+/// from: Spotify, which has the best audio, then YouTube Music and YouTube.
+pub async fn search_versions(track: &Track) -> SoundomeResult<Vec<Track>> {
+    let (spotify, youtube_music, youtube) = tokio::join!(
+        spotify::search_versions(track),
+        async { youtube_music::YoutubeMusic::new().search_all(track).await },
+        async { youtube::Youtube::new().search_all(track).await },
+    );
+    let mut all = spotify;
+    all.retain(|found| track.compare(found) >= SPOTIFY_VERSION_MIN);
+    all.sort_by(|a, b| track.compare(b).total_cmp(&track.compare(a)));
+    // The same recording is often on a single and on an album.
+    all.truncate(1);
 
-    match youtube_music.search_all(track).await {
+    match youtube_music {
         Ok(results) => all.extend(results),
         Err(e) => tracing::warn!("YouTube Music candidate search failed: {}", e),
     }
-
-    match youtube.search_all(track).await {
+    match youtube {
         Ok(results) => all.extend(results),
         Err(e) => tracing::warn!("YouTube candidate search failed: {}", e),
     }
-
     Ok(all)
 }
