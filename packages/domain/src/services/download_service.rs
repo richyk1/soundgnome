@@ -3627,6 +3627,31 @@ pub(crate) fn matched_overlap_secs(fp_a: &[u32], fp_b: &[u32]) -> f32 {
         .sum()
 }
 
+/// [`matched_overlap_secs`] for tracks in the library, which are compared again and
+/// again. An alignment takes about a millisecond, looking it up nothing.
+pub(crate) fn remembered_overlap_secs(fp_a: &[u32], fp_b: &[u32]) -> f32 {
+    use std::{
+        collections::HashMap,
+        hash::{DefaultHasher, Hash, Hasher},
+        sync::{LazyLock, Mutex},
+    };
+    static KNOWN: LazyLock<Mutex<HashMap<(u64, u64), f32>>> = LazyLock::new(Default::default);
+
+    let hash = |fp: &[u32]| {
+        let mut hasher = DefaultHasher::new();
+        fp.hash(&mut hasher);
+        hasher.finish()
+    };
+    let key = (hash(fp_a), hash(fp_b));
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&secs) = known().get(&key) {
+        return secs;
+    }
+    let secs = matched_overlap_secs(fp_a, fp_b);
+    known().insert(key, secs);
+    secs
+}
+
 /// How much of two tracks can overlap at all: a fingerprint only covers the first
 /// minutes of a longer one.
 fn comparable_secs(fp_a: &[u32], fp_b: &[u32], secs: i32) -> f32 {
@@ -3693,23 +3718,22 @@ pub(crate) fn same_recordings(
 ) -> Vec<(usize, usize)> {
     use std::collections::HashMap;
 
-    let mut index: HashMap<u32, Vec<usize>> = HashMap::new();
-    for (i, print) in prints.iter().enumerate() {
-        for &value in print.iter().flatten() {
-            let holders = index.entry(value).or_default();
-            if holders.last() != Some(&i) {
-                holders.push(i);
-            }
-        }
-    }
+    // One sorted list of (value, track): millions of values, so no table of small lists.
+    let mut values: Vec<(u32, u32)> = prints
+        .iter()
+        .enumerate()
+        .flat_map(|(i, print)| print.iter().flatten().map(move |&value| (value, i as u32)))
+        .collect();
+    values.sort_unstable();
+    values.dedup();
     let mut shared: HashMap<(usize, usize), u32> = HashMap::new();
-    for holders in index.values() {
+    for holders in values.chunk_by(|a, b| a.0 == b.0) {
         if holders.len() > FINGERPRINT_INDEX_MAX_DF {
             continue;
         }
-        for (at, &a) in holders.iter().enumerate() {
-            for &b in &holders[at + 1..] {
-                *shared.entry((a, b)).or_default() += 1;
+        for (at, &(_, a)) in holders.iter().enumerate() {
+            for &(_, b) in &holders[at + 1..] {
+                *shared.entry((a as usize, b as usize)).or_default() += 1;
             }
         }
     }
@@ -3743,7 +3767,7 @@ fn same_recording(
     if (da - db).abs() > LOOSE_DURATION_SECS {
         return false;
     }
-    matched_overlap_secs(a, b)
+    remembered_overlap_secs(a, b)
         >= FINGERPRINT_SAME_MASTER_COVERAGE * comparable_secs(a, b, da.max(db))
 }
 

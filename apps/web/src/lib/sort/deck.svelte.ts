@@ -35,8 +35,9 @@ const OFFERED_KEY = 'soundome.sort.auto-offered';
 const STREAK = 3;
 const CERTAIN = 0.9;
 const EMPTY_KEY = 'soundome.sort.empty-kept';
-/** Finding songs you have twice is quick, unless the server just started. */
-const COPIES_MS = 2_500;
+/** Finding songs you have twice is quick, unless the server just started. Then the
+ *  others are dealt first. */
+const COPIES_MS = 15_000;
 
 export type Answer = 'yes' | 'no' | 'later';
 type Kind = 'artist' | 'album';
@@ -286,6 +287,9 @@ export class Deck {
         }
         for (const { track } of [best, ...rest]) this.copied.add(track.id);
       }
+      // It took too long and they were dealt already. The card on top stays put.
+      const [top, ...under] = this.cards;
+      if (top) this.cards = [top, ...under.filter((card) => !('track' in card) || !this.copied.has(card.track.id))];
     } catch {
       // The other cards don't depend on it; the next visit looks again.
     }

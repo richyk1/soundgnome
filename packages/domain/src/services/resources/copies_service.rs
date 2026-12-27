@@ -16,7 +16,7 @@ use crate::{
     ports::repositories::TrackRepository,
     services::{
         data_quality_service::DataQualityService,
-        download_service::{matched_overlap_secs, same_recordings, stored_fingerprint, uf_find},
+        download_service::{remembered_overlap_secs, same_recordings, stored_fingerprint, uf_find},
         sound,
     },
 };
@@ -211,7 +211,7 @@ pub(crate) fn sounds_alike(a: &Option<Vec<u32>>, b: &Option<Vec<u32>>) -> Option
     let (Some(a), Some(b)) = (a, b) else {
         return None;
     };
-    Some(matched_overlap_secs(a, b) >= SHARED_SECS)
+    Some(remembered_overlap_secs(a, b) >= SHARED_SECS)
 }
 
 /// Whether two files of one release hold the same song. Another cut of it counts,

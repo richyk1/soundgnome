@@ -41,7 +41,7 @@
 
 {#snippet art(track: PendingValidationDto, src: string | null)}
   <div class="art">
-    <PixelCover size="large" src={usable(src)} seed="track:{track.id}" loading="eager" />
+    <PixelCover size="large" src={usable(deck.about.get(`track:${track.id}`)?.art ?? src)} seed="track:{track.id}" loading="eager" />
     <span class="source"><SourceTag references={track.references} /></span>
     {#if player && playable(track)}
       {@const on = player.isPlaying(track.id, 'library')}

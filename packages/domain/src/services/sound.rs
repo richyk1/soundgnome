@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{LazyLock, Mutex},
-    time::SystemTime,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rustfft::{num_complex::Complex, FftPlanner};
@@ -110,6 +110,48 @@ impl<T: Clone> Measured<T> {
     }
 }
 
+/// Highest tones by path, with the size and time of the file. The only slow part, so
+/// they are kept across restarts, beside the waveforms.
+type Tones = HashMap<PathBuf, (u64, u64, Option<u32>)>;
+const TONES_FILE: &str = "data/tones.json";
+static TONES: LazyLock<Mutex<Tones>> = LazyLock::new(|| {
+    let saved = std::fs::read(TONES_FILE).ok();
+    Mutex::new(
+        saved
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default(),
+    )
+});
+
+fn remembered_highest_tone(path: &Path) -> Option<u32> {
+    let meta = std::fs::metadata(path).ok()?;
+    let changed = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    let stamp = (meta.len(), changed.as_secs());
+    let tones = || TONES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(len, secs, found)) = tones().get(path) {
+        if (len, secs) == stamp {
+            return found;
+        }
+    }
+    let found = highest_tone(path);
+    tones().insert(path.to_path_buf(), (stamp.0, stamp.1, found));
+    found
+}
+
+fn save_tones() {
+    let json = {
+        let mut tones = TONES.lock().unwrap_or_else(|e| e.into_inner());
+        tones.retain(|path, _| path.exists());
+        serde_json::to_vec(&*tones)
+    };
+    let saved = json
+        .map_err(std::io::Error::from)
+        .and_then(|json| std::fs::write(TONES_FILE, json));
+    if let Err(e) = saved {
+        tracing::warn!("Could not save the measured sounds: {e}");
+    }
+}
+
 static SOUNDS: Measured<Option<Sound>> = Measured::new();
 static ORIGINS: Measured<Origin> = Measured::new();
 
@@ -119,7 +161,7 @@ pub fn measure(track: &Track) -> Option<Sound> {
     SOUNDS.get(path, || {
         Some(Sound {
             quality: track.audio_quality()?,
-            highest_hz: highest_tone(path)?,
+            highest_hz: remembered_highest_tone(path)?,
             efficiency: efficiency(path),
         })
     })?
@@ -127,6 +169,8 @@ pub fn measure(track: &Track) -> Option<Sound> {
 
 /// Measures many files at once, for the calls that follow.
 pub fn measure_all(tracks: &[&Track]) {
+    let known = || TONES.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let before = known();
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -139,6 +183,9 @@ pub fn measure_all(tracks: &[&Track]) {
             });
         }
     });
+    if known() != before {
+        save_tones();
+    }
 }
 
 /// The release its tags name, if any.
