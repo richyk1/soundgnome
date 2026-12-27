@@ -54,6 +54,7 @@ changed after that point.
 - Uploading a track whose audio file is gone puts the file back.
 - **Data quality** shows a song you have twice as one card, with both copies side by side.
   The best one is picked for you, and the sharper cover is kept.
+- Cards in **Data quality** show where the audio came from.
 - Files are judged by how they sound: a FLAC made from a compressed video no longer beats a
   better file, and a copy with the wrong length never does.
 - Uploaded files are recognized by the Spotify release in their tags, so playlists find them.

@@ -2,6 +2,7 @@
   // What is printed on a card: the question, and only what helps to answer it.
   import { getContext } from 'svelte';
   import PixelCover from '../PixelCover.svelte';
+  import SourceTag from '../SourceTag.svelte';
   import { platformLabel } from '../library/platform';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../player';
   import type { CopyDto, MatchCandidateDto, PendingValidationDto } from '../types';
@@ -40,6 +41,7 @@
 {#snippet art(track: PendingValidationDto, src: string | null)}
   <div class="art">
     <PixelCover size="large" src={usable(src)} seed="track:{track.id}" loading="eager" />
+    <span class="source"><SourceTag references={track.references} /></span>
     {#if player && playable(track)}
       {@const on = player.isPlaying(track.id, 'library')}
       <button type="button" class="play" aria-label={on ? `Pause ${track.title}` : `Play ${track.title}`} onclick={() => player.play(toPlayer(track))}>
@@ -119,7 +121,7 @@
       {@const on = player?.isPlaying(track.id, 'library') ?? false}
       <div class="copy">
         <button type="button" role="radio" aria-checked={kept} class="side" class:keep={kept} onclick={() => deck.keepSide(track.id)}>
-          <span class="side-art"><PixelCover size="large" src={usable(deck.about.get(`track:${track.id}`)?.art ?? track.cover)} seed="track:{track.id}" loading="eager" /></span>
+          <span class="side-art"><PixelCover size="large" src={usable(deck.about.get(`track:${track.id}`)?.art ?? track.cover)} seed="track:{track.id}" loading="eager" /><span class="source"><SourceTag references={track.references} /></span></span>
           <span class="t">{track.title}</span>
           <span class="sub">{names(track.artists)}</span>
           <span class="sub fact">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
@@ -214,7 +216,13 @@
   .copy { position: relative; display: grid; min-width: 0; min-height: 0; }
   /* On the cover, wherever its size puts the other corners. */
   .copy .play { inset: 28px auto auto 28px; }
-  .copy .side-art { width: 100%; }
+  .copy .side-art { position: relative; width: 100%; }
+  .source { position: absolute; bottom: 12px; left: 12px; display: flex; }
+  .copy .source { bottom: 8px; left: 8px; }
+  @media (max-width: 400px) {
+    .copy .source { bottom: 6px; left: 6px; }
+    .copy .source :global(.tag) { gap: 4px; padding: 0 7px; font-size: 11px; }
+  }
   .copy + .copy { border-left: 1px solid var(--border-soft); }
   .side .fact { margin-top: 6px; color: var(--text); }
   .side + .side { border-left: 1px solid var(--border-soft); }
