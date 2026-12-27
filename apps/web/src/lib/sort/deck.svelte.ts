@@ -6,6 +6,7 @@ import {
   ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, rejectValidation,
 } from '../api';
 import { artwork } from '../artwork';
+import { settled } from '../connection.svelte';
 import { answeredTracks } from '../outbox';
 import { failure } from '../reasons';
 import { toasts } from '../toasts.svelte';
@@ -247,6 +248,9 @@ export class Deck {
     this.pools = Deck.pools();
     this.aside = this.later.size;
     this.copied.clear();
+    await settled();
+    // Answers that couldn't be sent yet are not asked again either.
+    for (const id of answeredTracks()) this.answered.add(id);
     await Promise.race([this.findCopies(), new Promise((done) => setTimeout(done, COPIES_MS))]);
     try {
       const [sure, orphans, audits, auto] = await Promise.all([

@@ -97,8 +97,8 @@ const request = (change: Change) =>
   });
 
 /**
- * Sends a change, or keeps it for later. `null` means it is waiting: go on as if it
- * was saved. Only for changes that do no harm when they arrive twice.
+ * Sends a change, or keeps it for later. `null` means it is waiting, or was done
+ * already: go on as if it was saved. Only for changes that do no harm when they arrive twice.
  */
 export async function keep(method: string, path: string, body?: Record<string, unknown>): Promise<Response | null> {
   const behind = connection.down || waiting().some((c) => !inFlight.has(c.id));
@@ -113,7 +113,9 @@ export async function keep(method: string, path: string, body?: Record<string, u
     const res = await request(change);
     if (!GATEWAY.has(res.status)) {
       remove(change.id);
-      return res;
+      if (res.ok) return res;
+      const reply = (await res.clone().json().catch(() => null)) as { message?: string } | null;
+      return doneBefore(change, reply?.message) ? null : res;
     }
   } catch {
     // No answer. It may have arrived, so it is sent again.
@@ -122,6 +124,25 @@ export async function keep(method: string, path: string, body?: Record<string, u
   }
   void check();
   return null;
+}
+
+/**
+ * Resolves once the server has every change made before this, or can't be reached. A
+ * list fetched earlier would still ask about them: a refresh sends the last answers
+ * while the new page loads.
+ */
+export async function settled(): Promise<void> {
+  if (waiting().length === 0 || connection.down) return;
+  const away = new Promise<void>((resolve) => {
+    const stop = $effect.root(() => {
+      $effect(() => {
+        if (!connection.down) return;
+        resolve();
+        stop();
+      });
+    });
+  });
+  await Promise.race([check().then(() => sending), away]);
 }
 
 /** One entry can take over another's audio and keep its own number: see `keepCopy`. */
