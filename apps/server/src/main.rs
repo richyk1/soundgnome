@@ -534,6 +534,7 @@ fn rocket() -> _ {
                 routes::images::fetch_artist_icon,
                 routes::playlists::get_all,
                 routes::playlists::get_filters,
+                routes::playlists::get_labels,
                 routes::playlists::get_tracks,
                 routes::playlists::get_sync,
                 routes::playlists::get_account_playlists,

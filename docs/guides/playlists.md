@@ -207,3 +207,7 @@ M3U8 files are not deleted automatically when a playlist is removed from Soundom
 
 **Player shows incorrect track order**
 → The order in the M3U8 reflects the order at the time of the last sync from the source. If the source playlist has been reordered since the last sync, re-trigger a sync and then re-export.
+
+## Labels in the library
+
+A track in a list shows a label for your Spotify and SoundCloud likes, and one for every playlist that syncs automatically. A playlist loses its label when you turn its automatic sync off; the likes always have one. Syncing only adds tracks, so taking a track out of a playlist or unliking it at the source doesn't remove its label.

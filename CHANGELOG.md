@@ -65,6 +65,7 @@ changed after that point.
   Pages show what you last saw, and playback picks up where it stopped.
 - Fixed: the sidebar and **Data quality** showed different numbers, and a track waiting for
   review was counted twice when you also have another copy of it.
+- Tracks in the library show whether you liked them on Spotify or SoundCloud, and which of your synced playlists they are in.
 - Downloads from Spotify for playlists and artists are spread out: 24 a night, at random times between midnight and 8 AM. After an error they rest, longer with every one in a row. **Tools** shows what is waiting.
 - Data quality: the up arrow, or **Remove**, deletes the track on the card with its file, or every copy of a song you have twice. Undo takes it back.
 - A track that SoundCloud blocks can be downloaded from Spotify too, not only from YouTube.

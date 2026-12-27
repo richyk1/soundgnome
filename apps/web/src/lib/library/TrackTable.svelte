@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { getContext } from 'svelte';
+  import { getContext, onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import type { LibraryTrackDto } from '../types';
   import { lib, LIBRARY_PLAYER, type LibraryPlayer } from './store.svelte';
   import PixelCover from '../PixelCover.svelte';
+  import PlaylistLabels from './PlaylistLabels.svelte';
+  import { loadLabels } from './labels.svelte';
   import QualityBadge, { qualityDetail } from './QualityBadge.svelte';
   import { trackCoverSeed } from '../pixel-art';
   import { pop, collapse, duration } from '../motion';
@@ -18,6 +20,8 @@
   } = $props();
 
   const player = getContext<LibraryPlayer | undefined>(LIBRARY_PLAYER);
+
+  onMount(() => void loadLabels());
 
   function coverUrl(t: LibraryTrackDto): string | null {
     return t.cover && /^(https?:\/\/|\/)/.test(t.cover) ? t.cover : null;
@@ -63,6 +67,7 @@
     <span class="trow-sub">{secondary(t)}</span>
   </div>
 
+  <PlaylistLabels trackId={t.id} />
   <QualityBadge quality={t.quality} />
   <span class="trow-dur" title={qualityDetail(t.quality) || undefined}>{lib.fmtDuration(t.duration)}</span>
 

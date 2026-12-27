@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use diesel::SqliteConnection;
 use domain::ports::repositories::PlaylistQuery;
@@ -237,6 +240,55 @@ impl SyncStates {
                 .and_then(PlaylistSyncTaskDto::from_task),
         }
     }
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlaylistLabelDto {
+    pub id: i32,
+    pub name: String,
+    pub source: String,
+    /// The liked songs of an account.
+    pub liked: bool,
+    pub track_ids: Vec<i32>,
+}
+
+/// Liked songs, and the playlists that sync automatically, with the tracks in them.
+#[openapi]
+#[get("/playlists/labels")]
+pub async fn get_labels(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<Vec<PlaylistLabelDto>>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    db.run(move |conn| {
+        let synced: HashSet<String> = services
+            .sync_schedule_service
+            .get_enabled(conn)?
+            .into_iter()
+            .filter(|s| s.entity_type == SyncEntityType::Playlist)
+            .map(|s| fetcher::curate_source_url(&s.url))
+            .collect();
+        let mut labels = Vec::new();
+        for playlist in services.playlist_service.get_all(conn)? {
+            let url = playlist.source_url.as_deref().unwrap_or_default();
+            let liked = fetcher::soundcloud::Soundcloud::is_likes_url(url)
+                || fetcher::spotify::Spotify::is_liked_url(url);
+            let Some(id) = playlist.id.filter(|_| liked || synced.contains(url)) else {
+                continue;
+            };
+            labels.push(PlaylistLabelDto {
+                id,
+                name: playlist.name,
+                source: playlist.source.as_ref().to_string(),
+                liked,
+                track_ids: services.playlist_service.get_track_ids(conn, id)?,
+            });
+        }
+        labels.sort_by_key(|l| (!l.liked, l.id));
+        Ok(Json(labels))
+    })
+    .await
+    .map_err(internal)
 }
 
 /// Whether a playlist syncs automatically, and how its latest sync went.

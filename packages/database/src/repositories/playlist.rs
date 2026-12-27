@@ -127,6 +127,22 @@ impl PlaylistRepository for DieselPlaylistRepository {
         Ok(())
     }
 
+    fn get_track_ids(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+    ) -> SoundomeResult<Vec<i32>> {
+        schema::playlist_tracks::table
+            .filter(schema::playlist_tracks::playlist_id.eq(playlist_id))
+            .select(schema::playlist_tracks::track_id)
+            .load(conn)
+            .map_err(|e| {
+                shared::errors::Error::Database(format!(
+                    "Failed to load track ids for playlist {playlist_id}: {e}"
+                ))
+            })
+    }
+
     fn get_tracks(
         &self,
         conn: &mut SqliteConnection,

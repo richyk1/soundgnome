@@ -1,3 +1,4 @@
+import { loadLabels } from './labels.svelte';
 import { placeParts } from '../place';
 import {
   getLibraryCounts,
@@ -797,7 +798,7 @@ function createLibraryStore() {
     refreshing = true;
     invalidateAll();
     try {
-      const jobs: Promise<unknown>[] = [loadCounts(true)];
+      const jobs: Promise<unknown>[] = [loadCounts(true), loadLabels(true)];
       if (tab === 'tracks') jobs.push(loadTracks({ reset: true, background: true }));
       else if (tab === 'albums') jobs.push(loadAlbums({ reset: true, background: true }));
       else if (tab === 'artists') jobs.push(loadArtists({ reset: true, background: true }));

@@ -135,6 +135,15 @@ impl PlaylistService {
         self.playlist_repo.renumber_positions(conn, playlist_id)
     }
 
+    /// The ids of all tracks in the playlist.
+    pub fn get_track_ids(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+    ) -> shared::types::SoundomeResult<Vec<i32>> {
+        self.playlist_repo.get_track_ids(conn, playlist_id)
+    }
+
     /// Return all finalized tracks in the playlist, ordered by position.
     pub fn get_tracks(
         &self,

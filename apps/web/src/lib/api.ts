@@ -630,6 +630,22 @@ export async function getPlaylists(): Promise<LibraryPlaylistDto[]> {
   return fetchAllPages((page, pageSize) => getPlaylistsPage({ page, pageSize }));
 }
 
+export interface PlaylistLabelDto {
+  id: number;
+  name: string;
+  source: string;
+  /** The liked songs of an account. */
+  liked: boolean;
+  track_ids: number[];
+}
+
+/** Liked songs and synced playlists, with the tracks in them. */
+export async function getPlaylistLabels(): Promise<PlaylistLabelDto[]> {
+  const res = await fetch(`${BASE}/playlists/labels`);
+  if (!res.ok) throw new Error(res.statusText);
+  return res.json();
+}
+
 export async function getPlaylistTracks(id: number): Promise<PlaylistTrackDto[]> {
   const res = await fetch(`${BASE}/playlists/${id}/tracks`);
   if (!res.ok) throw new Error(`Failed to fetch playlist tracks: ${res.statusText}`);

@@ -461,6 +461,12 @@ pub trait PlaylistRepository: Send + Sync {
         track_id: i32,
         position: Option<i32>,
     ) -> SoundomeResult<()>;
+    /// The ids of all tracks in a playlist.
+    fn get_track_ids(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+    ) -> SoundomeResult<Vec<i32>>;
     /// Return all finalized tracks belonging to a playlist, ordered by position.
     fn get_tracks(
         &self,
