@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashSet},
     fs::File,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use schemars::JsonSchema;
@@ -272,6 +272,35 @@ pub fn version_qualifiers_conflict(title1: &str, title2: &str) -> bool {
     extract_version_qualifiers(title1) != extract_version_qualifiers(title2)
 }
 
+/// Bytes of audio in an MP4 file, which can also hold covers and the space of old ones.
+fn mp4_audio_len(path: &Path) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    if !path.extension().is_some_and(|e| e == "m4a" || e == "mp4") {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let mut total = 0;
+    let mut head = [0u8; 16];
+    // Each part starts with its size and name; a size of 1 means the real one follows.
+    while file.read_exact(&mut head[..8]).is_ok() {
+        let mut len = u64::from(u32::from_be_bytes(head[..4].try_into().ok()?));
+        let mut read = 8;
+        if len == 1 {
+            file.read_exact(&mut head[8..]).ok()?;
+            len = u64::from_be_bytes(head[8..].try_into().ok()?);
+            read = 16;
+        }
+        let rest = len.checked_sub(read)?;
+        if &head[4..8] == b"mdat" {
+            total += rest;
+        }
+        file.seek(SeekFrom::Current(i64::try_from(rest).ok()?))
+            .ok()?;
+    }
+    (total > 0).then_some(total)
+}
+
 /// Words in a title that don't name the song.
 const TITLE_EXTRAS: &[&str] = &[
     "audio", "bootleg", "download", "dl", "edit", "feat", "flip", "free", "ft", "lyric", "lyrics",
@@ -482,12 +511,28 @@ impl Track {
         let mut probed = symphonia::default::get_probe()
             .format(&hint, mss, &Default::default(), &Default::default())
             .ok()?;
-        // ffmpeg copies this label of an MP4 file into whatever it converts it to.
-        let from_mp4 = probed.format.metadata().current().is_some_and(|meta| {
-            meta.tags()
+        // A cover saved in the file can be as large as minutes of audio.
+        let mut pictures = 0;
+        let mut from_mp4 = false;
+        let mut read = |meta: &symphonia::core::meta::MetadataRevision| {
+            pictures += meta.visuals().iter().map(|v| v.data.len()).sum::<usize>();
+            // ffmpeg copies this label of an MP4 file into whatever it converts it to.
+            from_mp4 |= meta
+                .tags()
                 .iter()
-                .any(|tag| tag.key.eq_ignore_ascii_case("MAJOR_BRAND"))
-        });
+                .any(|tag| tag.key.eq_ignore_ascii_case("MAJOR_BRAND"));
+        };
+        // An MP3's tags come before the audio, the others' are part of it.
+        if let Some(meta) = probed.metadata.get().as_ref().and_then(|m| m.current()) {
+            read(meta);
+        }
+        if let Some(meta) = probed.format.metadata().current() {
+            read(meta);
+        }
+        // Ogg writes pictures as text, which takes a third more.
+        if path.extension().is_some_and(|e| e == "ogg" || e == "opus") {
+            pictures = pictures * 4 / 3;
+        }
         let params = &probed
             .format
             .default_track()
@@ -500,7 +545,9 @@ impl Track {
             return None;
         }
         let seconds = frames as f64 / sample_rate as f64;
-        let bitrate_bps = (file_len as f64 * 8.0 / seconds) as u32;
+        let audio_len =
+            mp4_audio_len(path).unwrap_or_else(|| file_len.saturating_sub(pictures as u64));
+        let bitrate_bps = (audio_len as f64 * 8.0 / seconds) as u32;
 
         Some(AudioQuality {
             lossless: LOSSLESS_CODECS.contains(&params.codec) && !from_mp4,

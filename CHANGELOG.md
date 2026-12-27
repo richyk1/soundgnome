@@ -59,6 +59,7 @@ changed after that point.
   better file, and a copy with the wrong length never does.
 - Uploaded files are recognized by the Spotify release in their tags, so playlists find them.
 - Fixed: tracks longer than about three minutes were not recognized by their sound.
+- Fixed: the bitrate of a file counted the cover saved in it, so it was shown too high.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

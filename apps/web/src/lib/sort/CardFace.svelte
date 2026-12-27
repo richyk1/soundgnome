@@ -127,8 +127,8 @@
           <span class="t">{track.title}</span>
           <span class="sub">{names(track.artists)}</span>
           <span class="verdict" class:better>{verdict}</span>
-          {#if why}<span class="sub">{why}</span>{/if}
-          <span class="sub">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
+          {#if why}<span class="sub why">{why}</span>{/if}
+          <span class="sub facts">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
           <span class="stays">{kept ? 'Stays' : 'Tap to keep this one'}</span>
         </button>
         {#if player && playable(track)}
@@ -214,28 +214,35 @@
   .note a, .again { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); cursor: pointer; text-decoration: none; }
   .note a:hover, .again:hover { text-decoration: underline; }
 
-  .sides { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / 1fr 1fr; }
-  .side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 20px; overflow: hidden; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
-  .copy { position: relative; display: grid; min-width: 0; min-height: 0; }
+  /* Both sides share their rows, so what belongs together lines up:
+     cover, name, artist, verdict, reason, facts, and which one stays. */
+  .sides { flex: 1; min-height: 0; display: grid; grid-template: minmax(56px, max-content) repeat(5, auto) minmax(max-content, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+  .side { position: relative; grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); justify-items: start; min-width: 0; padding: 20px; overflow: hidden; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+  .side .t { grid-row: 2; }
+  .side .sub { grid-row: 3; }
+  .side .verdict, .songs { grid-row: 4; }
+  .side .why { grid-row: 5; }
+  .side .facts { grid-row: 6; }
+  .stays { grid-row: 7; align-self: end; }
+  .copy { position: relative; grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
   /* On the cover, wherever its size puts the other corners. */
   .copy .play { inset: 28px auto auto 28px; }
-  .copy .side-art { position: relative; width: 100%; }
+  .copy .side-art { position: relative; }
   .source { position: absolute; bottom: 12px; left: 12px; display: flex; }
   .copy .source { bottom: 8px; left: 8px; }
   @media (max-width: 400px) {
     .copy .source { bottom: 6px; left: 6px; }
     .copy .source :global(.tag) { gap: 4px; padding: 0 7px; font-size: 11px; }
   }
-  .copy + .copy { border-left: 1px solid var(--border-soft); }
   .verdict { margin-top: 10px; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--text); }
   .verdict.better { color: var(--success); }
-  .side + .side { border-left: 1px solid var(--border-soft); }
-  .side-art { flex: 0 1 auto; min-height: 56px; max-width: 100%; margin-bottom: 12px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-control); background: var(--surface); }
+  /* Drawn over the edge: a border would make this side narrower than the other. */
+  .copy + .copy::before, .side + .side::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 1px; background: var(--border-soft); }
+  .side-art { box-sizing: border-box; width: 100%; max-height: calc(100% - 12px); margin-bottom: 12px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-control); background: var(--surface); }
   .side-art.round { border-radius: 50%; }
-  .side > :not(.side-art) { flex: none; }
   .side .t { font-size: 15px; font-weight: 600; }
   .songs { margin-top: 6px; font-size: 13px; line-height: 1.4; color: var(--muted-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  .stays { margin-top: auto; padding-top: 12px; font-size: 13px; color: var(--muted-2); }
+  .stays { padding-top: 12px; font-size: 13px; color: var(--muted-2); }
   .side.keep .stays { font-weight: 600; color: var(--accent); }
 
   .offer { padding: 0 20px 20px; }
