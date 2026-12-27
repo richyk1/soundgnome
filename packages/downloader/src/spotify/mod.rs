@@ -229,19 +229,23 @@ pub fn is_available() -> bool {
 
 /// What Spotify's search has for a track. Empty when Spotify is off, or doesn't answer.
 pub(crate) async fn search_versions(track: &Track) -> Vec<Track> {
-    const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
     if !is_available() {
         return Vec::new();
     }
-    let artist = track.artists.first().map_or("", |a| a.name.as_str());
-    let query = format!("{artist} {}", track.title);
-    let found = tokio::time::timeout(LIMIT, search_tracks(&query))
-        .await
-        .unwrap_or_else(|_| Err(Error::Custom("no answer in time".to_string())));
-    found.unwrap_or_else(|e| {
-        tracing::warn!("Spotify search failed for {query:?}: {e}");
+    find(track).await.unwrap_or_else(|e| {
+        tracing::warn!("Spotify search failed for {}: {e}", track.display());
         Vec::new()
     })
+}
+
+/// The first results of Spotify's search for a track.
+pub async fn find(track: &Track) -> SoundomeResult<Vec<Track>> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+    let artist = track.artists.first().map_or("", |a| a.name.as_str());
+    let query = format!("{artist} {}", track.title);
+    tokio::time::timeout(LIMIT, search_tracks(&query))
+        .await
+        .unwrap_or_else(|_| Err(Error::Custom("no answer in time".to_string())))
 }
 
 /// Search over the librespot session, like the catalogue reads: the Web API's search

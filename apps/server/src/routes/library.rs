@@ -149,6 +149,7 @@ pub async fn counts(
         move |conn| -> shared::types::SoundomeResult<LibraryCountsDto> {
             let tracks = services.track_service.count(conn)?;
             let needs_validation = services.track_service.count_pending_validations(conn)?;
+            let waiting = services.track_service.count_waiting(conn)?;
             let albums = services.album_service.count(conn)?;
             let artists = services.artist_service.count(conn)?;
             let playlists = services.playlist_service.count(conn)?;
@@ -163,7 +164,7 @@ pub async fn counts(
             }
             Ok(LibraryCountsDto {
                 tracks,
-                tracks_finalized: (tracks - needs_validation).max(0),
+                tracks_finalized: (tracks - needs_validation - waiting).max(0),
                 needs_validation,
                 albums,
                 artists,

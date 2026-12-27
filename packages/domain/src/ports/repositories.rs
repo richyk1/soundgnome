@@ -186,6 +186,9 @@ pub trait TrackRepository: Send + Sync {
     /// if it was dealt with in the meantime.
     fn promote_to_possible_match(&self, conn: &mut SqliteConnection, id: i32)
         -> SoundomeResult<()>;
+    /// Tracks without a file that wait for a nightly download from Spotify. They count
+    /// as neither pending nor in the library.
+    fn count_waiting(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
     /// Number of pending tracks per `validation_reason`.
     fn count_pending_by_reason(
         &self,
@@ -629,7 +632,8 @@ pub struct SpotifyPace {
 }
 
 pub trait SpotifyQueueRepository: Send + Sync {
-    /// Does nothing but update the position for a song that is already waiting.
+    /// For a song that is already waiting it only updates the position, and the track it
+    /// is for.
     fn add(&self, conn: &mut SqliteConnection, song: &QueuedSong) -> SoundomeResult<()>;
     fn keep_only(
         &self,

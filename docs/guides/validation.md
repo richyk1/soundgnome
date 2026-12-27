@@ -39,7 +39,11 @@ You are still asked when the length differs by more than 8 seconds, when either 
 
 ### Liked songs
 
-A song you liked on Spotify or SoundCloud is added without asking when the lookup finds it in no music database, because there is no match to confirm. You are still asked when it is blocked, when you may have it already, or when you disliked it here.
+A song you liked on Spotify or SoundCloud is added without asking, once it was looked up. It gets the details of a match that is at least 90% certain, or else keeps its own.
+
+When SoundCloud blocks a song you liked, it is looked for on Spotify. With the same title, an artist in common and the same length it joins the [nightly downloads](spotify.md#nightly-downloads), and until then there is no card for it.
+
+You are still asked when you may have the song already, when you disliked it here, or when Spotify doesn't clearly have it.
 
 ### Adding many at once
 

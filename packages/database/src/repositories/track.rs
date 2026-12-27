@@ -183,6 +183,21 @@ impl DieselTrackRepository {
     }
 }
 
+/// Whether a blocked track is on its way from Spotify, so the user has nothing to answer.
+/// Once that failed it is asked about again.
+macro_rules! waits_for_spotify {
+    () => {
+        schema::track::file_path.is_null().and(
+            schema::track::id.eq_any(
+                schema::spotify_queue::table
+                    .filter(schema::spotify_queue::track_id.is_not_null())
+                    .filter(schema::spotify_queue::tries.eq(0))
+                    .select(schema::spotify_queue::track_id.assume_not_null()),
+            ),
+        )
+    };
+}
+
 impl TrackRepository for DieselTrackRepository {
     // =================================================================================
     // Custom
@@ -228,6 +243,7 @@ impl TrackRepository for DieselTrackRepository {
         let pending = || {
             let mut query = track::table
                 .filter(track::needs_validation.eq(true))
+                .filter(diesel::dsl::not(waits_for_spotify!()))
                 .into_boxed::<diesel::sqlite::Sqlite>();
             query = match group {
                 ReviewGroup::NoMatch => {
@@ -300,6 +316,7 @@ impl TrackRepository for DieselTrackRepository {
     ) -> SoundomeResult<Vec<(Option<String>, i64)>> {
         schema::track::table
             .filter(schema::track::needs_validation.eq(true))
+            .filter(diesel::dsl::not(waits_for_spotify!()))
             .group_by(schema::track::validation_reason)
             .select((schema::track::validation_reason, diesel::dsl::count_star()))
             .load(conn)
@@ -619,9 +636,19 @@ impl TrackRepository for DieselTrackRepository {
             })
     }
 
+    fn count_waiting(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
+        schema::track::table
+            .filter(schema::track::needs_validation.eq(true))
+            .filter(waits_for_spotify!())
+            .count()
+            .get_result(conn)
+            .map_err(map_error)
+    }
+
     fn count_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
         schema::track::table
             .filter(schema::track::needs_validation.eq(true))
+            .filter(diesel::dsl::not(waits_for_spotify!()))
             .count()
             .get_result(conn)
             .map_err(|err| {

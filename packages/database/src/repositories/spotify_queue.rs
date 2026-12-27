@@ -20,8 +20,8 @@ impl DieselSpotifyQueueRepository {
     }
 }
 
-/// What is worth downloading: not better audio for a track that is gone, not yet
-/// reviewed, or disliked.
+/// What is worth downloading: not a disliked track, nor better audio for one that is not
+/// yet reviewed.
 macro_rules! wanted {
     () => {
         spotify_queue::table
@@ -30,6 +30,7 @@ macro_rules! wanted {
                 spotify_queue::track_id.is_null().or(track::needs_validation
                     .nullable()
                     .eq(false)
+                    .or(track::file_path.is_null())
                     .and(track::rating.is_null().or(track::rating.ne("disliked")))),
             )
     };
@@ -48,7 +49,12 @@ impl SpotifyQueueRepository for DieselSpotifyQueueRepository {
             ))
             .on_conflict(spotify_queue::url)
             .do_update()
-            .set(spotify_queue::position.eq(song.position))
+            .set((
+                song.position.map(|at| spotify_queue::position.eq(at)),
+                song.track_id.map(|id| spotify_queue::track_id.eq(id)),
+                // Something to set, whatever the song brings.
+                spotify_queue::title.eq(&song.title),
+            ))
             .execute(conn)
             .map_err(map_error)?;
         Ok(())

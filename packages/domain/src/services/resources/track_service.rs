@@ -287,6 +287,10 @@ impl TrackService {
             .get_pending_page(conn, group, search, after, limit)
     }
 
+    pub fn count_waiting(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64> {
+        self.track_repo.count_waiting(conn)
+    }
+
     pub fn count_pending_by_reason(
         &self,
         conn: &mut SqliteConnection,

@@ -918,6 +918,16 @@ impl DownloadService {
                 rest.push((position, track));
                 continue;
             };
+            // Spotify still lists songs it no longer has, without a name.
+            if track.title.trim().is_empty() {
+                stats.fail(shared::models::TaskTrackError {
+                    track: url.clone(),
+                    reason: "Spotify doesn't have this song anymore".to_string(),
+                    track_id: None,
+                    provider_url: Some(url),
+                });
+                continue;
+            }
             let song = QueuedSong {
                 id: None,
                 url: curate_source_url(&url),
@@ -960,8 +970,13 @@ impl DownloadService {
         conn: &mut SqliteConnection,
         song: &QueuedSong,
     ) -> SoundomeResult<QueuedOutcome> {
-        if let Some(track_id) = song.track_id {
-            return self.improve_from_spotify(conn, track_id, &song.url).await;
+        let known = match song.track_id {
+            Some(id) => Some(self.track_service.get_by_id(conn, id)?),
+            None => None,
+        };
+        if let (Some(id), Some(false)) = (song.track_id, known.as_ref().map(|t| t.needs_validation))
+        {
+            return self.improve_from_spotify(conn, id, &song.url).await;
         }
         if self.track_service.was_removed(conn, &song.url) {
             return Ok(QueuedOutcome::NotNeeded);
@@ -970,9 +985,19 @@ impl DownloadService {
             .track_service
             .get_by_url(conn, &song.url)
             .filter(|t| t.needs_validation || self.library_file_present(t));
-        let (track, outcome) = match owned {
-            Some(track) => (track, QueuedOutcome::NotNeeded),
-            None => {
+        let blocked = known.filter(|t| t.file_path.is_none()).and_then(|t| t.id);
+        let (track, outcome) = match (owned, blocked) {
+            (Some(track), _) => (track, QueuedOutcome::NotNeeded),
+            // Its own source blocks it.
+            (None, Some(id)) => {
+                let patch = ValidationPatch {
+                    provider_url: Some(song.url.clone()),
+                    ..Default::default()
+                };
+                let track = self.finalize_validated_track(conn, id, patch).await?;
+                (track.clone(), QueuedOutcome::Added(Box::new(track)))
+            }
+            (None, None) => {
                 let track = self.download_track_from_url(&song.url, conn).await?;
                 (track.clone(), QueuedOutcome::Added(Box::new(track)))
             }

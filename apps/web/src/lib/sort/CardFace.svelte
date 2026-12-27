@@ -92,7 +92,7 @@
   <div class="text">
     <h2>{question}</h2>
     <dl>
-      {@render line('Liked', card.track.title, facts(card.track), page(card.track)?.external_url ?? null)}
+      {@render line(platformLabel(page(card.track)?.platform ?? 'soundcloud'), card.track.title, facts(card.track), page(card.track)?.external_url ?? null)}
       {#if version}{@render line(platformLabel(version.provider.replace('_', '')), version.title, facts(version), matchPage(version))}{/if}
     </dl>
     <p class="note">

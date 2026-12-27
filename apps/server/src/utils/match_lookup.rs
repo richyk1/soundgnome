@@ -22,11 +22,10 @@ use std::{
 use config::Config;
 use diesel::SqliteConnection;
 use domain::{
-    ports::repositories::ReviewGroup,
+    ports::repositories::{QueuedSong, ReviewGroup},
     services::{
         download_service::MatchCandidate,
         match_service::{self, Certain},
-        track_service::ValidationPatch,
         ServiceLayer,
     },
 };
@@ -39,7 +38,7 @@ use tokio::sync::Notify;
 
 use crate::utils::{
     identical_copies,
-    match_approval::CHANGING,
+    match_approval::{self, CHANGING},
     task_executor::{TaskExecutor, Work},
 };
 
@@ -54,6 +53,11 @@ const MAX_FAILURES: u32 = 5;
 const IDLE: Duration = Duration::from_secs(30);
 /// Least time between two rounds of approving what the user no longer wants to see.
 const AUTO_APPROVE_EVERY: Duration = Duration::from_secs(60);
+/// How certain a match has to be to give a liked song its details.
+const LIKED_MATCH_FROM: f64 = 0.9;
+/// Between two searches on Spotify, and after one that failed.
+const NEXT_BLOCKED: Duration = Duration::from_secs(10);
+const REST_SPOTIFY: Duration = Duration::from_secs(30 * 60);
 /// How long the list of tracks to check again is used before it is read anew.
 const RECHECK_LIST_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -259,9 +263,8 @@ impl MatchLookup {
                 .is_none_or(|at| at.elapsed() >= AUTO_APPROVE_EVERY)
     }
 
-    /// Add songs the user liked on Spotify or SoundCloud when no music database has them.
-    /// Asking would add nothing: the user picked them already, and there is no match to
-    /// confirm.
+    /// Add what the user liked on Spotify or SoundCloud. They picked it already, so the
+    /// match only decides on the details: those of a certain one, or else its own.
     async fn keep_likes(
         &self,
         conn: &mut SqliteConnection,
@@ -275,36 +278,21 @@ impl MatchLookup {
             state.likes_settled = true;
             state.likes_ran_at = Some(Instant::now());
         }
-        let mut liked = services.playlist_service.liked_track_ids(conn)?;
-        for (id, rating) in services.track_service.get_ratings(conn)? {
-            if rating == Rating::Disliked {
-                liked.remove(&id);
-            }
-        }
+        let liked = liked(conn, services)?;
         let mut kept = Vec::new();
-        for track in services.match_service.unmatched(conn, &liked)? {
+        for track in services.match_service.looked_up(conn, &liked)? {
             let Some(id) = track.id.filter(|id| self.state().auto_approved.insert(*id)) else {
                 continue;
             };
-            let _turn = CHANGING.lock().await;
-            // Dealt with while the others were added.
-            if !services
-                .track_service
-                .get_by_id(conn, id)
-                .is_ok_and(|t| t.needs_validation)
-            {
-                continue;
-            }
-            match services
-                .download_service
-                .finalize_validated_track(conn, id, ValidationPatch::default())
-                .await
-            {
-                Ok(track) => kept.push(TaskTrackValidation {
+            let certain = Certain::From(LIKED_MATCH_FROM);
+            let found = services.match_service.certain_match_of(conn, id, certain)?;
+            match match_approval::add(services, conn, id, found.as_ref()).await {
+                Ok(Some(track)) => kept.push(TaskTrackValidation {
                     track: track.display(),
                     track_id: None,
                     reason: None,
                 }),
+                Ok(None) => {}
                 Err(e) => tracing::warn!("Could not keep liked song {id}: {e}"),
             }
         }
@@ -316,6 +304,72 @@ impl MatchLookup {
             services.task_service.record_change(conn, label, kept);
         }
         Ok(())
+    }
+
+    /// Look on Spotify for a liked song that SoundCloud blocks, and have it downloaded in
+    /// one of the next nights when it is there without doubt. Returns when to go on.
+    async fn queue_blocked(
+        &self,
+        conn: &mut SqliteConnection,
+        services: &ServiceLayer,
+    ) -> SoundomeResult<Duration> {
+        if tasks_active(conn, services)? || !downloader::spotify::is_available() {
+            return Ok(IDLE);
+        }
+        let liked = liked(conn, services)?;
+        let Some(track) = services.match_service.next_blocked(conn, &liked)? else {
+            return Ok(RECHECK_LIST_FOR);
+        };
+        let found = match downloader::spotify::find(&track).await {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!("Could not look for blocked songs on Spotify: {e}");
+                return Ok(REST_SPOTIFY);
+            }
+        };
+        let same = found
+            .into_iter()
+            .find(|found| match_service::is_same_song(&track, found));
+        let candidates: Vec<MatchCandidate> = same
+            .iter()
+            .map(|same| MatchCandidate {
+                track: same.clone(),
+                score: 1.0,
+                provider: "spotify".to_string(),
+            })
+            .collect();
+        if let (Some(id), Some(url)) = (
+            track.id,
+            same.and_then(|same| same.get_provider()?.external_url),
+        ) {
+            tracing::info!("{} is on Spotify: {url}", track.display());
+            let owned = services.track_service.get_by_url(conn, &url);
+            match owned.filter(|t| !t.needs_validation).and_then(|t| t.id) {
+                Some(owned) => {
+                    let _turn = CHANGING.lock().await;
+                    match services.download_service.keep_copy(conn, owned, id).await {
+                        Ok(_) => return Ok(NEXT_BLOCKED),
+                        // It stays a card, and doesn't hold up the others.
+                        Err(e) => tracing::warn!("Could not merge blocked track {id}: {e}"),
+                    }
+                }
+                None => services.spotify_queue_service.add(
+                    conn,
+                    &QueuedSong {
+                        id: None,
+                        url,
+                        title: track.display(),
+                        rank: QueuedSong::NEW,
+                        track_id: Some(id),
+                        playlist_id: None,
+                        position: None,
+                        tries: 0,
+                    },
+                )?,
+            }
+        }
+        services.match_service.save(conn, &track, &candidates)?;
+        Ok(NEXT_BLOCKED)
     }
 
     fn take_wanted(&self) -> Option<i32> {
@@ -369,6 +423,8 @@ impl MatchLookup {
         let mut recheck = Recheck::default();
         // The newest track when identical copies were last looked for.
         let mut newest = None;
+        // When to look for the next blocked song on Spotify.
+        let mut blocked_at: Option<Instant> = None;
         loop {
             if self.auto_approve_due() {
                 if let Err(e) = self.auto_approve(conn, services, false) {
@@ -383,6 +439,16 @@ impl MatchLookup {
                 if let Err(e) = self.keep_likes(conn, services).await {
                     tracing::warn!("Could not keep liked songs: {e}");
                 }
+            }
+            if blocked_at.is_none_or(|at| Instant::now() >= at) {
+                let pause = self
+                    .queue_blocked(conn, services)
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!("Could not queue a blocked song: {e}");
+                        REST_SPOTIFY
+                    });
+                blocked_at = Some(Instant::now() + pause);
             }
             match self.take_queued(conn, services, &mut recheck) {
                 Ok(Some(track)) => {
@@ -521,6 +587,17 @@ struct Recheck {
     /// When no possible match was left to look up. They go first, but checking for
     /// new ones before every track would mean reading them all each time.
     no_possible_at: Option<Instant>,
+}
+
+/// What the user liked on Spotify or SoundCloud, and didn't dislike here.
+fn liked(conn: &mut SqliteConnection, services: &ServiceLayer) -> SoundomeResult<HashSet<i32>> {
+    let mut liked = services.playlist_service.liked_track_ids(conn)?;
+    for (id, rating) in services.track_service.get_ratings(conn)? {
+        if rating == Rating::Disliked {
+            liked.remove(&id);
+        }
+    }
+    Ok(liked)
 }
 
 fn store(

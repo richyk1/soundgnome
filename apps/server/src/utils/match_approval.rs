@@ -57,8 +57,9 @@ pub async fn approve(
             Some(found) => {
                 stats.current = Some(found.track.display());
                 services.task_service.update_stats(conn, task_id, &stats)?;
-                match add(services, conn, id, &found).await {
-                    Ok(track) => stats.record(&track),
+                match add(services, conn, id, Some(&found)).await {
+                    Ok(Some(track)) => stats.record(&track),
+                    Ok(None) => stats.skipped += 1,
                     Err(e) => {
                         tracing::warn!("Could not add matched track {id}: {e}");
                         stats.fail(TaskTrackError {
@@ -79,20 +80,27 @@ pub async fn approve(
     Ok(())
 }
 
-async fn add(
+/// Add a track with the details of a match, or with its own. `None` when it was dealt with
+/// in the meantime.
+pub async fn add(
     services: &ServiceLayer,
     conn: &mut SqliteConnection,
     id: i32,
-    found: &MatchCandidate,
-) -> SoundomeResult<Track> {
+    found: Option<&MatchCandidate>,
+) -> SoundomeResult<Option<Track>> {
     let _turn = CHANGING.lock().await;
+    let waiting = services.track_service.get_by_id(conn, id);
+    if !waiting.is_ok_and(|t| t.needs_validation) {
+        return Ok(None);
+    }
+    let patch = found.map(patch_from).unwrap_or_default();
     let track = services
         .download_service
-        .finalize_validated_track(conn, id, patch_from(found))
+        .finalize_validated_track(conn, id, patch)
         .await?;
     // Keeps the recording's permanent id, which also tells later copies apart.
-    if let Some(recording) = found.track.get_metadata() {
+    if let Some(recording) = found.and_then(|found| found.track.get_metadata()) {
         services.track_service.add_reference(conn, id, recording)?;
     }
-    Ok(track)
+    Ok(Some(track))
 }

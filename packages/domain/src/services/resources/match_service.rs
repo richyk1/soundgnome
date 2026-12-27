@@ -172,6 +172,49 @@ fn same_length(ours: Option<i32>, theirs: Option<i32>) -> bool {
     }
 }
 
+/// Whether a track found elsewhere is without doubt the same song: nothing in either title
+/// but the same words, an artist in common, and the same length.
+pub fn is_same_song(track: &Track, found: &Track) -> bool {
+    const NOISE: &[&str] = &[
+        "feat",
+        "ft",
+        "featuring",
+        "with",
+        "prod",
+        "free",
+        "download",
+        "dl",
+        "official",
+        "audio",
+        "out",
+        "now",
+        "original",
+        "mix",
+    ];
+    let artists =
+        |t: &Track| -> HashSet<String> { t.artists.iter().flat_map(|a| words(&a.name)).collect() };
+    let (ours, theirs) = (artists(track), artists(found));
+    let title = |t: &Track| -> HashSet<String> {
+        words(&t.title)
+            .into_iter()
+            .filter(|w| !NOISE.contains(&w.as_str()) && !ours.contains(w) && !theirs.contains(w))
+            .collect()
+    };
+    let (our_title, their_title) = (title(track), title(found));
+    // Uploaded by a label or a fan, with the artist in the title.
+    let all_ours = words(&track.title);
+    let credited = found.artists.iter().any(|artist| {
+        let name = words(&artist.name);
+        !name.is_empty() && name.iter().all(|w| all_ours.contains(w))
+    });
+    // A title that is only names says too little.
+    !our_title.is_empty()
+        && our_title == their_title
+        && (!ours.is_disjoint(&theirs) || credited)
+        && !is_other_version(track, found)
+        && matches!((track.duration, found.duration), (Some(a), Some(b)) if (a - b).abs() <= 3)
+}
+
 /// Which matches to approve together.
 #[derive(Clone, Copy)]
 pub enum Certain {
@@ -365,29 +408,50 @@ impl MatchService {
         Ok(sure)
     }
 
-    /// Those of these tracks that were looked up everywhere without finding anything, and
-    /// have no copy the user has yet to choose from.
-    pub fn unmatched(
+    /// Those of these tracks that have a file, were looked up everywhere, and have no copy
+    /// the user has yet to choose from.
+    pub fn looked_up(
         &self,
         conn: &mut SqliteConnection,
         among: &HashSet<i32>,
     ) -> SoundomeResult<Vec<Track>> {
         let mut tracks = self.worth_a_lookup(conn, ReviewGroup::NoMatch)?;
+        tracks.extend(self.worth_a_lookup(conn, ReviewGroup::Possible)?);
         tracks.retain(|t| {
-            t.validation_reason.as_deref() == Some(ReviewGroup::NO_MATCH)
-                && t.id.is_some_and(|id| among.contains(&id))
+            t.id.is_some_and(|id| among.contains(&id))
                 && t.file_path.as_ref().is_some_and(|p| p.exists())
         });
         let saved = self.saved(conn, &tracks)?;
-        tracks.retain(|t| {
-            t.id.and_then(|id| saved.get(&id))
-                .is_some_and(|candidates| candidates.is_empty())
-        });
+        tracks.retain(|t| t.id.is_some_and(|id| saved.contains_key(&id)));
+        // Blocked at first, but there is a file by now: nothing is left to look up.
+        let blocked = self
+            .track_repo
+            .get_pending_page(conn, ReviewGroup::Blocked, None, None, i64::MAX)?
+            .items;
+        tracks.extend(blocked.into_iter().filter(|t| {
+            t.id.is_some_and(|id| among.contains(&id))
+                && t.file_path.as_ref().is_some_and(|p| p.exists())
+        }));
         if !tracks.is_empty() {
             let undecided = self.copies_service.undecided(conn)?;
             tracks.retain(|t| t.id.is_none_or(|id| !undecided.contains(&id)));
         }
         Ok(tracks)
+    }
+
+    /// The next of these tracks that its source blocks and that wasn't looked for on
+    /// Spotify yet.
+    pub fn next_blocked(
+        &self,
+        conn: &mut SqliteConnection,
+        among: &HashSet<i32>,
+    ) -> SoundomeResult<Option<Track>> {
+        let mut tracks = self
+            .track_repo
+            .get_pending_page(conn, ReviewGroup::Blocked, None, None, i64::MAX)?
+            .items;
+        tracks.retain(|t| t.file_path.is_none() && t.id.is_some_and(|id| among.contains(&id)));
+        Ok(self.without_saved(conn, tracks)?.into_iter().next())
     }
 
     /// The match `certain_matches` offered for this track, unless the track was dealt
@@ -554,6 +618,29 @@ mod tests {
                 says_more(&track(uploader, title), &track(artist, found)),
                 "{title}"
             );
+        }
+    }
+
+    #[test]
+    fn only_the_very_same_song_is_without_doubt() {
+        let song = |artist: &str, title: &str, secs: i32| {
+            let mut song = track(artist, title);
+            song.duration = Some(secs);
+            song
+        };
+        let ours = song("Sammy Virji", "Nostalgia (feat. Issey Cross)", 211);
+        let mut both = song("Sammy Virji", "Nostalgia", 210);
+        both.artists.extend(track("Issey Cross", "").artists);
+        assert!(is_same_song(&ours, &both));
+        let by_label = song("Modus", "Secula - Silhouettes", 200);
+        assert!(is_same_song(&by_label, &song("Secula", "Silhouettes", 200)));
+        for other in [
+            song("Sammy Virji", "Nostalgia (Slowed)", 211),
+            song("Sammy Virji", "Nostalgia VIP", 211),
+            song("Sammy Virji", "Nostalgia", 260),
+            song("Somebody Else", "Nostalgia", 211),
+        ] {
+            assert!(!is_same_song(&ours, &other), "{}", other.display());
         }
     }
 }
