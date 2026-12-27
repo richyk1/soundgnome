@@ -14,8 +14,10 @@ const API = '/api';
 const GATEWAY = new Set([502, 503, 504, 521, 522, 523, 530]);
 const ASK_MS = 2_000;
 const TIMEOUT_MS = 5_000;
-/** What the server answers to a change it already has. */
-const DONE_BEFORE = /not found|not pending|is not finalized|must not be empty or contain/i;
+/** Whether the server refused a change because it is done already: what had to go is
+ *  gone. An approval or a like for something that is gone was not saved. */
+const doneBefore = (change: Change, message = '') =>
+  (change.method === 'DELETE' || change.method === 'POST') && /not found|not pending/i.test(message);
 
 let network: typeof fetch = (...args) => window.fetch(...args);
 /** Changes this tab is sending right now. */
@@ -155,7 +157,7 @@ function send(wasDown: boolean): Promise<void> {
       }
       remove(next.id);
       const reply = (await res.json().catch(() => null)) as { id?: number; message?: string } | null;
-      if (res.ok || DONE_BEFORE.test(reply?.message ?? '')) saved += 1;
+      if (res.ok || doneBefore(change, reply?.message)) saved += 1;
       else failed += 1;
       if (res.ok && reply?.id !== undefined && change.path.startsWith('/data-quality/copies')) {
         const { keep: kept, remove: removed } = change.body as { keep: number; remove: number };
@@ -164,7 +166,7 @@ function send(wasDown: boolean): Promise<void> {
     }
     sending = null;
     if (failed > 0) {
-      toasts.show({ id: 'unsaved', kind: 'error', text: `Couldn't save ${count(failed)}`, detail: 'Those tracks are back where they were.' }, true);
+      toasts.show({ id: 'unsaved', kind: 'error', text: `Couldn't save ${count(failed)}`, detail: "The server didn't accept them. Nothing was changed there." }, true);
     }
     if (wasDown) {
       toasts.show({ id: 'connection', kind: 'success', text: "You're back online", detail: saved > 0 ? `${count(saved)} saved.` : undefined });
