@@ -25,7 +25,6 @@ chrono = "0.4.39"
 clap = { version = "4", features = ["derive", "env"] }
 diesel = { version = "2.2.7" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-librespot-audio = { version = "0.8.0", default-features = false }
 librespot-core = { version = "0.8.0", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-metadata = { version = "0.8.0", default-features = false }
 librespot-protocol = "0.8.0"

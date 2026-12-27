@@ -54,10 +54,7 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
     match source.platform {
         Platform::Spotify => {
             let dl_cfg = &config::Config::get().downloader;
-            if dl_cfg.prefer_spotify_audio
-                && spotify::auth::is_connected()
-                && spotify::is_audio_available()
-            {
+            if dl_cfg.prefer_spotify_audio && spotify::auth::is_connected() {
                 let sp = spotify::Spotify;
                 match sp.search(track).await {
                     Ok(reference) => return Ok(reference),

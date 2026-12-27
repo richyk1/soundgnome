@@ -39,8 +39,15 @@ const REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
 // the user never registers an app or logs in twice.
 const SCOPES: &[&str] = &["streaming", "user-library-read", "playlist-read-private"];
 
-fn cache_dir() -> PathBuf {
+pub(super) fn cache_dir() -> PathBuf {
     Config::get().librespot_cache_dir()
+}
+
+/// The reusable stored-credential blob saved by the librespot session.
+pub(super) fn stored_credentials() -> SoundomeResult<Credentials> {
+    build_cache()?
+        .credentials()
+        .ok_or_else(|| Error::Custom("Spotify audio (librespot) is not connected".to_string()))
 }
 
 /// The credentials cache. Only the credentials path is set: we never keep a
@@ -211,7 +218,6 @@ pub async fn complete_login(redirect: &str) -> SoundomeResult<String> {
 
     let username = finish_login(&code, &pending.verifier).await?;
     let _ = std::fs::remove_file(pending_path());
-    super::reset_audio_circuit_breaker();
     Ok(username)
 }
 
@@ -422,8 +428,6 @@ pub fn clear() -> SoundomeResult<()> {
             session.shutdown();
         }
     }
-
-    super::reset_audio_circuit_breaker();
 
     match std::fs::remove_dir_all(cache_dir()) {
         Ok(()) => Ok(()),

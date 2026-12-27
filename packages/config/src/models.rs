@@ -503,6 +503,12 @@ pub struct DownloaderConfig {
     /// `soundcloud_cookies.txt`).
     /// ENV: SOUNDOME__DOWNLOADER__SOUNDCLOUD_COOKIES_FILE
     pub soundcloud_cookies_file: Option<String>,
+
+    /// Command or path to the SpotiRip Lossless binary for direct Spotify audio
+    /// downloads. Defaults to `spotirip-lossless` beside the server executable,
+    /// then `spotirip-lossless` on `PATH`.
+    /// ENV: SOUNDOME__DOWNLOADER__SPOTIRIP_BINARY
+    pub spotirip_binary: Option<String>,
 }
 
 impl Default for DownloaderConfig {
@@ -520,6 +526,7 @@ impl Default for DownloaderConfig {
             cookies_file: None,
             youtube_cookies_file: None,
             soundcloud_cookies_file: None,
+            spotirip_binary: None,
         }
     }
 }

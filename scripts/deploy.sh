@@ -28,6 +28,9 @@ NEW_WEB="$BUILD/web"
 exec 9>"$ROOT/data/.deploy.lock"
 flock -n 9 || { echo "Another deploy is running."; exit 1; }
 
+echo "Building SpotiRip Lossless"
+"$ROOT/scripts/build-spotirip.sh"
+
 echo "Building web app"
 pnpm --silent --filter @soundome/web build --outDir "$NEW_WEB" --emptyOutDir --logLevel error
 
