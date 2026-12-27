@@ -784,6 +784,8 @@
     return resolvingId === id && (source === undefined || resolvingSource === source);
   }
 
+  /** Something has played since the page was opened. */
+  let heardAny = false;
   /** Empties the player. */
   function unload() {
     current = null;
@@ -817,7 +819,7 @@
         if (id !== requestId || destroyed) return;
         if (res.status === 404) {
           // Restored after a refresh, but removed in the meantime: nobody asked for it.
-          if (!shouldResume) return unload();
+          if (!shouldResume || (!heardAny && track.id === persisted?.current?.id)) return unload();
           reportError(track, `“${track.title}” is no longer available.`);
           if (canStep) advance(1);
           return;
@@ -1143,7 +1145,7 @@
     preload="metadata"
     loop={repeat === 'one'}
     onplay={syncAudioState}
-    onplaying={() => { buffering = false; syncAudioState(); }}
+    onplaying={() => { buffering = false; heardAny = true; syncAudioState(); }}
     onpause={() => { buffering = false; syncAudioState(); }}
     onwaiting={() => (buffering = true)}
     ontimeupdate={syncAudioState}
