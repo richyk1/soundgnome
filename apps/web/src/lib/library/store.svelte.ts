@@ -1081,7 +1081,7 @@ function createLibraryStore() {
     if (rating === 'disliked') onTrackDisliked?.(track.id);
     try {
       const serverTrack = await setTrackRating(track.id, rating);
-      entityCache.upsertTrack(serverTrack);
+      if (serverTrack) entityCache.upsertTrack(serverTrack);
     } catch (e) {
       entityCache.upsertTrack({ ...track, rating: prev });
       void loadCounts(true);

@@ -25,6 +25,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { BACK } from './connection.svelte';
   import type { PlayerTrack, TrackSource } from './player';
   import { usesNativeAudio } from './player';
   import Waveform from './Waveform.svelte';
@@ -825,7 +826,10 @@
           return;
         }
       } catch {
-        /* probe failed (offline?): fall through to the normal retry */
+        // The server is away. Pick up here once it is back.
+        if (id !== requestId || destroyed) return;
+        window.addEventListener(BACK, () => { if (id === requestId && !destroyed) void onAudioError(); }, { once: true });
+        return;
       }
     }
     if (id !== requestId || destroyed) return;

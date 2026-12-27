@@ -79,8 +79,21 @@ export default defineConfig({
         navigateFallbackDenylist: [/./],
         runtimeCaching: [
           {
+            // Only when nothing answers, or the proxy says the server is away, the
+            // app opens from what was saved.
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkOnly',
+            options: {
+              precacheFallback: { fallbackURL: 'index.html' },
+              plugins: [
+                {
+                  fetchDidSucceed: async ({ response }) => {
+                    if ([502, 503, 504, 521, 522, 523, 530].includes(response.status)) throw new Error('away')
+                    return response
+                  },
+                },
+              ],
+            },
           },
           {
             // Never cache the API: it is live data behind the same login.

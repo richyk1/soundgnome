@@ -27,6 +27,7 @@ This directory is the main documentation hub for the repository. The content is 
 - [guides/ai-metadata.md](guides/ai-metadata.md): configure Ollama or OpenRouter to clean SoundCloud metadata automatically.
 - [guides/playlists.md](guides/playlists.md): sync playlists, schedule automatic updates, export M3U8 files.
 - [guides/local-ingest.md](guides/local-ingest.md): import audio files you already own.
+- [guides/offline.md](guides/offline.md): what works while the server is away.
 - [guides/validation.md](guides/validation.md): understand and resolve tracks flagged for manual review.
 
 ### Product

@@ -20,6 +20,9 @@
   import TabBar from './lib/TabBar.svelte';
   import BrandMark from './lib/BrandMark.svelte';
   import PixelCover from './lib/PixelCover.svelte';
+  import Toasts from './lib/Toasts.svelte';
+  import { toasts } from './lib/toasts.svelte';
+  import { BACK } from './lib/connection.svelte';
   import { observeViewport } from './lib/viewport';
   import { observeTheme, theme, getThemeLabel, isLightTheme } from './lib/theme.svelte';
   import { access, checkAccess, signIn } from './lib/access.svelte';
@@ -29,7 +32,6 @@
   import { currentItem, currentPage, pushPage, type Page } from './lib/place';
   import { duration, roll } from './lib/motion';
   import { flip } from 'svelte/animate';
-  import { fly } from 'svelte/transition';
   import {
     GLOBAL_PLAYER,
     type GlobalPlayer,
@@ -53,7 +55,6 @@
   // One audio player for the whole app, mounted in the shell (below) so playback
   // and the player bar persist across navigation. Pages drive it via context.
   let player: PlayerHandle | null = $state(null);
-  let playError: string | null = $state(null);
   let hasTrack = $state(false);
   let upNext: PlayerTrack[] = $state([]);
   // The same song can be queued twice, so its place among equals is part of the key.
@@ -79,7 +80,7 @@
 
   setContext<GlobalPlayer>(GLOBAL_PLAYER, {
     play: (track, queue) => {
-      playError = null;
+      toasts.dismiss('player');
       player?.toggle(track, queue);
     },
     isCurrent: (id, source) => player?.isCurrent(id, source) ?? false,
@@ -104,8 +105,10 @@
     refreshCounts();
     void checkAccess();
     lib.loadCounts();
-    getVersion().then((v) => (version = v));
+    getVersion().then((v) => (version = v), () => {});
     const interval = setInterval(refreshCounts, 5_000);
+    const back = () => { void refreshCounts(); void lib.loadCounts(true); };
+    window.addEventListener(BACK, back);
 
     function onKeydown(e: KeyboardEvent) {
       const tgt = e.target as HTMLElement;
@@ -140,6 +143,7 @@
       stopTheme();
       stopHaptics();
       clearInterval(interval);
+      window.removeEventListener(BACK, back);
       document.removeEventListener('keydown', onKeydown);
       window.removeEventListener('popstate', onPopState);
       document.documentElement.removeAttribute('data-player-loaded');
@@ -342,7 +346,7 @@
         bind:active={hasTrack}
         bind:upNext
         resolveSrc={resolveSrc}
-        onError={(_track, msg) => (playError = msg)}
+        onError={(_track, msg) => toasts.show({ id: 'player', kind: 'error', text: msg })}
       />
     </div>
     <div class="mobile-navigation">
@@ -350,15 +354,7 @@
     </div>
   </footer>
 
-  {#if playError}
-    <div class="play-error" role="alert" transition:fly={{ y: 12, duration: duration(200) }}>
-      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-      <span>{playError}</span>
-      <button class="play-error-x" onclick={() => (playError = null)} aria-label="Dismiss">
-        <i class="pxi pxi-close" aria-hidden="true"></i>
-      </button>
-    </div>
-  {/if}
+  <Toasts />
 </div>
 
 <HelpModal open={helpOpen} {version} onClose={() => (helpOpen = false)} />
@@ -596,44 +592,6 @@
   .player-bar.idle { visibility: hidden; }
   .mobile-navigation { display: none; }
 
-  .play-error {
-    position: fixed;
-    left: 50%;
-    top: calc(var(--app-top) + var(--app-height) - var(--app-bottom-clearance));
-    transform: translate(-50%, -100%);
-    z-index: 200;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    /* Centered with left: 50%, so size to content explicitly instead of half the viewport. */
-    width: max-content;
-    max-width: min(560px, calc(100vw - 32px));
-    max-height: calc(var(--app-height) - var(--app-bottom-clearance) - 2rem);
-    overflow-y: auto;
-    padding: 6px 6px 6px 14px;
-    border: 1px solid color-mix(in srgb, var(--error) 45%, transparent);
-    border-radius: var(--radius-control);
-    background: var(--float);
-    box-shadow: var(--float-shadow);
-    color: var(--text);
-    font-size: 14px;
-  }
-  .play-error > .pxi { font-size: 16px; color: var(--error); }
-  .play-error > span { min-width: 0; overflow-wrap: anywhere; }
-  .play-error-x {
-    display: grid;
-    place-items: center;
-    min-width: 36px;
-    min-height: 36px;
-    border: none;
-    border-radius: var(--radius-chip);
-    background: none;
-    color: var(--muted);
-    font-size: 16px;
-    cursor: pointer;
-  }
-  .play-error-x:hover { color: var(--text-bright); background: var(--surface-2); }
-
   /* ── More sheet ──────────────────────────────────────────────────────── */
   .more-sheet::backdrop { background: var(--overlay); }
   .more-sheet {
@@ -732,6 +690,8 @@
       padding-bottom: var(--app-bottom-clearance);
       scroll-padding-bottom: var(--app-bottom-clearance);
     }
+    /* Room for the small offline label. */
+    :global(:root[data-offline]) .content-panel { padding-top: 40px; }
     /* The tabs are docked and opaque; the player floats above them as a card,
        with the page showing in the gutters. No blur layer over the scrolling grid. */
     .footer-dock {

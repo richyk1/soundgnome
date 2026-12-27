@@ -60,6 +60,9 @@ changed after that point.
 - Uploaded files are recognized by the Spotify release in their tags, so playlists find them.
 - Fixed: tracks longer than about three minutes were not recognized by their sound.
 - Fixed: the bitrate of a file counted the cover saved in it, so it was shown too high.
+- **Offline mode**: when the server can't be reached, a message says so and you can keep going.
+  Answers in **Data quality** and likes are kept and sent when it is back, also after a refresh.
+  Pages show what you last saw, and playback picks up where it stopped.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

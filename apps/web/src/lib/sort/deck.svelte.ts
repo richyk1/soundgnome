@@ -3,12 +3,14 @@ import {
   applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
   getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
   getPendingPage, getRemoteReferenceAudit, getSureMatches, getYoutubeCandidates,
-  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeAlbums, mergeArtists, rejectValidation,
+  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, rejectValidation,
 } from '../api';
 import { artwork } from '../artwork';
+import { answeredTracks } from '../outbox';
 import { failure } from '../reasons';
+import { toasts } from '../toasts.svelte';
 import type {
-  CopyDto, DuplicateEntityType, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
+  CopyDto, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
   ReferenceAuditViewDto, ReviewGroup, SureMatchDto,
 } from '../types';
 
@@ -75,7 +77,7 @@ export interface Done {
   undo?: () => void;
 }
 
-const types: Record<Kind, DuplicateEntityType> = { artist: 'artists', album: 'albums' };
+const types: Record<Kind, 'artists' | 'albums'> = { artist: 'artists', album: 'albums' };
 const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
 export const names = (artists: { name: string }[]) => artists.map((a) => a.name).join(', ');
 export const clock = (s: number | null | undefined) =>
@@ -168,8 +170,6 @@ export class Deck {
   /** The slow search for duplicates is still going. */
   scanning = $state(false);
   error: string | null = $state(null);
-  /** An answer that couldn't be saved; its card is back in the stack. */
-  failed: string | null = $state(null);
   sending = $state(0);
   /** Artwork and a few song names for the two sides of a pair. */
   about = new SvelteMap<string, { art: string | null; songs: string[] }>();
@@ -185,7 +185,7 @@ export class Deck {
   private others: Card[] = [];
   private later: Set<number> = new Set(read<number[]>(LATER_KEY, []));
   /** Tracks answered this session, whatever the server still lists. */
-  private answered = new Set<number>();
+  private answered = answeredTracks();
   /** Tracks on a card about copies: which one stays comes before what it is. */
   private copied = new Set<number>();
   private merged = new Map<string, number>();
@@ -215,6 +215,8 @@ export class Deck {
   // ── Loading ────────────────────────────────────────────────────────────────
   start() {
     this.started = null;
+    // A failed start is tried again; anything else is still good.
+    if (this.error) return void this.open();
     if (this.done.length > 0 || Date.now() - this.openedAt < STALE_MS) {
       this.fill();
       // It may have been changed in Tools.
@@ -276,6 +278,7 @@ export class Deck {
     try {
       for (const { official_secs, copies: [best, ...rest] } of await getCopies()) {
         for (const other of rest) {
+          if (this.answered.has(other.track.id) || this.answered.has(best.track.id)) continue;
           this.others.unshift({
             kind: 'copies',
             key: `copies:${best.track.id}:${other.track.id}`,
@@ -449,7 +452,6 @@ export class Deck {
     if (!card || this.done.length >= ROUND || !this.canSay(card, answer)) return;
     this.exit = answer;
     this.returning = null;
-    this.failed = null;
     if (card.kind === 'auto') {
       this.cards = rest;
       write(OFFERED_KEY, true);
@@ -510,7 +512,7 @@ export class Deck {
       this.cards = top ? [top, ...rest.filter((c) => !('track' in c) || !this.answered.has(c.track.id))] : [];
       this.fill();
     } catch {
-      this.failed = "Couldn't turn on auto approve. Nothing was changed.";
+      toasts.show({ id: 'auto', kind: 'error', text: "Couldn't turn on auto approve", detail: 'Nothing was changed.' });
     }
   }
 
@@ -578,8 +580,9 @@ export class Deck {
             if (!yes) return ignoreDuplicatePair('tracks', a, b);
             const [keep, remove] = [this.root('track', card.keep), this.root('track', gone)];
             if (keep === remove) return;
-            const { id } = await keepCopy(keep, remove);
-            this.merged.set(`track:${id === keep ? remove : keep}`, id);
+            const kept = await keepCopy(keep, remove);
+            // While it waits, the outbox keeps track of which entry stays.
+            if (kept) this.merged.set(`track:${kept.id === keep ? remove : keep}`, kept.id);
           },
         };
       }
@@ -667,8 +670,7 @@ export class Deck {
   private async merge(type: Kind, from: number, to: number) {
     const [gone, keep] = [this.root(type, from), this.root(type, to)];
     if (gone === keep) return;
-    if (type === 'artist') await mergeArtists([gone], keep);
-    else await mergeAlbums([gone], keep);
+    await mergeLater(types[type], [gone], keep);
     this.merged.set(`${type}:${gone}`, keep);
   }
 
@@ -701,7 +703,7 @@ export class Deck {
         this.onSaved();
       } catch (e: unknown) {
         entry.undo?.();
-        this.failed = `${failure(`save your answer for ${nameOf(card)}`, e, false)} It's back in the stack.`;
+        toasts.show({ id: 'answer', kind: 'error', text: failure(`save your answer for ${nameOf(card)}`, e, false), detail: "It's back in the stack." });
         this.done = this.done.filter((d) => d !== entry);
         // Never swap the card someone is looking at.
         this.cards = this.cards.length > 0 ? [this.cards[0], card, ...this.cards.slice(1)] : [card];

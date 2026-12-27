@@ -2006,6 +2006,10 @@ impl DownloadService {
     ) -> SoundomeResult<Track> {
         // 1. Load current track from DB
         let mut track = self.track_service.get_by_id(conn, id)?;
+        // The same answer again: its reply was lost, not the answer.
+        if !track.needs_validation && self.library_file_present(&track) {
+            return Ok(track);
+        }
 
         // 2. Apply metadata patch
         if let Some(title) = patch.title {

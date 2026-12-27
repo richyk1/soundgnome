@@ -1,3 +1,4 @@
+import { keep } from './connection.svelte';
 import type {
   MatchLookupDto,
   SureMatchesDto,
@@ -56,6 +57,16 @@ async function fetchAllPages<T>(fetchPage: (page: number, pageSize: number) => P
   return items;
 }
 
+/** For a change that waits when the server is away: throws only what the server refused. */
+async function kept(method: string, path: string, body?: Record<string, unknown>): Promise<Response | null> {
+  const res = await keep(method, path, body);
+  if (res && !res.ok) {
+    const reply = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(reply.message ?? res.statusText);
+  }
+  return res;
+}
+
 const BASE = '/api';
 // `keepalive` lets a request finish after its tab closes.
 
@@ -78,28 +89,12 @@ export async function getPendingPage(params: {
   return res.json();
 }
 
-export async function approveValidation(
-  id: number,
-  patch: PatchValidationBody,
-): Promise<PendingValidationDto> {
-  const res = await fetch(`${BASE}/validations/${id}`, {
-    method: 'PATCH', keepalive: true,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(body.message ?? res.statusText);
-  }
-  return res.json();
+export async function approveValidation(id: number, patch: PatchValidationBody): Promise<void> {
+  await kept('PATCH', `/validations/${id}`, { ...patch });
 }
 
 export async function rejectValidation(id: number): Promise<void> {
-  const res = await fetch(`${BASE}/validations/${id}`, { method: 'DELETE', keepalive: true });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(body.message ?? res.statusText);
-  }
+  await kept('DELETE', `/validations/${id}`);
 }
 
 /** Matches certain enough to approve together. */
@@ -110,14 +105,8 @@ export async function getSureMatches(): Promise<SureMatchesDto> {
 }
 
 /** Add these tracks with their match. Runs as a background task. */
-export async function approveSureMatches(ids: number[]): Promise<ApprovalDto> {
-  const res = await fetch(`${BASE}/validations/sure/approve`, {
-    method: 'POST', keepalive: true,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids }),
-  });
-  if (!res.ok) throw new Error(`Failed to approve matches: ${res.statusText}`);
-  return res.json();
+export async function approveSureMatches(ids: number[]): Promise<void> {
+  await kept('POST', '/validations/sure/approve', { ids });
 }
 
 /** Matches from this certainty up are approved unasked, or `null` when off. */
@@ -362,20 +351,10 @@ export async function deleteTrack(id: number): Promise<void> {
   }
 }
 
-export async function setTrackRating(
-  id: number,
-  rating: 'liked' | 'disliked' | null,
-): Promise<LibraryTrackDto> {
-  const res = await fetch(`${BASE}/tracks/${id}/rating`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rating }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
-  return res.json();
+/** `null` while it waits for the server. */
+export async function setTrackRating(id: number, rating: 'liked' | 'disliked' | null): Promise<LibraryTrackDto | null> {
+  const res = await kept('PUT', `/tracks/${id}/rating`, { rating });
+  return res && res.json();
 }
 
 // ================================================================================================
@@ -1331,17 +1310,9 @@ export async function getCopies(): Promise<CopiesDto[]> {
 }
 
 /** Keeps the audio of one copy. The entry that stays can be the other one. */
-export async function keepCopy(keep: number, remove: number): Promise<{ id: number }> {
-  const res = await fetch(`${BASE}/data-quality/copies/keep`, {
-    method: 'POST', keepalive: true,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keep, remove }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
-  return res.json();
+export async function keepCopy(keep: number, remove: number): Promise<{ id: number } | null> {
+  const res = await kept('POST', '/data-quality/copies/keep', { keep, remove });
+  return res && res.json();
 }
 
 export async function getDuplicateGroups(
@@ -1360,20 +1331,13 @@ export async function getIgnoredDuplicates(
   return res.json();
 }
 
-export async function ignoreDuplicatePair(
-  entityType: DuplicateEntityType,
-  idA: number,
-  idB: number,
-): Promise<void> {
-  const res = await fetch(`${BASE}/data-quality/duplicates/${entityType}/ignore`, {
-    method: 'POST', keepalive: true,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id_a: idA, id_b: idB }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
+export async function ignoreDuplicatePair(entityType: DuplicateEntityType, idA: number, idB: number): Promise<void> {
+  await kept('POST', `/data-quality/duplicates/${entityType}/ignore`, { id_a: idA, id_b: idB });
+}
+
+/** Merges without needing the result, so it can wait. */
+export async function mergeLater(entityType: 'artists' | 'albums', sourceIds: number[], targetId: number): Promise<void> {
+  await kept('POST', `/${entityType}/merge`, { source_ids: sourceIds, target_id: targetId });
 }
 
 export async function startRemoteReferenceAudit(): Promise<{ task_id: number }> {
@@ -1392,11 +1356,7 @@ export async function getRemoteReferenceAudit(): Promise<ReferenceAuditViewDto[]
 }
 
 async function postRemoteAuditAction(path: string): Promise<void> {
-  const res = await fetch(`${BASE}${path}`, { method: 'POST', keepalive: true });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
+  await kept('POST', path);
 }
 
 export async function applyRemoteAuditName(auditId: number): Promise<void> {
@@ -1413,13 +1373,8 @@ export async function getOrphans(): Promise<OrphanedEntityDto[]> {
   return res.json();
 }
 
-export async function cleanupOrphans(): Promise<OrphanCleanupResultDto> {
-  const res = await fetch(`${BASE}/data-quality/orphans/cleanup`, { method: 'POST', keepalive: true });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
-  return res.json();
+export async function cleanupOrphans(): Promise<void> {
+  await kept('POST', '/data-quality/orphans/cleanup');
 }
 
 export async function getAiCleanupLog(limit = 50): Promise<AiCleanupLogDto[]> {

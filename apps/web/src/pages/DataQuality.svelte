@@ -5,6 +5,7 @@
   import PixelCover from '../lib/PixelCover.svelte';
   import TrackCard from '../lib/TrackCard.svelte';
   import { approveValidation, rejectValidation } from '../lib/api';
+  import { BACK } from '../lib/connection.svelte';
   import { haptic } from '../lib/haptics';
   import { roll } from '../lib/motion';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
@@ -67,8 +68,11 @@
     // Leaving means the answers stand. A closing tab sends them on its way out.
     const hide = () => deck.flushNow();
     window.addEventListener('pagehide', hide);
+    const back = () => { if (deck.error) deck.start(); };
+    window.addEventListener(BACK, back);
     return () => {
       window.removeEventListener('pagehide', hide);
+      window.removeEventListener(BACK, back);
       deck.flush();
     };
   });
@@ -144,10 +148,6 @@
     {#if deck.started}<p class="left" role="status"><a href="#tasks/{deck.started.taskId}">Adding {n(deck.started.count)} matches</a></p>
     {:else if !deck.loading && deck.left > 0}<p class="left"><span class="num" use:roll={deck.left}>{n(deck.left)}</span> left</p>{/if}
   </header>
-
-  {#if deck.failed}
-    <p class="failed" role="alert">{deck.failed}</p>
-  {/if}
 
   {#if deck.finished}
     <section class="end">
@@ -249,14 +249,13 @@
     /* Centred on the window, like the player under it, as far as the space allows. */
     padding-right: clamp(var(--space-page), 100% - 420px - var(--space-page), var(--sidebar-width) + var(--space-page)); }
   .page.playing { flex: 1 0 auto; height: 0; min-height: 590px; }
-  header, .game, .end, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
+  header, .game, .end { width: 100%; max-width: 420px; margin-inline: auto; }
   .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
   h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.05; letter-spacing: -0.035em; }
   .left { margin: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .num { display: inline-block; }
   .left a, .sub a { color: var(--accent); }
-  .failed { margin-bottom: 12px; font-size: 13px; line-height: 1.45; color: var(--error); }
 
   .round { display: flex; gap: 3px; margin-bottom: 16px; }
   .round span { flex: 1; height: 4px; border-radius: 1px; background: var(--border-strong); transition: background-color var(--motion-normal) var(--ease-out); }
