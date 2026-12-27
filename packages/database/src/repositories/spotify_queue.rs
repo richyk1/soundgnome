@@ -221,9 +221,10 @@ mod tests {
         conn.run_pending_migrations(crate::MIGRATIONS).unwrap();
         conn.batch_execute(
             "INSERT INTO playlist (id, name, source) VALUES (1, 'Liked', 'Spotify');
-             INSERT INTO track (id, title, needs_validation, rating) VALUES
-                (1, 'liked', 0, 'liked'), (2, 'plain', 0, NULL),
-                (3, 'in review', 1, NULL), (4, 'disliked', 0, 'disliked');",
+             INSERT INTO track (id, title, needs_validation, rating, file_path) VALUES
+                (1, 'liked', 0, 'liked', 'a'), (2, 'plain', 0, NULL, 'b'),
+                (3, 'in review', 1, NULL, 'c'), (4, 'disliked', 0, 'disliked', 'd'),
+                (5, 'blocked', 1, NULL, NULL), (6, 'blocked, disliked', 1, 'disliked', NULL);",
         )
         .unwrap();
         let repo = DieselSpotifyQueueRepository::new();
@@ -231,6 +232,8 @@ mod tests {
             song("plain", 3, Some(2), None),
             song("review", 1, Some(3), None),
             song("disliked", 1, Some(4), None),
+            song("blocked", 2, Some(5), None),
+            song("blocked, disliked", 2, Some(6), None),
             song("second", 2, None, Some(5)),
             song("newest", 2, None, Some(0)),
             song("unliked", 2, None, Some(1)),
@@ -241,7 +244,7 @@ mod tests {
         // The playlist doesn't have it anymore. Better audio is not part of a playlist.
         repo.keep_only(conn, 1, &["second".into(), "newest".into()])
             .unwrap();
-        assert_eq!(repo.count(conn).unwrap(), 4);
+        assert_eq!(repo.count(conn).unwrap(), 5);
 
         let now = chrono::Utc::now().naive_utc();
         let later = now + chrono::Duration::days(1);
@@ -250,7 +253,7 @@ mod tests {
             repo.postpone(conn, next.id.unwrap(), 1, later).unwrap();
             order.push(next.url);
         }
-        assert_eq!(order, ["liked", "newest", "second", "plain"]);
+        assert_eq!(order, ["liked", "blocked", "newest", "second", "plain"]);
         // A sync that finds it again doesn't make it due any sooner.
         repo.add(conn, &song("newest", 2, None, Some(3))).unwrap();
         assert!(repo.next(conn, now).unwrap().is_none());
