@@ -1332,6 +1332,11 @@ export async function keepCopy(keep: number, remove: number): Promise<{ id: numb
   return res && res.json();
 }
 
+/** Removes tracks and their files, in the library or in review. */
+export async function removeCopies(ids: number[]): Promise<void> {
+  await kept('POST', '/data-quality/copies/remove', { ids });
+}
+
 export async function getDuplicateGroups(
   entityType: DuplicateEntityType,
 ): Promise<DuplicateGroupDto[]> {

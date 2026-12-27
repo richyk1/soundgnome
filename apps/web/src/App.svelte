@@ -309,7 +309,7 @@
       <button class="nav-item" onclick={() => (helpOpen = true)}>
         <i class="pxi pxi-circle-question" aria-hidden="true"></i>
         <span class="nav-text">Help</span>
-        <kbd aria-hidden="true">?</kbd>
+        <kbd class="key" aria-hidden="true">?</kbd>
       </button>
       {#if access.account}
         <button class="nav-item" onclick={() => (accountOpen = true)} aria-label="Account: {access.account.email}" title={access.account.email}>
@@ -560,14 +560,7 @@
   .queue-artist { font-size: 12px; color: var(--muted-2); }
 
   .side-foot { margin-top: auto; }
-  kbd {
-    padding: 1px 6px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--muted-2);
-  }
+  .key { color: var(--muted-2); }
 
   /* ── Main content ────────────────────────────────────────────────────── */
   .content-panel {

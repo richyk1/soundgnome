@@ -122,10 +122,9 @@
     };
   });
 
-  // 'e' to edit / Escape to close, only while hovered / editing.
-  let hovered = $state(false);
+  // 'e' to edit / Escape to close.
   $effect(() => {
-    if (!hovered || editing) return;
+    if (editing) return;
     function onKeydown(e: KeyboardEvent) {
       const tgt = e.target as HTMLElement;
       if (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT') return;
@@ -410,8 +409,6 @@
   bind:this={rowEl}
   role="group"
   aria-label={track.title}
-  onmouseenter={() => (hovered = true)}
-  onmouseleave={() => (hovered = false)}
 >
   <div class="cover-wrap vcover">
     <PixelCover src={coverSrc} seed="track:{track.id}" />
@@ -586,7 +583,7 @@
         {/if}
       {/if}
       <div class="quiet-row">
-        <button type="button" class="quiet" class:locked={busy !== null} onclick={() => !busy && (editing = false)}>Cancel</button>
+        <button type="button" class="quiet" class:locked={busy !== null} onclick={() => !busy && (editing = false)}>Cancel<kbd class="key" aria-hidden="true">Esc</kbd></button>
       </div>
     {:else}
       {#if onApprove}
@@ -612,7 +609,7 @@
         {#if onApprove && primary.kind === 'pick' && !isDrmProtected}
           {@render act('keep', 'Keep as it is', 'Adding', 'Added', 'quiet', approve, 'add this track')}
         {/if}
-        <button type="button" class="quiet" class:locked={busy !== null} onclick={startEdit} title="Edit (e)">Edit</button>
+        <button type="button" class="quiet" class:locked={busy !== null} onclick={startEdit} title="Edit (E)">Edit<kbd class="key" aria-hidden="true">E</kbd></button>
         {#if onReject}
           {@render act('reject', 'Remove', 'Removing', 'Removed', 'quiet remove', reject, 'remove this track')}
         {/if}

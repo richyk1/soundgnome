@@ -154,7 +154,7 @@
               <td class="row-actions">
                 {#if !lib.albumMergePicking}
                   <button class="btn-ghost btn-sm btn-select" class:chosen={sel} aria-pressed={sel} onclick={(e) => { e.stopPropagation(); lib.toggleAlbumSelection(a.id); }}>{sel ? 'Selected' : 'Select'}</button>
-                  <button class="btn-rate row-icon" title="Edit" aria-label={`Edit ${a.title}`} onclick={(e) => { e.stopPropagation(); lib.startEditAlbum(a); }}><i class="pxi pxi-pencil" aria-hidden="true"></i></button>
+                  <button class="btn-rate row-icon" title="Edit (E)" aria-label={`Edit ${a.title}`} onclick={(e) => { e.stopPropagation(); lib.startEditAlbum(a); }}><i class="pxi pxi-pencil" aria-hidden="true"></i></button>
                   <button class="btn-rate row-icon row-delete" title="Delete" aria-label={`Delete ${a.title}`} onclick={(e) => { e.stopPropagation(); lib.handleDeleteAlbum(a.id); }}><i class="pxi pxi-trash" aria-hidden="true"></i></button>
                 {/if}
               </td>

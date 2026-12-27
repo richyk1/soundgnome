@@ -462,6 +462,7 @@ fn rocket() -> _ {
                 routes::data_quality::delete_audited_reference,
                 routes::data_quality::get_copies,
                 routes::data_quality::keep_copy,
+                routes::data_quality::remove_copies,
                 routes::data_quality::get_orphans,
                 routes::data_quality::cleanup_orphans,
                 routes::data_quality::get_playlist_issues,

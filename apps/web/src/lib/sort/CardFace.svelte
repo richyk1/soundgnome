@@ -45,7 +45,7 @@
     <span class="source"><SourceTag references={from} /></span>
     {#if player && playable(track)}
       {@const on = player.isPlaying(track.id, 'library')}
-      <button type="button" class="play" aria-label={on ? `Pause ${track.title}` : `Play ${track.title}`} onclick={() => player.play(toPlayer(track))}>
+      <button type="button" class="play" title={on ? 'Pause (Space)' : 'Play (Space)'} aria-label={on ? `Pause ${track.title}` : `Play ${track.title}`} onclick={() => player.play(toPlayer(track))}>
         <i class="pxi {player.isResolving(track.id, 'library') ? 'pxi-loader pxi-spin' : on ? 'pxi-pause' : 'pxi-play'}" aria-hidden="true"></i>
       </button>
     {/if}

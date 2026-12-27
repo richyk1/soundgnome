@@ -1234,6 +1234,22 @@ canvas:focus-visible {
   outline-offset: 2px;
 }
 
+/* The key that does the same as the button it is on. Touch screens have no keys. */
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 4px;
+  font: 500 11px/1 var(--font-mono);
+}
+.key .pxi { font-size: 12px; }
+@media (hover: none) and (pointer: coarse) { .key { display: none; } }
+
 /* On/off setting: <input type="checkbox" role="switch" class="switch"> inside a
    label or row that is itself the touch target. */
 .switch {

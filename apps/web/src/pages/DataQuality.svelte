@@ -52,6 +52,10 @@
     }
   }
   const asked = $derived(top ? ask(top) : null);
+  const removeLabel = $derived.by(() => {
+    const copies = top?.kind === 'copies' ? deck.copiesLeft(top).length : 1;
+    return copies > 2 ? `Remove all ${copies}` : copies === 2 ? 'Remove both' : 'Remove';
+  });
 
   const order: Tally[] = ['added', 'merged', 'renamed', 'removed', 'kept apart', 'left as is', 'for later'];
   const result = $derived(
@@ -164,9 +168,9 @@
       </ul>
       {#if deck.auto !== null}<p class="sub">Matches from {Math.round(deck.auto * 100)}% up are added for you. <a href="#tools/checks">Change</a></p>{/if}
       <div class="end-actions">
-        {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={() => deck.undo()}>Undo last</button>{/if}
+        {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={() => deck.undo()}>Undo last<kbd class="key" aria-hidden="true">Z</kbd></button>{/if}
         {#if deck.cards.length > 0}
-          <button type="button" class="btn-primary" title="Next round (Enter)" onclick={() => deck.nextRound()}>Next {ROUND}</button>
+          <button type="button" class="btn-primary" title="Next round (Enter)" onclick={() => deck.nextRound()}>Next {ROUND}<kbd class="key" aria-hidden="true">Enter</kbd></button>
         {:else if deck.aside > 0}
           <button type="button" class="btn-primary" onclick={() => void deck.restart()}>Go through the {n(deck.aside)} set aside</button>
         {/if}
@@ -224,10 +228,10 @@
         </button>
       </div>
       <div class="more">
-        <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={() => deck.undo()}>Undo</button>
-        <button type="button" class="quiet" disabled={!top} title="Later (down arrow)" onclick={() => answer('later')}>Later</button>
-        <button type="button" class="quiet" disabled={!editable} title="{top?.kind === 'match' ? 'More' : 'Edit'} (E)" onclick={() => (editing = true)}>{top?.kind === 'match' ? 'More' : 'Edit'}</button>
-        <button type="button" class="quiet" disabled={!top || !deck.canSay(top, 'remove')} title="Remove the track and its file (up arrow)" onclick={() => answer('remove')}>Remove</button>
+        <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={() => deck.undo()}>Undo<kbd class="key" aria-hidden="true">Z</kbd></button>
+        <button type="button" class="quiet" disabled={!top} title="Later (down arrow)" onclick={() => answer('later')}>Later<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-down"></i></kbd></button>
+        <button type="button" class="quiet" disabled={!editable} title="{top?.kind === 'match' ? 'More' : 'Edit'} (E)" onclick={() => (editing = true)}>{top?.kind === 'match' ? 'More' : 'Edit'}<kbd class="key" aria-hidden="true">E</kbd></button>
+        <button type="button" class="quiet" disabled={!top || !deck.canSay(top, 'remove')} title="{removeLabel}, with the {top?.kind === 'copies' ? 'files' : 'file'} (up arrow)" onclick={() => answer('remove')}>{removeLabel}<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-up"></i></kbd></button>
       </div>
     </div>
   {/if}
@@ -298,8 +302,8 @@
   .say.yes::before { transform-origin: left; }
   .say:hover:not(:disabled) { background: var(--surface); }
   .say:disabled { color: var(--muted-2); cursor: default; }
-  .more { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
-  .quiet { min-width: 72px; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font-family: inherit; font-size: 14px; cursor: pointer; }
+  .more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 8px; }
+  .quiet { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 72px; min-height: 36px; padding: 0 10px; white-space: nowrap; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font-family: inherit; font-size: 14px; cursor: pointer; }
   .quiet:hover:not(:disabled) { color: var(--text-bright); }
   .quiet:disabled { color: var(--muted-2); opacity: 0.5; cursor: default; }
 
@@ -312,7 +316,7 @@
   @keyframes place { from { opacity: 0; transform: scale(0.9); } }
   @media (prefers-reduced-motion: reduce) { .wall li { animation: none; } }
   .end-actions { display: flex; gap: 8px; }
-  .end-actions button { flex: 1; min-height: 48px; font-size: 14px; }
+  .end-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: 1; min-height: 48px; font-size: 14px; }
   .empty { padding: 72px 16px; }
   .empty button { margin-top: 12px; }
 

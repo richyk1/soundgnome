@@ -312,9 +312,9 @@
     {/if}
 
     <div class="dialog-footer">
-      <button class="btn-cancel" onclick={() => (lib.editState = null)}>Cancel</button>
+      <button class="btn-cancel" onclick={() => (lib.editState = null)}>Cancel<kbd class="key" aria-hidden="true">Esc</kbd></button>
       <button class="btn-save" onclick={lib.saveEdit} disabled={lib.editSaving}>
-        {#if lib.editSaving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}Save
+        {#if lib.editSaving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{/if}Save<kbd class="key" aria-hidden="true">Enter</kbd>
       </button>
     </div>
   {/if}

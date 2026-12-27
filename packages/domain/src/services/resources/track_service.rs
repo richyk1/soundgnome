@@ -174,65 +174,74 @@ impl TrackService {
         )
     }
 
-    /// Delete a pending-validation track and its audio file, and remember its links so
-    /// that a sync doesn't download it again. A file in the library that another track
-    /// uses too stays.
-    ///
-    /// All or nothing: the file only goes once the database accepted the rest, and
-    /// if it can't be deleted the track stays.
+    /// Delete a pending-validation track, see `remove`.
     pub fn delete_pending_validation(
         &self,
         conn: &mut SqliteConnection,
         id: i32,
     ) -> SoundomeResult<()> {
+        if !self.track_repo.get_by_id(conn, id)?.needs_validation {
+            return Err(Error::Custom(format!(
+                "track {id} is not pending validation"
+            )));
+        }
+        self.remove(conn, &[id]).map(|_| ())
+    }
+
+    /// Delete tracks with their audio files, and remember their links so that a sync
+    /// doesn't download them again. A file in the library that another track uses too
+    /// stays. Skips tracks that are gone already, and returns the others.
+    ///
+    /// The files only go once the database accepted the rest, and if one can't be
+    /// deleted the tracks stay.
+    pub fn remove(&self, conn: &mut SqliteConnection, ids: &[i32]) -> SoundomeResult<Vec<Track>> {
         // Immediate, so it waits for another writer instead of failing halfway.
         conn.immediate_transaction(|tx| {
-            let track = self.track_repo.get_by_id(tx, id)?;
-            if !track.needs_validation {
-                return Err(Error::Custom(format!(
-                    "track {} is not pending validation",
-                    id
-                )));
-            }
-            // Every link, because a sync recognizes a track by any of them.
-            for url in track
-                .references
-                .iter()
-                .filter_map(|r| r.external_url.as_deref())
-            {
-                if url.starts_with("http") {
-                    self.track_repo.mark_removed(tx, url, &track.title)?;
+            let mut removed = Vec::with_capacity(ids.len());
+            for &id in ids {
+                let track = match self.track_repo.get_by_id(tx, id) {
+                    Err(Error::NotFound(_)) => continue,
+                    found => found?,
+                };
+                // Every link, because a sync recognizes a track by any of them.
+                for url in track
+                    .references
+                    .iter()
+                    .filter_map(|r| r.external_url.as_deref())
+                {
+                    if url.starts_with("http") {
+                        self.track_repo.mark_removed(tx, url, &track.title)?;
+                    }
                 }
+                self.delete_by_id(tx, id)?;
+                removed.push(track);
             }
-            self.delete_by_id(tx, id)?;
-
-            let Some(file_path) = track.file_path else {
-                return Ok(());
-            };
-            let general = &Config::get().general;
-            let within =
-                |root: &str| shared::utils::fs::path_is_within_root(&file_path, Path::new(root));
-            if !within(&general.temp_download_dir) {
-                let shared =
-                    self.track_repo
-                        .count_by_file_path(tx, &file_path.to_string_lossy(), None)?
-                        > 0;
-                if shared || !within(&general.base_library_dir) {
-                    tracing::info!(
-                        path = %file_path.display(),
-                        shared,
-                        "Preserving the audio of a removed track"
-                    );
-                    return Ok(());
-                }
+            for path in removed.iter().filter_map(|t| t.file_path.as_deref()) {
+                self.remove_audio(tx, path)?;
             }
-            match std::fs::remove_file(&file_path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::Custom(
-                    format!("Failed to delete audio file {:?}: {}", file_path, error),
-                )),
-                _ => Ok(()),
-            }
+            Ok(removed)
         })
+    }
+
+    /// Delete the audio of a track that is gone.
+    fn remove_audio(&self, conn: &mut SqliteConnection, path: &Path) -> SoundomeResult<()> {
+        let general = &Config::get().general;
+        let within = |root: &str| shared::utils::fs::path_is_within_root(path, Path::new(root));
+        if !within(&general.temp_download_dir) {
+            let holders =
+                self.track_repo
+                    .count_by_file_path(conn, &path.to_string_lossy(), None)?;
+            if holders > 0 || !within(&general.base_library_dir) {
+                tracing::info!(?path, holders, "Preserving the audio of a removed track");
+                return Ok(());
+            }
+        }
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::Custom(
+                format!("Failed to delete audio file {path:?}: {error}"),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Whether the user removed a track with this link in Review.

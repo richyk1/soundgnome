@@ -78,7 +78,7 @@
     {/if}
   {:else}
     <div class="trow-actions">
-      <button class="btn-rate trow-edit" title="Edit" aria-label={`Edit ${t.title}`} onclick={(e) => { e.stopPropagation(); lib.startEditTrack(t); }}><i class="pxi pxi-pencil" aria-hidden="true"></i></button>
+      <button class="btn-rate trow-edit" title="Edit (E)" aria-label={`Edit ${t.title}`} onclick={(e) => { e.stopPropagation(); lib.startEditTrack(t); }}><i class="pxi pxi-pencil" aria-hidden="true"></i></button>
       {#if showDelete}
         <button class="btn-rate trow-edit trow-delete" title="Delete" aria-label={`Delete ${t.title}`} onclick={(e) => { e.stopPropagation(); lib.handleDeleteTrack(t.id); }}><i class="pxi pxi-trash" aria-hidden="true"></i></button>
       {/if}

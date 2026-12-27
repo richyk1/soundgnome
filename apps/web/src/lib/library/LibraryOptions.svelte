@@ -35,7 +35,7 @@
   <div class="search-slot">
     {@render search()}
     <!-- Shown while the field is empty; the same key works on every library tab. -->
-    <kbd class="search-kbd">S</kbd>
+    <kbd class="key search-kbd" aria-hidden="true">S</kbd>
   </div>
   <details bind:this={detailsEl} bind:open={expanded}>
     <summary aria-label="Sort and view options" title="Sort and view options">
@@ -71,12 +71,7 @@
     right: 8px;
     top: 50%;
     translate: 0 -50%;
-    padding: 1px 6px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
     color: var(--muted-2);
-    font-family: var(--font-mono);
-    font-size: 12px;
     pointer-events: none;
   }
   .search-slot :global(.search:not(:placeholder-shown) ~ .search-kbd) { display: none; }

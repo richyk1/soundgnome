@@ -249,7 +249,7 @@
               <td class="row-actions">
                 {#if !lib.mergePicking}
                   <button class="btn-ghost btn-sm btn-select" class:chosen={sel} aria-pressed={sel} onclick={(e) => { e.stopPropagation(); lib.toggleArtistSelection(a.id); }}>{sel ? 'Selected' : 'Select'}</button>
-                  <button class="btn-rate row-icon" title="Edit" aria-label={`Edit ${a.name}`} onclick={(e) => { e.stopPropagation(); lib.startEditArtist(a); }}><i class="pxi pxi-pencil" aria-hidden="true"></i></button>
+                  <button class="btn-rate row-icon" title="Edit (E)" aria-label={`Edit ${a.name}`} onclick={(e) => { e.stopPropagation(); lib.startEditArtist(a); }}><i class="pxi pxi-pencil" aria-hidden="true"></i></button>
                   <button class="btn-rate row-icon row-delete" title="Delete" aria-label={`Delete ${a.name}`} onclick={(e) => { e.stopPropagation(); lib.handleDeleteArtist(a.id); }}><i class="pxi pxi-trash" aria-hidden="true"></i></button>
                 {/if}
               </td>

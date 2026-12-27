@@ -18,13 +18,13 @@
 <div class="merge-bar merge-fab" role="region" aria-label="Merge {noun}s" transition:fly={{ y: 16, duration: duration(200) }}>
   {#if picking}
     <span class="hint">Choose the {noun} to keep</span>
-    <button class="btn-cancel btn-sm" onclick={onCancelPicking} disabled={saving}>Cancel</button>
+    <button class="btn-cancel btn-sm" onclick={onCancelPicking} disabled={saving}>Cancel<kbd class="key" aria-hidden="true">Esc</kbd></button>
   {:else}
     <span class="selected"><span class="n" use:roll={count}>{count}</span> selected</span>
     <button class="btn-save btn-sm" onclick={onStart} disabled={saving}>
-      {#if saving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Merging…{:else}Merge{/if}
+      {#if saving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Merging…{:else}Merge<kbd class="key" aria-hidden="true">M</kbd>{/if}
     </button>
-    <button class="btn-ghost btn-sm clear" onclick={onClear} title="Clear selection" aria-label="Clear selection">
+    <button class="btn-ghost btn-sm clear" onclick={onClear} title="Clear selection (Esc)" aria-label="Clear selection">
       <i class="pxi pxi-close" aria-hidden="true"></i>
     </button>
   {/if}

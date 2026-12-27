@@ -24,7 +24,7 @@ Open **Data quality** in the web UI. It is one stack of cards, dealt in rounds o
 | Add sure matches? | Add them all in a background task | Ask about them one by one |
 | Delete empty artists and albums? | Delete them | Leave them; asked again only when there are more |
 
-**Later** sets a card aside. **Remove** deletes the track and its file, whatever the card asks; it works on every card about a track in review, not on duplicates. **Undo** takes back up to five answers: an answer is only sent once five newer ones follow it, the next round starts, or you leave the page. **Edit** opens the full form. On a match card it is called **More**, and also lists the other candidates.
+**Later** sets a card aside. **Remove** deletes the track and its file, whatever the card asks; on a song you have twice it deletes every copy. It doesn't work on cards about artists or albums. **Undo** takes back up to five answers: an answer is only sent once five newer ones follow it, the next round starts, or you leave the page. **Edit** opens the full form. On a match card it is called **More**, and also lists the other candidates.
 
 Suggestions are looked up in the background and saved, one track at a time because MusicBrainz allows one request per second and is often busy. The queue waits while a sync or download task runs. A lookup is only saved once every provider has answered; until then it is retried.
 
@@ -54,7 +54,7 @@ The track appears in your library.
 
 ### Songs you have twice
 
-A song with two files gets one card with both, and a play button for each. The better file is picked for you; tap the other one to keep that instead. **Keep the best** makes one entry of them: it keeps the playlists and links of both, and the sharper cover. **Keep both** leaves them as they are and doesn't ask again.
+A song with two files gets one card with both, and a play button for each. The better file is picked for you; tap the other one to keep that instead. **Keep the best** makes one entry of them: it keeps the playlists and links of both, and the sharper cover. **Keep both** leaves them as they are and doesn't ask again. **Remove both** deletes the song altogether, also from the library.
 
 ### Removing a track
 
@@ -69,7 +69,7 @@ Removing a track permanently deletes its entry and its audio file, whether the f
 | `→` | Yes |
 | `←` | No |
 | `↓` | Later |
-| `↑` | Remove the track and its file |
+| `↑` | Remove the track and its file, or every copy of it |
 | `Z` | Undo |
 | `E` | Edit the track, or see all options |
 | `Space` | Listen |

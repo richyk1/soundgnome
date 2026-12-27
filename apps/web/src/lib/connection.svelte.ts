@@ -149,6 +149,7 @@ export async function settled(): Promise<void> {
 function follow(change: Change, moved: Map<unknown, number>): Change {
   if (!change.path.startsWith('/data-quality/copies')) return change;
   const at = (id: unknown): unknown => (moved.has(id) ? at(moved.get(id)) : id);
+  if (Array.isArray(change.body?.ids)) return { ...change, body: { ids: [...new Set(change.body.ids.map(at))] } };
   return { ...change, body: { keep: at(change.body?.keep), remove: at(change.body?.remove) } };
 }
 

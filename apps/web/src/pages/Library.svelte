@@ -46,6 +46,7 @@
       } else if (e.key === 'Backspace' && !e.metaKey && !e.ctrlKey) {
         if (lib.drillAlbumId != null) { e.preventDefault(); runNavigation(() => lib.navigate(lib.tab, lib.drillArtistId ?? undefined)); }
         else if (lib.drillArtistId != null) { e.preventDefault(); runNavigation(() => lib.navigate(lib.tab)); }
+        else if (lib.drillPlaylistId != null) { e.preventDefault(); runNavigation(() => lib.navigate('playlists')); }
       } else if (e.key === 'Escape') {
         if (lib.mergePicking) { e.preventDefault(); lib.cancelMergePicking(); }
         else if (lib.selectedArtistIds.size > 0) { e.preventDefault(); lib.clearArtistSelection(); }
@@ -90,7 +91,7 @@
     <div class="header-titles">
       {#if back}
         <button class="back-link" onclick={() => runNavigation(back.go)}>
-          <i class="pxi pxi-chevron-left" aria-hidden="true"></i>{back.label}
+          <i class="pxi pxi-chevron-left" aria-hidden="true"></i>{back.label}<kbd class="key" aria-hidden="true">Backspace</kbd>
         </button>
       {:else}
         <h1>{lib.tab === 'artists' ? 'Artists' : lib.tab === 'albums' ? 'Albums' : lib.tab === 'tracks' ? 'Tracks' : 'Playlists'}</h1>

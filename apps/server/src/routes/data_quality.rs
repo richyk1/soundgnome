@@ -605,6 +605,33 @@ pub async fn keep_copy(
     .map_err(internal_error)
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RemoveCopiesBody {
+    pub ids: Vec<i32>,
+}
+
+/// Removes every given copy of a song with its file, in the library or in Review. A
+/// sync doesn't download them again.
+#[openapi]
+#[post("/data-quality/copies/remove", data = "<body>")]
+pub async fn remove_copies(
+    body: Json<RemoveCopiesBody>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<Success>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    let _turn = CHANGING.lock().await;
+    db.run(move |conn| {
+        for track in services.track_service.remove(conn, &body.ids)? {
+            services.task_service.record_review(conn, &track, false);
+        }
+        Ok::<_, shared::errors::Error>(Success { success: true })
+    })
+    .await
+    .map(Json)
+    .map_err(internal_error)
+}
+
 /// Lists playlists with missing or duplicate track positions.
 #[openapi]
 #[get("/data-quality/playlists/issues")]

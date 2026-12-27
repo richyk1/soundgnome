@@ -1132,6 +1132,14 @@
     if (t) lib.setRating(t, t.rating === rating ? null : rating);
   }
 
+  /** Clicking never leaves a control selected, or its focus ring would show at the next
+   *  key. A slider needs the focus while it is dragged. Tabbing still selects. */
+  function clickOnly(event: MouseEvent) {
+    const slider = (event.target as Element).closest('input');
+    if (slider) window.addEventListener('pointerup', () => slider.blur(), { once: true });
+    else event.preventDefault();
+  }
+
   onDestroy(() => {
     destroyed = true;
     requestId++;
@@ -1143,7 +1151,8 @@
 
 <!-- Inline player: fills the shell's bottom dock with a bound native <audio>
   element and custom controls in a three-column CSS grid. -->
-<div class="player" class:collapsed={!expanded} class:is-playing={!paused}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="player" class:collapsed={!expanded} class:is-playing={!paused} onmousedown={clickOnly}>
   <audio
     bind:this={audio}
     preload="metadata"
@@ -1208,7 +1217,7 @@
       <div class="transport">
         <button class="tbtn sec shuffle" class:on={shuffle} onclick={toggleShuffle} disabled={!canStep} title="Shuffle" aria-label="Shuffle" aria-pressed={shuffle}><i class="pxi pxi-shuffle" aria-hidden="true" use:pop={shuffle}></i></button>
         <button class="tbtn previous" onclick={prev} disabled={!canStep} title="Previous" aria-label="Previous"><i class="pxi pxi-skip-back" aria-hidden="true"></i></button>
-        <button class="play" onclick={togglePlay} aria-label={showPause ? 'Pause' : 'Play'} aria-busy={loading}>
+        <button class="play" onclick={togglePlay} title={showPause ? 'Pause (Space)' : 'Play (Space)'} aria-label={showPause ? 'Pause' : 'Play'} aria-busy={loading}>
           <i class="pxi pxi-play ic" class:on={!showPause} aria-hidden="true"></i>
           <i class="pxi pxi-pause ic" class:on={showPause && !spinner} aria-hidden="true"></i>
           <i class="pxi pxi-loader ic" class:pxi-spin={spinner} class:on={spinner} aria-hidden="true"></i>
@@ -1252,7 +1261,8 @@
               onclick={() => (eqOpen = false)}
               use:portal
             ></button>
-            <div class="eq-pop" style={eqStyle} use:portal transition:grow>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="eq-pop" style={eqStyle} onmousedown={clickOnly} use:portal transition:grow>
               <EqPanel bind:state={eqState} onUpdate={handleEqUpdate} normalize={normalizeEnabled} onNormalize={setNormalize} />
             </div>
           {/if}
@@ -1286,6 +1296,7 @@
     aria-label="Now playing"
     tabindex="-1"
     inert={!expanded}
+    onmousedown={clickOnly}
     onkeydown={onNPKeyDown}
     class:open={expanded}
     class:dragging
@@ -1372,7 +1383,7 @@
     <div class="np-transport">
       <button class="tbtn sec shuffle" class:on={shuffle} onclick={toggleShuffle} disabled={!canStep} aria-label="Shuffle" aria-pressed={shuffle}><i class="pxi pxi-shuffle" aria-hidden="true" use:pop={shuffle}></i></button>
       <button class="tbtn" onclick={prev} disabled={!canStep} aria-label="Previous"><i class="pxi pxi-skip-back" aria-hidden="true"></i></button>
-      <button class="np-play" onclick={togglePlay} aria-label={showPause ? 'Pause' : 'Play'} aria-busy={loading}>
+      <button class="np-play" onclick={togglePlay} title={showPause ? 'Pause (Space)' : 'Play (Space)'} aria-label={showPause ? 'Pause' : 'Play'} aria-busy={loading}>
         <i class="pxi pxi-play ic" class:on={!showPause} aria-hidden="true"></i>
         <i class="pxi pxi-pause ic" class:on={showPause && !spinner} aria-hidden="true"></i>
         <i class="pxi pxi-loader ic" class:pxi-spin={spinner} class:on={spinner} aria-hidden="true"></i>
@@ -1406,6 +1417,8 @@
 <style>
   /* Fills the shell's bottom dock; App.svelte owns its ground and top hairline. */
   .player {
+    -webkit-user-select: none;
+    user-select: none;
     position: relative;
     width: 100%;
     height: 100%;

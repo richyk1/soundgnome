@@ -43,7 +43,7 @@ export function answeredTracks(): Set<number> {
   for (const { path, body } of waiting()) {
     const track = /^\/validations\/(\d+)$/.exec(path)?.[1];
     if (track) ids.add(+track);
-    if (path === '/validations/sure/approve') for (const id of (body?.ids as number[] | undefined) ?? []) ids.add(id);
+    if (path === '/validations/sure/approve' || path === '/data-quality/copies/remove') for (const id of (body?.ids as number[] | undefined) ?? []) ids.add(id);
     if (path === '/data-quality/copies/keep') ids.add(body?.remove as number);
   }
   return ids;

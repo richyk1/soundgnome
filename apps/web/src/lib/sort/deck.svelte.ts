@@ -3,7 +3,7 @@ import {
   applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
   getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
   getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions,
-  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, rejectValidation,
+  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, rejectValidation, removeCopies,
 } from '../api';
 import { artwork } from '../artwork';
 import { settled } from '../connection.svelte';
@@ -43,7 +43,7 @@ const QUESTIONS_KEY = 'soundome.sort.questions';
  *  others are dealt first. */
 const COPIES_MS = 15_000;
 
-/** `remove` is only for a track in review, whatever the card asks about it. */
+/** `remove` is for a card about one song, whatever it asks. */
 export type Answer = 'yes' | 'no' | 'later' | 'remove';
 type Kind = 'artist' | 'album';
 
@@ -59,8 +59,9 @@ export type Card =
   | { kind: 'keep'; key: string; group: ReviewGroup; track: PendingValidationDto }
   | { kind: 'blocked'; key: string; group: ReviewGroup; track: PendingValidationDto; at: number }
   | { kind: 'pair'; key: string; type: Kind; sides: [Side, Side]; keep: number }
-  /** One song, two files. The better one comes first. */
-  | { kind: 'copies'; key: string; sides: [CopyDto, CopyDto]; keep: number; official: number | null;
+  /** One song, two files. The better one comes first. `song` has every copy: a third one
+   *  gets a card of its own. */
+  | { kind: 'copies'; key: string; song: CopyDto[]; sides: [CopyDto, CopyDto]; keep: number; official: number | null;
       /** Merging them takes a track out of review, so the card itself is not counted. */
       sorts: boolean }
   | { kind: 'rename'; key: string; audit: ReferenceAuditViewDto }
@@ -318,7 +319,8 @@ export class Deck {
 
   private async findCopies(): Promise<boolean> {
     try {
-      for (const { official_secs, copies: [best, ...rest] } of await getCopies()) {
+      for (const { official_secs, copies: song } of await getCopies()) {
+        const [best, ...rest] = song;
         // Merging leaves one entry, in the library if any of them is.
         const reviewed = [best, ...rest].filter((copy) => !copy.in_library).length;
         const sorts = reviewed > rest.length ? reviewed - 1 : reviewed;
@@ -327,6 +329,7 @@ export class Deck {
           this.others.unshift({
             kind: 'copies',
             key: `copies:${best.track.id}:${other.track.id}`,
+            song,
             sides: [best, other],
             keep: best.track.id,
             official: official_secs,
@@ -496,7 +499,7 @@ export class Deck {
 
   /** Whether this answer means anything right now. */
   canSay(card: Card, answer: Answer): boolean {
-    if (answer === 'remove') return 'track' in card;
+    if (answer === 'remove') return 'track' in card || card.kind === 'copies';
     return answer === 'later' || card.kind !== 'blocked' || this.versionOf(card) !== undefined;
   }
 
@@ -580,6 +583,36 @@ export class Deck {
     };
   }
 
+  /** The copies of a song that are still there. */
+  copiesLeft(card: Card & { kind: 'copies' }): CopyDto[] {
+    return card.song.filter((copy) => !this.answered.has(copy.track.id));
+  }
+
+  /** Every copy goes, so the other cards about this song go too. */
+  private removeSong(card: Card & { kind: 'copies' }): Pick<Done, 'tally' | 'send' | 'undo'> & { size: number } {
+    const copies = this.copiesLeft(card);
+    const ids = copies.map((copy) => copy.track.id);
+    const same = (c: Card) => c.kind === 'copies' && c.song === card.song;
+    const dropped = [...this.cards, ...this.others].filter(same);
+    this.cards = this.cards.filter((c) => !same(c));
+    this.others = this.others.filter((c) => !same(c));
+    const back = [
+      this.less('tracks', copies.filter((copy) => !copy.in_library).length),
+      this.less('questions', [card, ...dropped].filter((c) => c.kind === 'copies' && !c.sorts).length),
+    ];
+    for (const id of ids) this.answered.add(id);
+    return {
+      tally: 'removed',
+      size: ids.length,
+      undo: () => {
+        for (const undo of back) undo();
+        for (const id of ids) this.answered.delete(id);
+        this.others.unshift(...dropped);
+      },
+      send: () => removeCopies([...new Set(ids.map((id) => this.root('track', id)))]),
+    };
+  }
+
   private effect(card: Exclude<Card, { kind: 'auto' }>, answer: Answer): Pick<Done, 'tally' | 'send' | 'undo'> & { size?: number } {
     if (answer === 'later') {
       if (!('track' in card)) return { tally: 'for later' };
@@ -592,6 +625,7 @@ export class Deck {
     if (answer === 'remove' && 'track' in card) {
       return { tally: 'removed', undo: this.settle(card), send: () => rejectValidation(card.track.id) };
     }
+    if (answer === 'remove' && card.kind === 'copies') return this.removeSong(card);
     const yes = answer === 'yes';
     switch (card.kind) {
       case 'match':
