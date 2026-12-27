@@ -128,7 +128,8 @@ export type TaskType =
   | 'RestoreFile'
   | 'FindImages'
   | 'ReviewTracks'
-  | 'LibraryChange';
+  | 'LibraryChange'
+  | 'SpotifyNight';
 
 export interface TaskTrackErrorDto {
   track: string;
@@ -146,6 +147,8 @@ export interface TaskStatsDto {
   downloaded: number;
   to_validate: number;
   skipped: number;
+  /** Songs left for the nightly downloads from Spotify. */
+  waiting: number;
   errors: TaskTrackErrorDto[];
   /** What is being worked on right now. */
   current: string | null;

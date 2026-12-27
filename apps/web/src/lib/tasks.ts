@@ -38,6 +38,7 @@ export function taskTitle(task: TaskDto): string {
     case 'FindImages':
     case 'LibraryChange': return name || 'Library change';
     case 'ReviewTracks': return 'Reviewed tracks';
+    case 'SpotifyNight': return 'Nightly downloads from Spotify';
     case 'RestoreFile': return `Restore ${name || 'a missing file'}`;
     case 'SyncPlaylist': return name ? `Sync ${name}` : 'Sync a playlist';
     case 'SyncArtist': return name ? `Sync ${name}` : 'Sync an artist';
@@ -98,10 +99,18 @@ export function result(task: TaskDto): Part[] {
     return parts;
   }
   if (task.task_type === 'LibraryChange') return parts;
+  if (task.task_type === 'SpotifyNight') {
+    add(s.downloaded, 'downloaded');
+    add(s.to_validate, 'to review');
+    add(s.skipped, 'kept as they were');
+    add(s.errors.length, 'failed', 'error');
+    return parts;
+  }
   add(s.downloaded, 'added');
   add(s.to_validate, 'to review');
   add(s.removed, 'removed');
   add(s.skipped, task.task_type === 'ApproveMatches' ? 'skipped' : 'already in your library');
+  add(s.waiting, 'waiting for the nightly downloads');
   add(s.errors.length, 'failed', 'error');
   return parts;
 }

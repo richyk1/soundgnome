@@ -39,9 +39,24 @@ A Spotify-sourced track is downloaded straight from Spotify as Ogg Vorbis (320 k
 | `open.spotify.com/album/...` | Full album (async background task) |
 | `open.spotify.com/artist/...` | All artist tracks (async background task) |
 
+The audio is FLAC when Spotify offers it, otherwise its best Ogg Vorbis or AAC.
+
+### Nightly downloads
+
+Downloads use your own account, and many in a short time could get it limited or blocked. So playlist and artist syncs don't download from Spotify themselves. They put the songs in a queue:
+
+- 24 songs a night, at random times between midnight and 8 AM (server time), at least 5 minutes apart. The times are drawn anew every night.
+- Times that pass while the server is off are skipped, not caught up.
+- Any error is written to the log and to the night's entry in **Activity**, and pauses the whole queue: about 1 hour, then 4, 12, 24, 48 and 96 for every further error in a row. When Spotify limits or refuses the account, the first pause is already about a day.
+- A song that failed is tried again after 1 day, then 7, then every 30.
+
+**Tools -> Providers -> Spotify** shows how many songs wait, when the next one comes, and whether the queue is paused.
+
+A single song or an album you download yourself doesn't wait, and neither does a Spotify version you pick in **Data quality**.
+
 ### Liked Songs
 
-Turn on **Spotify Liked Songs** under **Playlists** (or submit `https://open.spotify.com/collection/tracks`). Soundome creates a Liked Songs playlist and downloads every liked track not already in your library, as a background task you can follow on the **Tasks** page.
+Turn on **Spotify Liked Songs** under **Playlists** (or submit `https://open.spotify.com/collection/tracks`). Soundome creates a Liked Songs playlist and queues every liked track not already in your library for the nightly downloads, newest first.
 
 ### Metadata enrichment (tagger)
 

@@ -104,6 +104,25 @@ impl TaskService {
         )
     }
 
+    /// The entry for everything downloaded from Spotify in this night.
+    pub fn spotify_night(
+        &self,
+        conn: &mut SqliteConnection,
+        night: &str,
+    ) -> shared::types::SoundomeResult<Task> {
+        let payload = serde_json::json!({ "night": night });
+        let saved = payload.to_string();
+        match self
+            .task_repo
+            .get_all(conn)?
+            .into_iter()
+            .find(|t| t.task_type == TaskType::SpotifyNight && t.payload == saved)
+        {
+            Some(task) => Ok(task),
+            None => self.create(conn, TaskType::SpotifyNight, payload, None),
+        }
+    }
+
     /// Put a change that is already done in the history. Failing to do so does not
     /// undo the change, so it is only logged.
     pub fn record_change(

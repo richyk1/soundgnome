@@ -146,6 +146,31 @@ diesel::table! {
 }
 
 diesel::table! {
+    spotify_pace (id) {
+        id -> Integer,
+        night -> Text,
+        plan -> Text,
+        failures -> Integer,
+        resting_until -> Nullable<Timestamp>,
+        error -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    spotify_queue (id) {
+        id -> Integer,
+        url -> Text,
+        title -> Text,
+        rank -> Integer,
+        track_id -> Nullable<Integer>,
+        playlist_id -> Nullable<Integer>,
+        position -> Nullable<Integer>,
+        tries -> Integer,
+        try_after -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
     sync_schedule (id) {
         id -> Integer,
         entity_type -> Text,
@@ -255,6 +280,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     playlist_tracks,
     reference_audit_cache,
     removed_source,
+    spotify_pace,
+    spotify_queue,
     sync_schedule,
     sync_settings,
     task,

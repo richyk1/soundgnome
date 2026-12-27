@@ -213,10 +213,15 @@ pub fn register_providers() {
     register_catalogue_provider();
 }
 
+/// Whether audio is downloaded from Spotify itself.
+pub fn is_available() -> bool {
+    config::Config::get().downloader.prefer_spotify_audio && auth::is_connected()
+}
+
 /// What Spotify's search has for a track. Empty when Spotify is off, or doesn't answer.
 pub(crate) async fn search_versions(track: &Track) -> Vec<Track> {
     const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
-    if !config::Config::get().downloader.prefer_spotify_audio || !auth::is_connected() {
+    if !is_available() {
         return Vec::new();
     }
     let artist = track.artists.first().map_or("", |a| a.name.as_str());

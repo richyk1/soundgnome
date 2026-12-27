@@ -38,7 +38,7 @@ use tokio::sync::{oneshot, Notify};
 use crate::utils::{
     cancellation::CancellationRegistry,
     image_search::{self, ImageKind},
-    match_approval,
+    match_approval, spotify_queue,
 };
 
 /// What a job does. Carries everything the worker needs, so it never touches
@@ -65,6 +65,10 @@ pub enum Work {
         from: Option<f64>,
     },
     FindImages(ImageKind),
+    /// Download the next song of the Spotify queue. `answer` hears when it is done.
+    SpotifySong {
+        answer: Option<oneshot::Sender<()>>,
+    },
 }
 
 impl Work {
@@ -92,8 +96,15 @@ impl Work {
             TaskType::FindImages => {
                 Self::FindImages(serde_json::from_value(payload.get("images")?.clone()).ok()?)
             }
+            TaskType::SpotifyNight => Self::SpotifySong { answer: None },
             TaskType::ReviewTracks | TaskType::LibraryChange => return None,
         })
+    }
+
+    /// The work of a task the user wants to run once more. The nightly downloads keep
+    /// to their own times.
+    pub fn again(task: &Task) -> Option<Self> {
+        Self::of(task).filter(|work| !matches!(work, Self::SpotifySong { .. }))
     }
 }
 
@@ -322,6 +333,13 @@ async fn run(
         Work::ApproveMatches { track_ids, from } => {
             let certain = from.map_or(Certain::Sure, Certain::From);
             match_approval::approve(services, conn, task_id, &track_ids, certain, cancelled).await
+        }
+        Work::SpotifySong { answer } => {
+            let result = spotify_queue::download_next(services, conn, task_id).await;
+            if let Some(answer) = answer {
+                let _ = answer.send(());
+            }
+            result
         }
         Work::FindImages(kind) => image_search::run(services, conn, task_id, kind, cancelled).await,
     }

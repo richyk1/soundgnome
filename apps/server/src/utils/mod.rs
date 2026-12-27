@@ -10,4 +10,5 @@ pub mod match_lookup;
 pub mod quality_cache;
 pub mod range;
 pub mod response;
+pub mod spotify_queue;
 pub mod task_executor;

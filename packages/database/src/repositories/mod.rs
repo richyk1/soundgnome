@@ -3,6 +3,7 @@ pub mod artist;
 pub mod data_quality;
 pub mod match_cache;
 pub mod playlist;
+pub mod spotify_queue;
 pub mod sync_schedule;
 pub mod sync_settings;
 pub mod task;

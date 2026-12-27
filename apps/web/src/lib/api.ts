@@ -1099,6 +1099,22 @@ export interface SpotifyAudioStatusDto {
   username: string | null;
 }
 
+export interface SpotifyQueueDto {
+  /** Songs that wait for their turn. */
+  waiting: number;
+  songs_a_night: number;
+  next_at: string | null;
+  /** Set while the queue rests after an error. */
+  resting_until: string | null;
+  error: string | null;
+}
+
+export async function getSpotifyQueue(): Promise<SpotifyQueueDto> {
+  const res = await fetch(`${BASE}/providers/spotify-audio/queue`);
+  if (!res.ok) throw new Error(res.statusText);
+  return res.json();
+}
+
 export async function getSpotifyAudioStatus(): Promise<SpotifyAudioStatusDto> {
   const res = await fetch(`${BASE}/providers/spotify-audio`);
   if (!res.ok) {

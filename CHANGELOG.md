@@ -65,6 +65,7 @@ changed after that point.
   Pages show what you last saw, and playback picks up where it stopped.
 - Fixed: the sidebar and **Data quality** showed different numbers, and a track waiting for
   review was counted twice when you also have another copy of it.
+- Downloads from Spotify for playlists and artists are spread out: 24 a night, at random times between midnight and 8 AM. After an error they rest, longer with every one in a row. **Tools** shows what is waiting.
 - A track that SoundCloud blocks can be downloaded from Spotify too, not only from YouTube.
 - Fixed: a track kept saying it came from Spotify after your own file had replaced its audio.
 - Fixed: two files made from the same kind of video were called better and worse.

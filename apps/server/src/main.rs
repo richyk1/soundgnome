@@ -14,6 +14,7 @@ use soundome_server::utils::{
     cancellation::CancellationRegistry,
     database::Db,
     match_lookup::MatchLookup,
+    spotify_queue,
     task_executor::{TaskExecutor, Work},
 };
 use soundome_server::{
@@ -201,6 +202,7 @@ fn rocket() -> _ {
         sync_settings: sync_settings_repo.clone(),
         data_quality: data_quality_repo.clone(),
         match_cache: Arc::new(repositories::match_cache::DieselMatchCacheRepository::new()),
+        spotify_queue: Arc::new(repositories::spotify_queue::DieselSpotifyQueueRepository::new()),
     });
 
     let services = Arc::new(ServiceLayer::new(repositories));
@@ -215,6 +217,7 @@ fn rocket() -> _ {
     let match_lookup = MatchLookup::start(services.clone(), task_executor.clone());
 
     task_executor.resume(&services, &mut database::init_connection(&db_url));
+    spotify_queue::start(services.clone(), task_executor.clone());
 
     // Spawn the background sync scheduler (checks every 60 seconds).
     // A single global cron (`sync_settings`) decides *when* to run; when due,
@@ -557,6 +560,7 @@ fn rocket() -> _ {
                 routes::youtube_music::disconnect,
                 routes::spotify::list_likes,
                 routes::spotify_audio::get_status,
+                routes::spotify_audio::get_queue,
                 routes::spotify_audio::login,
                 routes::spotify_audio::callback,
                 routes::spotify_audio::disconnect,

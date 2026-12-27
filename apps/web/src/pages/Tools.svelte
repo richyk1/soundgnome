@@ -12,12 +12,13 @@
   import { collapse, duration, slideIndicator } from '../lib/motion';
   import { buildCron, HOUR_STEPS, parseCron, shiftSchedule, type Schedule } from '../lib/cron-schedule';
   import { formatFull, formatWhen, parseServerTime } from '../lib/server-time';
+  import { plain } from '../lib/reasons';
   import { getStorageStats, getSyncSchedules, createSyncSchedule, updateSyncSchedule, deleteSyncSchedule, triggerSyncSchedule,
     getSyncSettings, updateSyncSettings, triggerAllSyncSchedules,
     getYoutubeMusicStatus, disconnectYoutubeMusic,
     getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
-    getSpotifyAudioStatus, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, embedArtwork, backfillFingerprints, findImages, startRemoteReferenceAudit } from '../lib/api';
-  import type { StorageStatsDto, SyncScheduleDto, SyncSettingsDto, SoundcloudStatusDto, SpotifyAudioStatusDto } from '../lib/api';
+    getSpotifyAudioStatus, getSpotifyQueue, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, embedArtwork, backfillFingerprints, findImages, startRemoteReferenceAudit } from '../lib/api';
+  import type { StorageStatsDto, SyncScheduleDto, SyncSettingsDto, SoundcloudStatusDto, SpotifyAudioStatusDto, SpotifyQueueDto } from '../lib/api';
   import { getLastfmStatus, setLastfmCredentials, lastfmLogin, lastfmComplete, disconnectLastfm, type LastfmStatusDto } from '../lib/api';
   import { isScrobbleEnabled, setScrobbleEnabled, refreshStatus as refreshScrobbler } from '../lib/scrobbler';
 
@@ -335,6 +336,7 @@
 
   // ── Spotify audio (librespot) ─────────────────────────────────────────────────
   let spaStatus: SpotifyAudioStatusDto | null = $state(null);
+  let spaQueue: SpotifyQueueDto | null = $state(null);
   let spaLoading = $state(true);
   let spaPending = $state(false);
   let spaError: string | null = $state(null);
@@ -343,7 +345,7 @@
 
   async function loadSpotifyAudio() {
     try {
-      spaStatus = await getSpotifyAudioStatus();
+      [spaStatus, spaQueue] = await Promise.all([getSpotifyAudioStatus(), getSpotifyQueue()]);
     } catch (e: unknown) {
       spaError = message(e);
     } finally {
@@ -934,6 +936,27 @@
             <i class="pxi pxi-square-alert" aria-hidden="true"></i>
             <div class="callout-body"><span>{spaError}</span></div>
           </div>
+        {/if}
+
+        {#if spaStatus?.connected && spaQueue}
+          <p class="provider-note">
+            Playlists and better audio download {spaQueue.songs_a_night} tracks a night, at random times between
+            midnight and 8 AM, to go easy on your account.
+            {#if spaQueue.waiting > 0}
+              {spaQueue.waiting.toLocaleString()} waiting.{#if spaQueue.next_at}{' '}Next: {when(spaQueue.next_at, 'later')}.{/if}
+            {:else}
+              Nothing is waiting.
+            {/if}
+          </p>
+          {#if spaQueue.resting_until}
+            <div class="callout callout-error" role="status">
+              <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+              <div class="callout-body">
+                <strong>Paused after an error. Continues: {when(spaQueue.resting_until, 'later')}</strong>
+                <span>{plain(spaQueue.error ?? '')}</span>
+              </div>
+            </div>
+          {/if}
         {/if}
 
         {#if !spaLoading && !spaStatus?.connected}

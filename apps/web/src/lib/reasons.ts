@@ -42,7 +42,9 @@ export function plain(raw: string): string {
   let hit: RegExpExecArray | null;
   if ((hit = /^(\w[\w ]*?) is rate limiting.*?wait (\d+)s/i.exec(m))) return `${hit[1]} is limiting requests. Try again in ${waitText(+hit[2])}.`;
   if (/Interrupted by a server restart/i.test(m)) return 'Stopped before finishing';
-  if (/no Ogg Vorbis stream|region-restricted/i.test(m)) return "Spotify won't provide this track here (restricted in your region, or unavailable).";
+  if (/Spotify is rate limiting/i.test(m)) return 'Spotify says too much is being downloaded. Downloads are paused.';
+  if (/Spotify login|Spotify credentials/i.test(m)) return "Spotify didn't accept the sign-in. Connect it again in Tools.";
+  if (/no audio candidate|refused the license|no Ogg Vorbis stream|region-restricted/i.test(m)) return "Spotify won't provide this track here (restricted in your region, or unavailable).";
   if (/audio key request failed|audio stream open failed|session connect failed/i.test(m)) return "Spotify didn't respond. Try again later.";
   if ((hit = /only (\d+) kbps/i.exec(m))) return `YouTube only has a ${hit[1]} kbps version, which is too low to keep.`;
   if (/Sign in to confirm your age/i.test(m)) return 'YouTube only plays this video to a signed-in account (age restricted).';

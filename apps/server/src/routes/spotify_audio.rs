@@ -8,13 +8,19 @@
 //! into the UI, which posts it here. Once connected, tracks whose source is
 //! Spotify download directly from Spotify instead of being matched on YouTube.
 
+use std::sync::Arc;
+
+use domain::services::{spotify_queue_service::SONGS_A_NIGHT, ServiceLayer};
 use downloader::spotify::auth;
 use rocket::{delete, get, http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::utils::error::{CustomError, Error};
+use crate::utils::{
+    database::Db,
+    error::{CustomError, Error},
+};
 
 #[derive(Serialize, JsonSchema)]
 pub struct SpotifyAudioLogin {
@@ -53,6 +59,39 @@ fn internal(message: String) -> Error {
         code: "Internal".to_string(),
         message,
     })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SpotifyQueueDto {
+    /// Songs that wait for their turn.
+    pub waiting: i64,
+    pub songs_a_night: usize,
+    /// UTC, like all times.
+    pub next_at: Option<String>,
+    /// Set while the queue rests after an error.
+    pub resting_until: Option<String>,
+    pub error: Option<String>,
+}
+
+/// The songs waiting to be downloaded from Spotify, a few every night.
+#[openapi]
+#[get("/providers/spotify-audio/queue")]
+pub async fn get_queue(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<SpotifyQueueDto>, Error> {
+    let services = Arc::clone(services);
+    let status = db
+        .run(move |conn| services.spotify_queue_service.status(conn))
+        .await
+        .map_err(|e| internal(e.to_string()))?;
+    Ok(Json(SpotifyQueueDto {
+        waiting: status.waiting,
+        songs_a_night: SONGS_A_NIGHT,
+        next_at: status.next_at.map(|t| t.to_string()),
+        resting_until: status.resting_until.map(|t| t.to_string()),
+        error: status.error,
+    }))
 }
 
 /// Current Spotify audio (librespot) connection state.

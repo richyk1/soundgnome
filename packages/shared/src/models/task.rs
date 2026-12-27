@@ -32,6 +32,9 @@ pub struct TaskStats {
     pub to_validate: i32,
     /// Tracks already in library — linked to playlist/artist but not re-downloaded.
     pub skipped: i32,
+    /// Songs a sync left for the nights to download from Spotify.
+    #[serde(default)]
+    pub waiting: i32,
     /// Per-track failures that did not abort the whole sync.
     pub errors: Vec<TaskTrackError>,
     /// Tracks saved as needs_validation, with details for display and navigation.
@@ -65,7 +68,7 @@ pub struct TaskStats {
 impl TaskStats {
     /// Tracks dealt with so far.
     pub fn handled(&self) -> i32 {
-        self.downloaded + self.to_validate + self.skipped + self.errors.len() as i32
+        self.downloaded + self.to_validate + self.skipped + self.waiting + self.errors.len() as i32
     }
 
     /// Whether this task added the track itself, before a restart.
@@ -198,6 +201,8 @@ pub enum TaskType {
     ReviewTracks,
     /// A finished change to the library, told by its label.
     LibraryChange,
+    /// What was downloaded from Spotify in one night, a song at a time.
+    SpotifyNight,
 }
 
 impl TaskType {
@@ -217,6 +222,7 @@ impl TaskType {
             "FindImages" => TaskType::FindImages,
             "ReviewTracks" => TaskType::ReviewTracks,
             "LibraryChange" => TaskType::LibraryChange,
+            "SpotifyNight" => TaskType::SpotifyNight,
             _ => TaskType::DownloadTrack,
         }
     }

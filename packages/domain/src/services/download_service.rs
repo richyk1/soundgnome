@@ -28,7 +28,18 @@ use super::{
     task_service::TaskService,
     track_service::{TrackService, ValidationPatch},
 };
+use crate::ports::repositories::QueuedSong;
 pub use tagger::enricher::MatchCandidate;
+
+/// What became of a song from the Spotify queue.
+pub enum QueuedOutcome {
+    /// New in the library or in Review, or a track that has better audio now.
+    Added(Box<Track>),
+    /// Downloaded, but the file that was there stays, for this reason.
+    Kept(&'static str),
+    /// Already here, or removed by the user. Spotify wasn't asked for it.
+    NotNeeded,
+}
 
 /// Outcome of ingesting one local file, so the batch job can categorize results
 /// (new vs. duplicate vs. needs-review) for the UI.
@@ -231,6 +242,17 @@ async fn sharpest_cover(copies: &[&Track]) -> Option<(Vec<u8>, Option<String>)> 
     })
 }
 
+/// Put this cover in the file of a track, and have the track show it.
+fn embed_cover(track: &mut Track, id: i32, cover: Option<(Vec<u8>, Option<String>)>) {
+    let (Some((bytes, url)), Some(path)) = (cover, track.file_path.clone()) else {
+        return;
+    };
+    track.cover = Some(url.unwrap_or_else(|| embedded_cover_url(id)));
+    if let Err(e) = tagger::file::tag_file_with_track_and_cover(&path, track, Some(&bytes)) {
+        tracing::warn!("Could not save the cover in {path:?}: {e}");
+    }
+}
+
 /// Versions of a cover to try, best first, ending with the URL itself.
 ///
 /// - SoundCloud artwork (`i1.sndcdn.com/artworks-...-large.jpg`) is only 100x100
@@ -302,6 +324,7 @@ pub struct DownloadService {
     task_service: Arc<TaskService>,
     #[allow(dead_code)]
     data_quality_service: Arc<super::data_quality_service::DataQualityService>,
+    spotify_queue: Arc<super::spotify_queue_service::SpotifyQueueService>,
 }
 
 // TODO: manage "to validate" tracks
@@ -811,6 +834,7 @@ impl DownloadService {
         playlist_service: Arc<PlaylistService>,
         task_service: Arc<TaskService>,
         data_quality_service: Arc<super::data_quality_service::DataQualityService>,
+        spotify_queue: Arc<super::spotify_queue_service::SpotifyQueueService>,
     ) -> Self {
         Self {
             track_service,
@@ -819,6 +843,7 @@ impl DownloadService {
             playlist_service,
             task_service,
             data_quality_service,
+            spotify_queue,
         }
     }
 
@@ -860,6 +885,170 @@ impl DownloadService {
         // Orchestrator workflow
         let final_track = self.orchestrator_workflow(conn, track).await?;
         Ok(final_track)
+    }
+
+    /// Take the songs that come from Spotify itself out of a sync, for the nightly
+    /// downloads. Returns the rest.
+    fn leave_spotify_for_the_night(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: Option<i32>,
+        found: Vec<(Option<i32>, Track)>,
+        stats: &mut shared::models::TaskStats,
+    ) -> SoundomeResult<Vec<(Option<i32>, Track)>> {
+        if !downloader::spotify::is_available() {
+            return Ok(found);
+        }
+        let mut rest = Vec::new();
+        for (position, track) in found {
+            let source = track
+                .get_source()
+                .filter(|s| s.platform == Platform::Spotify)
+                .and_then(|s| s.external_url);
+            let Some(url) = source else {
+                rest.push((position, track));
+                continue;
+            };
+            let song = QueuedSong {
+                id: None,
+                url: curate_source_url(&url),
+                title: track.display(),
+                rank: QueuedSong::NEW,
+                track_id: None,
+                playlist_id,
+                position,
+                tries: 0,
+            };
+            self.spotify_queue.add(conn, &song)?;
+            stats.waiting += 1;
+        }
+        if stats.waiting > 0 {
+            tracing::info!("{} songs wait for the nightly downloads", stats.waiting);
+        }
+        Ok(rest)
+    }
+
+    fn save_stats(
+        &self,
+        conn: &mut SqliteConnection,
+        task_id: Option<i32>,
+        stats: &shared::models::TaskStats,
+        total: usize,
+    ) {
+        let Some(id) = task_id else { return };
+        let saved = self
+            .task_service
+            .update_progress(conn, id, stats.handled(), total as i32)
+            .and_then(|_| self.task_service.update_stats(conn, id, stats));
+        if let Err(e) = saved {
+            tracing::warn!("Failed to update task progress: {}", e);
+        }
+    }
+
+    /// Download one song from the Spotify queue.
+    pub async fn download_queued(
+        &self,
+        conn: &mut SqliteConnection,
+        song: &QueuedSong,
+    ) -> SoundomeResult<QueuedOutcome> {
+        if let Some(track_id) = song.track_id {
+            return self.improve_from_spotify(conn, track_id, &song.url).await;
+        }
+        if self.track_service.was_removed(conn, &song.url) {
+            return Ok(QueuedOutcome::NotNeeded);
+        }
+        let owned = self
+            .track_service
+            .get_by_url(conn, &song.url)
+            .filter(|t| t.needs_validation || self.library_file_present(t));
+        let (track, outcome) = match owned {
+            Some(track) => (track, QueuedOutcome::NotNeeded),
+            None => {
+                let track = self.download_track_from_url(&song.url, conn).await?;
+                (track.clone(), QueuedOutcome::Added(Box::new(track)))
+            }
+        };
+        if let (Some(playlist_id), Some(track_id)) = (song.playlist_id, track.id) {
+            let linked = self
+                .playlist_service
+                .add_track(conn, playlist_id, track_id, song.position)
+                .and_then(|_| self.playlist_service.renumber(conn, playlist_id));
+            if let Err(e) = linked {
+                tracing::warn!("Failed to link track {track_id} to playlist {playlist_id}: {e}");
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Give a library track the audio Spotify has for it, if that is the same recording
+    /// and sounds better. Its details stay as they are.
+    async fn improve_from_spotify(
+        &self,
+        conn: &mut SqliteConnection,
+        track_id: i32,
+        url: &str,
+    ) -> SoundomeResult<QueuedOutcome> {
+        let existing = self.track_service.get_by_id(conn, track_id)?;
+        let id = url.rsplit('/').next().map(String::from);
+        let reference = |ref_type| Reference {
+            id: None,
+            ref_type,
+            platform: Platform::Spotify,
+            external_id: id.clone(),
+            external_url: Some(url.to_string()),
+        };
+        let (source, provider) = (
+            reference(ReferenceType::Source),
+            reference(ReferenceType::Provider),
+        );
+        let staged = downloader::download(
+            &source,
+            &provider,
+            &staging_name(&existing.title),
+            PathBuf::from(&Config::get().general.temp_download_dir),
+        )
+        .await?;
+
+        let mut fresh = existing.clone();
+        fresh.file_path = Some(staged.clone());
+        fresh.duration = Track::probe_audio_duration(&staged).or(existing.duration);
+        fresh.references = vec![source, provider];
+        let print = compute_fingerprint(&staged).ok();
+        let known = existing
+            .file_path
+            .as_deref()
+            .and_then(|path| compute_fingerprint(&self.resolve_library_path(path)).ok());
+        let refused = if !same_recording(
+            print.as_ref(),
+            known.as_ref(),
+            fresh.duration,
+            existing.duration,
+        ) {
+            Some("Spotify has another recording")
+        } else if !self.track_service.is_better_quality(&existing, &fresh) {
+            Some("Spotify's version isn't better")
+        } else {
+            None
+        };
+        if let Some(reason) = refused {
+            tracing::info!("Keeping the file of {}: {reason}", existing.display());
+            std::fs::remove_file(&staged)?;
+            return Ok(QueuedOutcome::Kept(reason));
+        }
+
+        // The cover may only be in the file that goes.
+        let cover = sharpest_cover(&[&existing]).await;
+        let mut improved = existing.clone();
+        apply_source_provider_replacement(&mut improved, &fresh);
+        improved.duration = fresh.duration;
+        self.process_track_file(&mut improved, &staged).await?;
+        embed_cover(&mut improved, track_id, cover);
+        let saved = self.save_track(conn, &improved).await?;
+        if saved.file_path != existing.file_path {
+            self.track_service
+                .delete_track_file_if_unreferenced(conn, &existing);
+        }
+        Ok(QueuedOutcome::Added(Box::new(saved)))
     }
 
     /// Whether an already-owned track is worth downloading again.
@@ -1115,6 +1304,15 @@ impl DownloadService {
             new_tracks.len()
         );
 
+        let urls: Vec<String> = playlist_tracks
+            .iter()
+            .filter_map(|pt| pt.track.get_source()?.external_url)
+            .collect();
+        self.spotify_queue.keep_only(conn, playlist_id, &urls)?;
+        let new_tracks =
+            self.leave_spotify_for_the_night(conn, Some(playlist_id), new_tracks, &mut stats)?;
+        self.save_stats(conn, task_id, &stats, total_tracks);
+
         // Clean metadata for all new tracks
         let mut new_track_values: Vec<Track> = new_tracks.iter().map(|(_, t)| t.clone()).collect();
         self.clean_tracks_metadata_with_progress(
@@ -1298,6 +1496,14 @@ impl DownloadService {
             "{} new tracks to download after filtering existing ones",
             new_tracks.len()
         );
+
+        let new_tracks = new_tracks.into_iter().map(|t| (None, t)).collect();
+        let mut new_tracks: Vec<Track> = self
+            .leave_spotify_for_the_night(conn, None, new_tracks, &mut stats)?
+            .into_iter()
+            .map(|(_, track)| track)
+            .collect();
+        self.save_stats(conn, task_id, &stats, total_tracks);
 
         // Clean metadata for all new tracks
         self.clean_tracks_metadata_with_progress(
@@ -2864,6 +3070,12 @@ impl DownloadService {
             provider_ref.external_url
         );
 
+        // How often Spotify itself is asked for audio is limited (see
+        // `spotify_queue_service`). Review offers its version to the user instead.
+        if provider_ref.platform == Platform::Spotify {
+            return None;
+        }
+
         // Download using the real (SoundCloud) source reference — `downloader::download`
         // already supports pairing a SoundCloud source with a YouTube/YouTube Music provider,
         // the same dispatch used by the manual DRM-fallback validation flow in
@@ -3093,13 +3305,7 @@ impl DownloadService {
         if into_dropped {
             self.process_track_file(&mut entry, &kept_file).await?;
         }
-        if let (Some((bytes, url)), Some(path)) = (cover, entry.file_path.clone()) {
-            entry.cover = Some(url.unwrap_or_else(|| embedded_cover_url(entry_id)));
-            if let Err(e) = tagger::file::tag_file_with_track_and_cover(&path, &entry, Some(&bytes))
-            {
-                tracing::warn!("Could not save the cover in {path:?}: {e}");
-            }
-        }
+        embed_cover(&mut entry, entry_id, cover);
 
         let saved = match self.track_service.absorb(conn, other_id, &entry) {
             Ok(saved) => saved,

@@ -19,6 +19,7 @@ pub struct RepositoryLayer {
     pub sync_settings: Arc<dyn SyncSettingsRepository>,
     pub data_quality: Arc<dyn DataQualityRepository>,
     pub match_cache: Arc<dyn MatchCacheRepository>,
+    pub spotify_queue: Arc<dyn SpotifyQueueRepository>,
 }
 
 // ================================================================================================
@@ -584,6 +585,63 @@ pub trait SyncSettingsRepository: Send + Sync {
 /// duplicate-review ignore list, the remote reference audit cache, and the AI
 /// cleanup change log. See `docs/workflows/download.md` and the Data Quality
 /// implementation plan for the full picture.
+/// A song to download from Spotify; see the `spotify_queue` migration.
+#[derive(Debug, Clone)]
+pub struct QueuedSong {
+    /// `None` until it is saved.
+    pub id: Option<i32>,
+    pub url: String,
+    pub title: String,
+    pub rank: i32,
+    /// The track that gets better audio. `None` for a song that isn't here yet.
+    pub track_id: Option<i32>,
+    /// The playlist it was found in, and where.
+    pub playlist_id: Option<i32>,
+    pub position: Option<i32>,
+    pub tries: i32,
+}
+
+impl QueuedSong {
+    /// Better audio for a liked track comes before new songs, for the rest after them.
+    pub const NEW: i32 = 2;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SpotifyPace {
+    pub night: String,
+    pub plan: Vec<chrono::NaiveDateTime>,
+    pub failures: i32,
+    pub resting_until: Option<chrono::NaiveDateTime>,
+    pub error: Option<String>,
+}
+
+pub trait SpotifyQueueRepository: Send + Sync {
+    /// Does nothing but update the position for a song that is already waiting.
+    fn add(&self, conn: &mut SqliteConnection, song: &QueuedSong) -> SoundomeResult<()>;
+    fn keep_only(
+        &self,
+        conn: &mut SqliteConnection,
+        playlist_id: i32,
+        urls: &[String],
+    ) -> SoundomeResult<()>;
+    fn next(
+        &self,
+        conn: &mut SqliteConnection,
+        now: chrono::NaiveDateTime,
+    ) -> SoundomeResult<Option<QueuedSong>>;
+    fn postpone(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+        tries: i32,
+        until: chrono::NaiveDateTime,
+    ) -> SoundomeResult<()>;
+    fn remove(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()>;
+    fn count(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
+    fn pace(&self, conn: &mut SqliteConnection) -> SoundomeResult<SpotifyPace>;
+    fn set_pace(&self, conn: &mut SqliteConnection, pace: &SpotifyPace) -> SoundomeResult<()>;
+}
+
 /// Saved result of a metadata lookup; see the `match_cache` migration.
 pub struct MatchCacheEntry {
     pub track_id: i32,

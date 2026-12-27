@@ -55,6 +55,8 @@ pub struct TaskStatsDto {
     pub to_validate: i32,
     /// Tracks already in library — linked but not re-downloaded.
     pub skipped: i32,
+    /// Songs left for the nightly downloads from Spotify.
+    pub waiting: i32,
     /// Per-track failures that did not abort the whole sync.
     pub errors: Vec<TaskTrackErrorDto>,
     /// What is being worked on right now.
@@ -138,11 +140,12 @@ impl TaskDto {
             .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string()))
             .and_then(|url| Self::extract_platform_from_url(&url));
 
-        let can_retry = Work::of(&task).is_some();
+        let can_retry = Work::again(&task).is_some();
         let stats = task.stats.map(|s| TaskStatsDto {
             downloaded: s.downloaded,
             to_validate: s.to_validate,
             skipped: s.skipped,
+            waiting: s.waiting,
             errors: s
                 .errors
                 .into_iter()
@@ -281,7 +284,7 @@ pub async fn retry(
                     "Task {id} is already running"
                 )));
             }
-            let work = Work::of(&task).ok_or_else(|| {
+            let work = Work::again(&task).ok_or_else(|| {
                 shared::errors::Error::Custom(format!("Task {id} cannot be run again"))
             })?;
             Ok((services.task_service.reset_for_retry(conn, id)?, work))
