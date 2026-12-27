@@ -3872,6 +3872,35 @@ fn apply_source_provider_replacement(existing_track: &mut Track, new_track: &Tra
     let new_source = new_track.get_source();
     let new_provider = new_track.get_provider();
 
+    // The user's own file: the audio isn't from the old provider anymore. The source
+    // stays, so a playlist with it still finds the track.
+    if new_provider.is_none() {
+        if let Some(old) = existing_track.get_provider() {
+            existing_track
+                .references
+                .retain(|r| r.ref_type != ReferenceType::Provider);
+            if !existing_track
+                .references
+                .iter()
+                .any(|r| same_ref_identity(r, &old))
+            {
+                existing_track.references.push(Reference {
+                    id: None,
+                    ref_type: ReferenceType::Metadata,
+                    ..old.clone()
+                });
+            }
+            // Without an address it clears the stored one.
+            existing_track.references.push(Reference {
+                id: None,
+                external_id: None,
+                external_url: None,
+                ..old
+            });
+        }
+        return;
+    }
+
     // If we cannot determine both, do nothing (better to keep existing state).
     let (Some(new_source), Some(new_provider)) = (new_source, new_provider) else {
         return;

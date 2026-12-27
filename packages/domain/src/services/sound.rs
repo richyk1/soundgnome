@@ -79,9 +79,13 @@ impl Sound {
             return own > theirs;
         }
         // A dull recording has no high tones to lose: then the better file still wins.
-        let rank = |q: AudioQuality| (q.lossless, !q.converted);
-        rank(a) > rank(b)
-            || (rank(a) == rank(b) && !a.lossless && clearly(self.detail(), other.detail()))
+        // How good the file was that a converted one was made from, nobody knows.
+        (a.lossless && !b.lossless)
+            || (!a.lossless
+                && !b.lossless
+                && !a.converted
+                && !b.converted
+                && clearly(self.detail(), other.detail()))
     }
 }
 
@@ -113,7 +117,7 @@ impl<T: Clone> Measured<T> {
 /// Highest tones by path, with the size and time of the file. The only slow part, so
 /// they are kept across restarts, beside the waveforms.
 type Tones = HashMap<PathBuf, (u64, u64, Option<u32>)>;
-const TONES_FILE: &str = "data/tones.json";
+const TONES_FILE: &str = "data/highest-tones.json";
 static TONES: LazyLock<Mutex<Tones>> = LazyLock::new(|| {
     let saved = std::fs::read(TONES_FILE).ok();
     Mutex::new(
@@ -244,8 +248,27 @@ pub fn is_better(existing: &Track, new: &Track) -> bool {
     new_sound.beats(&existing_sound)
 }
 
+/// How many of these bands, from low to high, have music in them. Levels are in dB
+/// compared to the middle tones; up to 65 below them counts as heard.
+fn heard(levels: &[f64]) -> usize {
+    /// A conversion leaves even noise above the cut: at least this many bands of it,
+    /// after a drop that music doesn't make.
+    const NOISE_BANDS: usize = 6;
+    const CUT_DB: f64 = 15.0;
+    let top = levels.last().copied().unwrap_or(f64::MIN);
+    let even = levels
+        .iter()
+        .rev()
+        .take_while(|&&l| (l - top).abs() <= 3.0)
+        .count();
+    let start = levels.len() - even;
+    if even >= NOISE_BANDS && start >= 3 && levels[start - 3] - top >= CUT_DB {
+        return start;
+    }
+    levels.iter().rposition(|&l| l > -65.0).map_or(0, |i| i + 1)
+}
+
 /// The highest frequency that is still part of the music in most of the first minutes.
-/// Up to 65 dB below the middle tones counts as heard.
 fn highest_tone(path: &Path) -> Option<u32> {
     const RATE: f32 = 44_100.0;
     const SIZE: usize = 4096;
@@ -289,12 +312,11 @@ fn highest_tone(path: &Path) -> Option<u32> {
         let middle = level(1000, 4000);
         // Silence says nothing.
         if middle > -30.0 {
-            let highest = (10_000..22_000)
+            let levels: Vec<f64> = (10_000..22_000)
                 .step_by(STEP)
-                .rev()
-                .find(|&hz| level(hz, hz + STEP) - middle > -65.0)
-                .map_or(10_000, |hz| hz + STEP);
-            found.push(highest as u32);
+                .map(|hz| level(hz, hz + STEP) - middle)
+                .collect();
+            found.push((10_000 + heard(&levels) * STEP) as u32);
         }
     }
     found.sort_unstable();
@@ -318,12 +340,32 @@ mod tests {
     }
 
     #[test]
+    fn noise_above_a_cut_is_not_music() {
+        // Measured per 500 Hz from 10 kHz up.
+        let mut cut = vec![-15.0, -16.0, -17.0, -18.0, -19.0, -20.0, -21.0, -22.0];
+        cut.extend([-24.0, -26.0, -29.0, -33.0, -52.0]);
+        cut.extend([-54.0; 11]);
+        assert!((12..=13).contains(&heard(&cut)));
+        // Music gets softer bit by bit, up to the end.
+        let music: Vec<f64> = (0..24).map(|i| -15.0 - 1.7 * f64::from(i)).collect();
+        assert_eq!(heard(&music), 24);
+        // Nothing at all above the cut.
+        let mut silent = vec![-20.0; 12];
+        silent.extend([-95.0; 12]);
+        assert_eq!(heard(&silent), 12);
+    }
+
+    #[test]
     fn a_file_is_judged_by_its_sound_not_its_type() {
         let ogg = sound(false, false, 323, 22_000);
         let flac = sound(true, false, 900, 22_000);
         let from_video = sound(false, true, 1461, 17_000);
         assert!(flac.beats(&ogg) && !ogg.beats(&flac));
         assert!(ogg.beats(&from_video) && !from_video.beats(&ogg));
+        // Both from YouTube, one of them saved as FLAC.
+        let from_youtube = sound(false, false, 127, 16_000);
+        let converted = sound(false, true, 1473, 16_500);
+        assert!(!from_youtube.beats(&converted) && !converted.beats(&from_youtube));
         // Only the size differs: not worth replacing.
         assert!(!sound(false, false, 325, 22_000).beats(&ogg));
         // The same size, but Opus gets more out of it. Not twice as much, though.

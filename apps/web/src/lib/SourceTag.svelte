@@ -16,10 +16,9 @@
 
   let { references }: { references: ReferenceDto[] } = $props();
 
-  // The provider is where the audio was downloaded, which can differ from the link.
-  const platform = $derived(
-    (references.find((r) => r.ref_type === 'Provider') ?? references.find((r) => r.ref_type === 'Source'))?.platform ?? null,
-  );
+  // The provider is where the audio was downloaded. Without one it is the user's own
+  // file, also when the track has a link to somewhere.
+  const platform = $derived(references.find((r) => r.ref_type === 'Provider')?.platform ?? null);
   const mark = $derived(platform ? MARKS[platform.toLowerCase().replace('_', '')] : undefined);
 </script>
 
