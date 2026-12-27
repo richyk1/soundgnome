@@ -52,6 +52,12 @@ changed after that point.
   deleted the audio of one of them. Their titles now have to fit too.
 - Fixed: a track never overwrites another track's file; with the same name it gets a number.
 - Uploading a track whose audio file is gone puts the file back.
+- **Data quality** shows a song you have twice as one card, with both copies side by side.
+  The best one is picked for you, and the sharper cover is kept.
+- Files are judged by how they sound: a FLAC made from a compressed video no longer beats a
+  better file, and a copy with the wrong length never does.
+- Uploaded files are recognized by the Spotify release in their tags, so playlists find them.
+- Fixed: tracks longer than about three minutes were not recognized by their sound.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

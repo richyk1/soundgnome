@@ -372,6 +372,16 @@ fn rocket() -> _ {
                 }
                 Err(e) => tracing::warn!("Failed to warm quality cache: {e}"),
             }
+            match services_for_warm.copies_service.link_tagged(conn) {
+                Ok(0) => {}
+                Ok(linked) => tracing::info!("Linked {linked} file(s) to their Spotify release"),
+                Err(e) => tracing::warn!("Failed to link tagged files: {e}"),
+            }
+            // Measures them too, so Data quality opens quickly.
+            match services_for_warm.copies_service.find(conn) {
+                Ok(songs) => tracing::info!("{} song(s) have several copies", songs.len()),
+                Err(e) => tracing::warn!("Failed to look for copies: {e}"),
+            }
         });
     }
 
@@ -447,6 +457,8 @@ fn rocket() -> _ {
                 routes::data_quality::apply_remote_reference_name,
                 routes::data_quality::dismiss_remote_reference_audit,
                 routes::data_quality::delete_audited_reference,
+                routes::data_quality::get_copies,
+                routes::data_quality::keep_copy,
                 routes::data_quality::get_orphans,
                 routes::data_quality::cleanup_orphans,
                 routes::data_quality::get_playlist_issues,

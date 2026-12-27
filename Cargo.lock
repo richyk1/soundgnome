@@ -1142,6 +1142,7 @@ dependencies = [
  "fetcher",
  "organizer",
  "reqwest 0.12.28",
+ "rustfft",
  "rusty-chromaprint",
  "schemars 0.8.22",
  "serde",

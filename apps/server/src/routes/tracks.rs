@@ -178,7 +178,7 @@ pub struct TrackQualityDto {
 }
 
 impl TrackQualityDto {
-    fn probe(track: &Track) -> Option<Self> {
+    pub fn probe(track: &Track) -> Option<Self> {
         let quality = crate::utils::quality_cache::probe(track)?;
         let extension = track
             .file_path

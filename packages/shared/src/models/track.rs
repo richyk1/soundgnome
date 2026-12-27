@@ -49,6 +49,8 @@ const LOSSLESS_CODECS: &[symphonia::core::codecs::CodecType] = {
 pub struct AudioQuality {
     pub lossless: bool,
     pub bitrate_bps: u32,
+    /// Lossless by format, but made from a compressed video or MP4 file.
+    pub converted: bool,
 }
 
 // ================================================================================================
@@ -477,9 +479,15 @@ impl Track {
             hint.with_extension(ext);
         }
 
-        let probed = symphonia::default::get_probe()
+        let mut probed = symphonia::default::get_probe()
             .format(&hint, mss, &Default::default(), &Default::default())
             .ok()?;
+        // ffmpeg copies this label of an MP4 file into whatever it converts it to.
+        let from_mp4 = probed.format.metadata().current().is_some_and(|meta| {
+            meta.tags()
+                .iter()
+                .any(|tag| tag.key.eq_ignore_ascii_case("MAJOR_BRAND"))
+        });
         let params = &probed
             .format
             .default_track()
@@ -495,8 +503,9 @@ impl Track {
         let bitrate_bps = (file_len as f64 * 8.0 / seconds) as u32;
 
         Some(AudioQuality {
-            lossless: LOSSLESS_CODECS.contains(&params.codec),
+            lossless: LOSSLESS_CODECS.contains(&params.codec) && !from_mp4,
             bitrate_bps,
+            converted: LOSSLESS_CODECS.contains(&params.codec) && from_mp4,
         })
     }
 
@@ -645,10 +654,11 @@ impl Track {
         // Guard against auto-matching conflicting versions (e.g. original vs remix/live/slowed).
         // Neither may two titles that have nothing in common, however well the rest fits:
         // songs of one album share the artist, the album, the year and often the length.
-        if version_qualifiers_conflict(&self.title, &other_track.title)
-            || titles_differ(self, other_track)
+        if normalized > VERSION_CONFLICT_SCORE_CAP
+            && (version_qualifiers_conflict(&self.title, &other_track.title)
+                || titles_differ(self, other_track))
         {
-            normalized.min(VERSION_CONFLICT_SCORE_CAP)
+            VERSION_CONFLICT_SCORE_CAP
         } else {
             normalized
         }

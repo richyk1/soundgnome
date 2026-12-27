@@ -98,7 +98,9 @@ ingest_metadata_providers = ["musicbrainz", "spotify", "bandcamp"]
 
 ## Deduplication during ingest
 
-If a track already in your library matches the incoming file by title and artist similarity, Soundome compares the audio quality of both files. The better file is kept; the other is discarded. References (source and metadata URLs) are merged rather than overwritten.
+A track already in your library is recognized by its sound, by the Spotify release in its tags, or by its title and artist. Soundome then compares both files. A copy whose length fits the release beats one that doesn't, and after that the better sound wins: a FLAC made from a compressed file is judged by what is left of its highest tones, not by its format. The better file is kept; the other is discarded. References (source and metadata URLs) are merged rather than overwritten.
+
+A file that names a Spotify release in its tags but has another length goes to **Data quality**, unless it is another cut of a song you already have.
 
 This means you can safely ingest a folder of tracks without worrying about creating duplicates — if you already have a higher-quality version, the ingest will keep yours.
 

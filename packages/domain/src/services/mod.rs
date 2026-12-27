@@ -7,6 +7,7 @@ use crate::ports::repositories;
 
 pub mod download_service;
 pub mod scan_service;
+pub mod sound;
 
 // =================================================================================
 // Service Layer
@@ -22,6 +23,7 @@ pub struct ServiceLayer {
     pub task_service: Arc<task_service::TaskService>,
     pub data_quality_service: Arc<data_quality_service::DataQualityService>,
     pub match_service: Arc<match_service::MatchService>,
+    pub copies_service: Arc<copies_service::CopiesService>,
 
     pub download_service: Arc<download_service::DownloadService>,
     pub scan_service: Arc<scan_service::ScanService>,
@@ -64,9 +66,14 @@ impl ServiceLayer {
             task_service.clone(),
         ));
 
+        let copies_service = Arc::new(copies_service::CopiesService::new(
+            repositories.track.clone(),
+            data_quality_service.clone(),
+        ));
         let match_service = Arc::new(match_service::MatchService::new(
             repositories.match_cache.clone(),
             repositories.track.clone(),
+            copies_service.clone(),
         ));
 
         // Services
@@ -91,6 +98,7 @@ impl ServiceLayer {
             task_service,
             data_quality_service,
             match_service,
+            copies_service,
 
             download_service,
             scan_service,

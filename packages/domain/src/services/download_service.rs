@@ -22,7 +22,9 @@ use uuid::Uuid;
 use super::{
     album_service::AlbumService,
     artist_service::ArtistService,
+    copies_service::{sounds_alike, spotify_reference, spotify_url},
     playlist_service::PlaylistService,
+    sound,
     task_service::TaskService,
     track_service::{TrackService, ValidationPatch},
 };
@@ -201,6 +203,32 @@ async fn fetch_cover_bytes(url: String) -> Option<Vec<u8>> {
     .await
     .ok()
     .flatten()
+}
+
+/// The cover with the most detail among copies of a song, and its address when it is
+/// not one saved in a file.
+async fn sharpest_cover(copies: &[&Track]) -> Option<(Vec<u8>, Option<String>)> {
+    let mut found = Vec::new();
+    for track in copies {
+        if let Some(url) = track.cover.clone().filter(|url| url.starts_with("http")) {
+            if let Some(bytes) = fetch_cover_bytes(url.clone()).await {
+                found.push((bytes, Some(url)));
+            }
+        }
+        if let Some(path) = &track.file_path {
+            if let Some((bytes, _)) = tagger::file::read_cover_from_path(path) {
+                found.push((bytes, None));
+            }
+        }
+    }
+    let detail = |bytes: &[u8]| tagger::file::cover_size(bytes).map_or(0, |(w, h)| w.min(h));
+    found.into_iter().reduce(|best, next| {
+        if detail(&next.0) > detail(&best.0) {
+            next
+        } else {
+            best
+        }
+    })
 }
 
 /// Versions of a cover to try, best first, ending with the URL itself.
@@ -649,60 +677,14 @@ impl DownloadService {
         let n = all.len();
         let mut parent: Vec<usize> = (0..n).collect();
 
-        // Pass 1 (always): acoustic, metadata-independent. An all-pairs alignment is
-        // far too slow, so build an inverted index over subfingerprint values and
-        // only run the expensive alignment on real candidates - tracks that share
-        // several *discriminative* subfingerprints. Over-common values (silence,
-        // common patterns) carry no signal and are skipped; a shared rare 32-bit
-        // subfingerprint is astronomically unlikely between unrelated recordings, so
-        // very few false candidates reach the matcher.
-        let fp_vecs: Vec<Option<&Vec<u32>>> = (0..n)
-            .map(|i| all[i].id.and_then(|id| fps.get(&id)))
-            .collect();
-        let distinct: Vec<Vec<u32>> = fp_vecs
+        // Pass 1 (always): acoustic, metadata-independent.
+        let prints: Vec<Option<Vec<u32>>> = all
             .iter()
-            .map(|o| match o {
-                Some(v) => {
-                    let mut s: Vec<u32> = v.iter().copied().collect();
-                    s.sort_unstable();
-                    s.dedup();
-                    s
-                }
-                None => Vec::new(),
-            })
+            .map(|t| t.id.and_then(|id| fps.remove(&id)))
             .collect();
-        let mut df: HashMap<u32, u32> = HashMap::new();
-        for d in &distinct {
-            for &v in d {
-                *df.entry(v).or_default() += 1;
-            }
-        }
-        let mut index: HashMap<u32, Vec<usize>> = HashMap::new();
-        for (i, d) in distinct.iter().enumerate() {
-            for &v in d {
-                if (df[&v] as usize) <= FINGERPRINT_INDEX_MAX_DF {
-                    index.entry(v).or_default().push(i);
-                }
-            }
-        }
-        let mut shared: HashMap<(usize, usize), u32> = HashMap::new();
-        for bucket in index.values() {
-            for a in 0..bucket.len() {
-                for b in (a + 1)..bucket.len() {
-                    *shared.entry((bucket[a], bucket[b])).or_default() += 1;
-                }
-            }
-        }
-        for (&(i, j), &cnt) in &shared {
-            if cnt < FINGERPRINT_INDEX_MIN_SHARED {
-                continue;
-            }
-            if same_recording(fp_vecs[i], fp_vecs[j], all[i].duration, all[j].duration) {
-                let (ri, rj) = (uf_find(&mut parent, i), uf_find(&mut parent, j));
-                if ri != rj {
-                    parent[ri] = rj;
-                }
-            }
+        for (i, j) in same_recordings(&all, &prints) {
+            let (ri, rj) = (uf_find(&mut parent, i), uf_find(&mut parent, j));
+            parent[ri] = rj;
         }
 
         // Pass 2 (loose only): merge same-song copies the fingerprint can't confirm
@@ -753,40 +735,28 @@ impl DownloadService {
                 .filter_map(|&i| all[i].duration)
                 .max()
                 .unwrap_or(0);
-            // Rank: finalized > complete (not truncated) > quality > organized > newest.
-            let scored: Vec<(
-                usize,
-                (bool, bool, Option<shared::models::AudioQuality>, bool, i32),
-            )> = cluster
+            // Finalized before pending, complete before truncated, then the better file.
+            let standing = |i: usize| {
+                let t = &all[i];
+                let complete = t
+                    .duration
+                    .is_none_or(|d| max_dur == 0 || d as f64 >= 0.9 * max_dur as f64);
+                (!t.needs_validation, complete)
+            };
+            let keeper_i = cluster
                 .iter()
-                .map(|&i| {
-                    let t = &all[i];
-                    let complete = match t.duration {
-                        Some(d) => max_dur == 0 || d as f64 >= 0.9 * max_dur as f64,
-                        None => true,
-                    };
-                    let organized = t
-                        .file_path
-                        .as_ref()
-                        .map(|p| p.to_string_lossy().contains("library/"))
-                        .unwrap_or(false);
-                    (
-                        i,
-                        (
-                            !t.needs_validation,
-                            complete,
-                            t.audio_quality(),
-                            organized,
-                            t.id.unwrap_or(0),
-                        ),
-                    )
+                .copied()
+                .reduce(|best, i| {
+                    let better = standing(i) > standing(best)
+                        || (standing(i) == standing(best)
+                            && self.track_service.is_better_quality(&all[best], &all[i]));
+                    if better {
+                        i
+                    } else {
+                        best
+                    }
                 })
-                .collect();
-            let keeper_i = scored
-                .iter()
-                .max_by(|a, b| a.1.cmp(&b.1))
-                .map(|s| s.0)
-                .unwrap();
+                .expect("a cluster has members");
             let keeper = &all[keeper_i];
             let keeper_id = keeper.id;
             let mut keeper_rating = keeper.id.and_then(|id| ratings.get(&id).cloned());
@@ -1762,6 +1732,9 @@ impl DownloadService {
         tracing::info!("Read tags from file: {}", track.display());
 
         // Step 1: Exact-duplicate short-circuit via the raw-bytes hash.
+        let origin = sound::origin(&track);
+        // The tags name a release this file is not: another cut, or another song.
+        let mislabelled = origin.secs.is_some_and(|secs| !sound::fits(&track, secs));
         let content_key = format!("soundome:sha256:{content_hash}");
         if let Some(existing) = self.track_service.get_by_url(conn, &content_key) {
             if existing.file_path.as_ref().is_some_and(|p| p.exists()) {
@@ -1784,6 +1757,23 @@ impl DownloadService {
             external_url: Some(content_key),
         });
 
+        // The same release, by the id in its tags. With another length it is either
+        // another cut of a song that is here already, or not that song at all.
+        if let Some(id) = origin.spotify_id {
+            let existing = self.track_service.get_by_url(conn, &spotify_url(&id));
+            if !mislabelled {
+                track.references.push(spotify_reference(&id));
+            }
+            if let Some(existing) = existing.filter(|existing| {
+                !mislabelled
+                    || sounds_alike(&stored_fingerprint(existing), &fingerprint) == Some(true)
+            }) {
+                return self
+                    .resolve_existing_match(conn, existing, &track, &file_path)
+                    .await;
+            }
+        }
+
         // Step 2: Acoustic-fingerprint short-circuit (catches re-encodes/rebitrates).
         if let Some(fp) = &fingerprint {
             if let Some(existing) = self.dedupe_by_fingerprint(conn, &track, fp).await {
@@ -1803,7 +1793,11 @@ impl DownloadService {
 
         // Step 3: Enrich metadata — but trust already-complete tags and skip the
         // (rate-limited) network lookup for them.
-        let (should_validate, existing_track_opt) = if tags_complete(&track) {
+        let (should_validate, existing_track_opt) = if mislabelled {
+            track.needs_validation = true;
+            track.validation_reason = Some("audio_duration_mismatch".to_string());
+            (true, None)
+        } else if tags_complete(&track) {
             tracing::info!(
                 "Ingest: complete tags, skipping metadata enrichment for {}",
                 track.display()
@@ -2550,6 +2544,7 @@ impl DownloadService {
                     normalize_album_and_artist_refs_as_metadata(&mut track_for_merge);
                     existing_track.transpose_refs(&track_for_merge);
                     apply_source_provider_replacement(&mut existing_track, &track);
+                    existing_track.duration = track.duration.or(existing_track.duration);
 
                     self.process_track_file(&mut existing_track, &file_path)
                         .await?;
@@ -2966,7 +2961,9 @@ impl DownloadService {
             };
             let overlap = matched_overlap_secs(new_fp, &cand_fp);
             let is_match = match track.duration {
-                Some(d) if d > 0 => overlap >= FINGERPRINT_MIN_COVERAGE * d as f32,
+                Some(d) if d > 0 => {
+                    overlap >= FINGERPRINT_MIN_COVERAGE * comparable_secs(new_fp, &cand_fp, d)
+                }
                 _ => overlap >= FINGERPRINT_MIN_ABS_MATCH_SECS,
             };
             if is_match {
@@ -3021,6 +3018,7 @@ impl DownloadService {
             normalize_album_and_artist_refs_as_metadata(&mut track_for_merge);
             existing_track.transpose_refs(&track_for_merge);
             apply_source_provider_replacement(&mut existing_track, track);
+            existing_track.duration = track.duration.or(existing_track.duration);
 
             self.process_track_file(&mut existing_track, file_path)
                 .await?;
@@ -3046,6 +3044,113 @@ impl DownloadService {
             let updated = self.save_track(conn, &existing_track).await?;
             Ok((updated, IngestOutcome::Duplicate))
         }
+    }
+
+    /// Make one entry of two copies of a song, with the audio of `keep_id`. The entry
+    /// that is in the library already stays, so its details and place do too; playlists
+    /// and links of both are combined, and the sharper of the two covers is used.
+    pub async fn keep_copy(
+        &self,
+        conn: &mut SqliteConnection,
+        keep_id: i32,
+        drop_id: i32,
+    ) -> SoundomeResult<Track> {
+        if keep_id == drop_id {
+            return Err(Error::Custom("a track is not a copy of itself".to_string()));
+        }
+        let keep = self.track_service.get_by_id(conn, keep_id)?;
+        let dropped = self.track_service.get_by_id(conn, drop_id)?;
+        let kept_file = keep
+            .file_path
+            .clone()
+            .filter(|p| p.exists())
+            .ok_or_else(|| Error::Custom("the copy to keep has no audio file".to_string()))?;
+
+        let ratings = self.track_service.get_ratings(conn)?;
+        let rating = |id: i32| ratings.iter().find(|(t, _)| *t == id).map(|(_, r)| *r);
+        // A dislike was about the copy that goes; a like is about the song.
+        let rating = rating(keep_id)
+            .or_else(|| rating(drop_id).filter(|r| *r == shared::models::Rating::Liked));
+        let cover = sharpest_cover(&[&keep, &dropped]).await;
+
+        // What told the dropped audio apart doesn't describe the kept one.
+        let is_print = |r: &Reference| {
+            r.external_url
+                .as_deref()
+                .is_some_and(|url| url.starts_with(CHROMAPRINT_PREFIX))
+        };
+        let into_dropped = keep.needs_validation && !dropped.needs_validation;
+        let (mut entry, mut other) = if into_dropped {
+            (dropped.clone(), keep.clone())
+        } else {
+            (keep.clone(), dropped.clone())
+        };
+        if into_dropped {
+            entry.references.retain(|r| !is_print(r));
+            entry.duration = keep.duration;
+            apply_source_provider_replacement(&mut entry, &keep);
+        } else {
+            other.references.retain(|r| !is_print(r));
+        }
+        demote_track_source_and_provider_to_metadata(&mut other);
+        for reference in other.references {
+            if !entry.references.iter().any(|r| {
+                r.platform == reference.platform && r.external_url == reference.external_url
+            }) {
+                entry.references.push(reference);
+            }
+        }
+        for reference in &mut entry.references {
+            reference.id = None;
+        }
+
+        let entry_id = entry
+            .id
+            .ok_or_else(|| Error::Internal("track without an id".into()))?;
+        let other_id = if into_dropped { keep_id } else { drop_id };
+        if into_dropped {
+            self.process_track_file(&mut entry, &kept_file).await?;
+        }
+        if let (Some((bytes, url)), Some(path)) = (cover, entry.file_path.clone()) {
+            entry.cover = Some(url.unwrap_or_else(|| embedded_cover_url(entry_id)));
+            if let Err(e) = tagger::file::tag_file_with_track_and_cover(&path, &entry, Some(&bytes))
+            {
+                tracing::warn!("Could not save the cover in {path:?}: {e}");
+            }
+        }
+
+        let saved = match self.track_service.absorb(conn, other_id, &entry) {
+            Ok(saved) => saved,
+            Err(e) => {
+                if let Some(moved_to) = entry.file_path.filter(|p| *p != kept_file) {
+                    if let Err(e) = std::fs::rename(&moved_to, &kept_file) {
+                        tracing::error!("Could not move {moved_to:?} back: {e}");
+                    }
+                }
+                return Err(e);
+            }
+        };
+        self.track_service.set_rating(conn, entry_id, rating)?;
+        // Saving adds links, but never takes any away.
+        if into_dropped {
+            for id in dropped
+                .references
+                .iter()
+                .filter(|r| is_print(r))
+                .filter_map(|r| r.id)
+            {
+                self.track_service.delete_reference(conn, id)?;
+            }
+        }
+        if dropped.file_path != saved.file_path {
+            self.track_service
+                .delete_track_file_if_unreferenced(conn, &dropped);
+            if let Some(path) = &dropped.file_path {
+                let library = Config::get().general.base_library_dir.clone();
+                organizer::cleanup_empty_parent_dirs(path, &library).ok();
+            }
+        }
+        Ok(saved)
     }
 
     /// Tag the downloaded file with the track metadata, then move it to the correct location
@@ -3510,7 +3615,7 @@ fn decode_fingerprint(encoded: &str) -> Option<Vec<u32>> {
 
 /// Seconds of well-aligned (low-score) overlap between two fingerprints. Zero when
 /// they do not match.
-fn matched_overlap_secs(fp_a: &[u32], fp_b: &[u32]) -> f32 {
+pub(crate) fn matched_overlap_secs(fp_a: &[u32], fp_b: &[u32]) -> f32 {
     let config = Configuration::preset_test2();
     let Ok(segments) = match_fingerprints(fp_a, fp_b, &config) else {
         return 0.0;
@@ -3521,8 +3626,17 @@ fn matched_overlap_secs(fp_a: &[u32], fp_b: &[u32]) -> f32 {
         .map(|s| s.duration(&config))
         .sum()
 }
+
+/// How much of two tracks can overlap at all: a fingerprint only covers the first
+/// minutes of a longer one.
+fn comparable_secs(fp_a: &[u32], fp_b: &[u32], secs: i32) -> f32 {
+    let covered = fp_a.len().min(fp_b.len()) as f32
+        * Configuration::preset_test2().item_duration_in_seconds();
+    covered.min(secs.max(1) as f32)
+}
+
 /// Iterative union-find root with path halving.
-fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
+pub(crate) fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
     while parent[x] != x {
         parent[x] = parent[parent[x]];
         x = parent[x];
@@ -3567,6 +3681,53 @@ fn normalize_key(s: &str) -> String {
 /// "Official Video" with a long outro) that happens to overlap enough. Different
 /// masters of the same song (an OGG vs a FLAC a few seconds apart) are left to the
 /// metadata pass, which knows they are the same track from title + artists.
+/// Pairs of tracks whose fingerprints are of one recording, as indexes.
+///
+/// An all-pairs alignment is far too slow, so an inverted index over subfingerprint
+/// values picks the real candidates: tracks that share several rare ones. Common
+/// values (silence, common patterns) carry no signal and are skipped; a shared rare
+/// 32-bit value is astronomically unlikely between unrelated recordings.
+pub(crate) fn same_recordings(
+    tracks: &[Track],
+    prints: &[Option<Vec<u32>>],
+) -> Vec<(usize, usize)> {
+    use std::collections::HashMap;
+
+    let mut index: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, print) in prints.iter().enumerate() {
+        for &value in print.iter().flatten() {
+            let holders = index.entry(value).or_default();
+            if holders.last() != Some(&i) {
+                holders.push(i);
+            }
+        }
+    }
+    let mut shared: HashMap<(usize, usize), u32> = HashMap::new();
+    for holders in index.values() {
+        if holders.len() > FINGERPRINT_INDEX_MAX_DF {
+            continue;
+        }
+        for (at, &a) in holders.iter().enumerate() {
+            for &b in &holders[at + 1..] {
+                *shared.entry((a, b)).or_default() += 1;
+            }
+        }
+    }
+    shared
+        .into_iter()
+        .filter(|&(_, count)| count >= FINGERPRINT_INDEX_MIN_SHARED)
+        .map(|(pair, _)| pair)
+        .filter(|&(i, j)| {
+            same_recording(
+                prints[i].as_ref(),
+                prints[j].as_ref(),
+                tracks[i].duration,
+                tracks[j].duration,
+            )
+        })
+        .collect()
+}
+
 fn same_recording(
     a: Option<&Vec<u32>>,
     b: Option<&Vec<u32>>,
@@ -3582,8 +3743,8 @@ fn same_recording(
     if (da - db).abs() > LOOSE_DURATION_SECS {
         return false;
     }
-    let longer = da.max(db).max(1) as f32;
-    matched_overlap_secs(a, b) >= FINGERPRINT_SAME_MASTER_COVERAGE * longer
+    matched_overlap_secs(a, b)
+        >= FINGERPRINT_SAME_MASTER_COVERAGE * comparable_secs(a, b, da.max(db))
 }
 
 /// A split-agnostic artist key: flatten every artist name, split on separators, and

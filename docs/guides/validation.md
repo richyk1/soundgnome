@@ -52,6 +52,10 @@ When you add a track, Soundome will:
 
 The track appears in your library.
 
+### Songs you have twice
+
+A song with two files gets one card with both, and a play button for each. The better file is picked for you; tap the other one to keep that instead. **Keep the best** makes one entry of them: it keeps the playlists and links of both, and the sharper cover. **Keep both** leaves them as they are and doesn't ask again.
+
 ### Removing a track
 
 The source of a removed track is remembered, so syncing a playlist that still lists it doesn't download it again. To get it back, download its link on the **Download** page.

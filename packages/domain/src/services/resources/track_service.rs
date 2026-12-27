@@ -500,29 +500,23 @@ impl TrackService {
         })
     }
 
-    /// Compares file quality of two tracks.
-    /// Lossless always wins over lossy; otherwise higher bitrate wins. Any audio beats
-    /// a file that is gone.
+    /// Whether `new_track` is the better file of the same song.
     pub fn is_better_quality(&self, existing_track: &Track, new_track: &Track) -> bool {
-        if !existing_track
-            .file_path
-            .as_ref()
-            .is_some_and(|p| p.exists())
-        {
-            return new_track.audio_quality().is_some();
-        }
-        // Never replace a complete file with a materially shorter (truncated)
-        // one, however good its format: a 70s lossless clip must not beat a full
-        // lossy track.
-        if let (Some(e), Some(n)) = (existing_track.duration, new_track.duration) {
-            if e > 0 && n > 0 && (n as f64) < 0.9 * e as f64 {
-                return false;
-            }
-        }
-        match (existing_track.audio_quality(), new_track.audio_quality()) {
-            (Some(e), Some(n)) => n > e,
-            _ => false,
-        }
+        crate::services::sound::is_better(existing_track, new_track)
+    }
+
+    /// Save `entry` and delete `other_id`, whose playlists it takes over.
+    pub fn absorb(
+        &self,
+        conn: &mut SqliteConnection,
+        other_id: i32,
+        entry: &Track,
+    ) -> SoundomeResult<Track> {
+        let id = entry
+            .id
+            .ok_or_else(|| Error::Internal("track without an id".into()))?;
+        self.track_repo.merge_into(conn, &[other_id], id, entry)?;
+        self.track_repo.get_by_id(conn, id)
     }
 
     /// Merge duplicate finalized tracks into one survivor. The recording

@@ -18,7 +18,7 @@ import type {
   PlaylistTrackDto,
   ReferenceDto,
   AddReferenceBody,
-  StructuralFindingDto,
+  CopiesDto,
   DuplicateEntityType,
   DuplicateGroupDto,
   DedupIgnoreDto,
@@ -1324,9 +1324,23 @@ export async function triggerAllSyncSchedules(): Promise<{ task_ids: number[] }>
 
 // ── Data Quality ─────────────────────────────────────────────────────────────
 
-export async function getStructuralFindings(): Promise<StructuralFindingDto[]> {
-  const res = await fetch(`${BASE}/data-quality/audit/structural`);
-  if (!res.ok) throw new Error(`Failed to fetch structural findings: ${res.statusText}`);
+export async function getCopies(): Promise<CopiesDto[]> {
+  const res = await fetch(`${BASE}/data-quality/copies`);
+  if (!res.ok) throw new Error(`Failed to fetch copies: ${res.statusText}`);
+  return res.json();
+}
+
+/** Keeps the audio of one copy. The entry that stays can be the other one. */
+export async function keepCopy(keep: number, remove: number): Promise<{ id: number }> {
+  const res = await fetch(`${BASE}/data-quality/copies/keep`, {
+    method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keep, remove }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
   return res.json();
 }
 
@@ -1360,19 +1374,6 @@ export async function ignoreDuplicatePair(
     const err = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(err.message ?? res.statusText);
   }
-}
-
-export async function mergeTracks(sourceIds: number[], targetId: number): Promise<LibraryTrackDto> {
-  const res = await fetch(`${BASE}/tracks/merge`, {
-    method: 'POST', keepalive: true,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source_ids: sourceIds, target_id: targetId }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message ?? res.statusText);
-  }
-  return res.json();
 }
 
 export async function startRemoteReferenceAudit(): Promise<{ task_id: number }> {

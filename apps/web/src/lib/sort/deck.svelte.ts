@@ -1,14 +1,14 @@
 import { SvelteMap } from 'svelte/reactivity';
 import {
   applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
-  getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
-  getPendingPage, getRemoteReferenceAudit, getStructuralFindings, getSureMatches, getTrack, getYoutubeCandidates,
-  ignoreDuplicatePair, lookUpMatches, mergeAlbums, mergeArtists, mergeTracks, rejectValidation,
+  getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
+  getPendingPage, getRemoteReferenceAudit, getSureMatches, getYoutubeCandidates,
+  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeAlbums, mergeArtists, rejectValidation,
 } from '../api';
 import { artwork } from '../artwork';
 import { failure } from '../reasons';
 import type {
-  DuplicateEntityType, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
+  CopyDto, DuplicateEntityType, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
   ReferenceAuditViewDto, ReviewGroup, SureMatchDto,
 } from '../types';
 
@@ -35,9 +35,11 @@ const OFFERED_KEY = 'soundome.sort.auto-offered';
 const STREAK = 3;
 const CERTAIN = 0.9;
 const EMPTY_KEY = 'soundome.sort.empty-kept';
+/** Finding songs you have twice is quick, unless the server just started. */
+const COPIES_MS = 2_500;
 
 export type Answer = 'yes' | 'no' | 'later';
-type Kind = 'artist' | 'album' | 'track';
+type Kind = 'artist' | 'album';
 
 export interface Side {
   id: number;
@@ -51,6 +53,8 @@ export type Card =
   | { kind: 'keep'; key: string; group: ReviewGroup; track: PendingValidationDto }
   | { kind: 'blocked'; key: string; group: ReviewGroup; track: PendingValidationDto; at: number }
   | { kind: 'pair'; key: string; type: Kind; sides: [Side, Side]; keep: number }
+  /** One song, two files. The better one comes first. */
+  | { kind: 'copies'; key: string; sides: [CopyDto, CopyDto]; keep: number; official: number | null }
   | { kind: 'rename'; key: string; audit: ReferenceAuditViewDto }
   | { kind: 'sure'; key: string; items: SureMatchDto[] }
   | { kind: 'empty'; key: string; items: OrphanedEntityDto[] }
@@ -70,7 +74,7 @@ export interface Done {
   undo?: () => void;
 }
 
-const types: Record<Kind, DuplicateEntityType> = { artist: 'artists', album: 'albums', track: 'tracks' };
+const types: Record<Kind, DuplicateEntityType> = { artist: 'artists', album: 'albums' };
 const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
 export const names = (artists: { name: string }[]) => artists.map((a) => a.name).join(', ');
 export const clock = (s: number | null | undefined) =>
@@ -181,6 +185,8 @@ export class Deck {
   private later: Set<number> = new Set(read<number[]>(LATER_KEY, []));
   /** Tracks answered this session, whatever the server still lists. */
   private answered = new Set<number>();
+  /** Tracks on a card about copies: which one stays comes before what it is. */
+  private copied = new Set<number>();
   private merged = new Map<string, number>();
   /** Answers on their way, oldest first. They go one at a time. */
   private queue: (() => Promise<void>)[] = [];
@@ -203,7 +209,7 @@ export class Deck {
   started: { count: number; taskId: number } | null = $state(null);
   private streak = 0;
 
-  skips = (id: number) => this.later.has(id) || this.answered.has(id);
+  skips = (id: number) => this.later.has(id) || this.answered.has(id) || this.copied.has(id);
 
   // ── Loading ────────────────────────────────────────────────────────────────
   start() {
@@ -237,6 +243,8 @@ export class Deck {
     this.extra = 0;
     this.pools = Deck.pools();
     this.aside = this.later.size;
+    this.copied.clear();
+    await Promise.race([this.findCopies(), new Promise((done) => setTimeout(done, COPIES_MS))]);
     try {
       const [sure, orphans, audits, auto] = await Promise.all([
         getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(),
@@ -263,7 +271,27 @@ export class Deck {
     if (!this.error && !this.scanning) void this.scan();
   }
 
-  /** Comparing the whole library takes a while, so these cards join later. */
+  private async findCopies() {
+    try {
+      for (const { official_secs, copies: [best, ...rest] } of await getCopies()) {
+        for (const other of rest) {
+          this.others.unshift({
+            kind: 'copies',
+            key: `copies:${best.track.id}:${other.track.id}`,
+            sides: [best, other],
+            keep: best.track.id,
+            official: official_secs,
+          });
+          this.extra += 1;
+        }
+        for (const { track } of [best, ...rest]) this.copied.add(track.id);
+      }
+    } catch {
+      // The other cards don't depend on it; the next visit looks again.
+    }
+  }
+
+  /** Comparing all names takes a while, so these cards join later. */
   private async scan() {
     this.scanning = true;
     const seen = new Set<string>();
@@ -276,34 +304,18 @@ export class Deck {
       this.fill();
     };
     try {
-      for (const type of ['artist', 'album', 'track'] as const) {
+      for (const type of ['artist', 'album'] as const) {
         const [groups, ignored] = await Promise.all([getDuplicateGroups(types[type]), getIgnoredDuplicates(types[type])]);
         for (const pair of ignored) seen.add(`pair:${type}:${Math.min(pair.id_a, pair.id_b)}:${Math.max(pair.id_a, pair.id_b)}`);
         for (const group of groups) {
           const sides = group.candidates.map((c): Side => ({
             id: c.id,
             name: c.name,
-            detail: type === 'track'
-              ? [c.artists.join(', '), c.album_title, clock(c.duration)].filter(Boolean).join(' · ')
-              : [type === 'album' && c.artists.join(', '), count(c.track_count, 'track')].filter(Boolean).join(' · '),
+            detail: [type === 'album' && c.artists.join(', '), count(c.track_count, 'track')].filter(Boolean).join(' · '),
           }));
           const keep = sides.find((s) => s.id === group.suggested_target_id) ?? sides[0];
           for (const side of sides) if (side !== keep) add(type, keep, side);
         }
-      }
-      // Two tracks that link to the same page are often one track saved twice.
-      const shared = (await getStructuralFindings()).filter(
-        (f) => f.kind === 'conflicting_reference' && f.entities.length === 2 && f.entities.every((e) => e.entity_type === 'track'),
-      );
-      for (const { entities } of shared) {
-        const [a, b] = await Promise.all(entities.map((e) => getTrack(e.id)));
-        if (a.needs_validation || b.needs_validation) continue;
-        const [x, y] = [a, b].map((t): Side => ({
-          id: t.id,
-          name: t.title,
-          detail: [names(t.artists), t.album?.title, clock(t.duration)].filter(Boolean).join(' · '),
-        }));
-        add('track', x, y);
       }
     } catch {
       // The other cards don't depend on it; the next visit looks again.
@@ -357,8 +369,25 @@ export class Deck {
   private prepare(card: Card) {
     if (card.kind === 'pair') for (const side of card.sides) void this.describe(card.type, side.id);
     if (card.kind === 'blocked' && !this.versions.has(card.track.id)) void this.findVersions(card.track.id);
+    if (card.kind === 'copies') void this.sharpen(card.sides.map((side) => side.track));
     const cover = card.kind === 'match' ? card.candidate.cover ?? card.track.cover : 'track' in card ? card.track.cover : null;
     if (cover) new Image().src = artwork(cover, 'large');
+  }
+
+  /** A copy with a tiny cover shows the other's, which is also what the song ends up with. */
+  private async sharpen(tracks: PendingValidationDto[]) {
+    const width = (src: string | null) => new Promise<number>((done) => {
+      if (!src) return done(0);
+      const img = new Image();
+      img.onload = () => done(img.naturalWidth);
+      img.onerror = () => done(0);
+      img.src = artwork(src, 'large');
+    });
+    const [a, b] = await Promise.all(tracks.map((track) => width(track.cover)));
+    const [small, sharp] = a < b ? [0, 1] : [1, 0];
+    if (Math.min(a, b) < 300 && Math.max(a, b) > 0) {
+      this.about.set(`track:${tracks[small].id}`, { art: tracks[sharp].cover, songs: [] });
+    }
   }
 
   private async describe(type: Kind, id: number) {
@@ -366,10 +395,6 @@ export class Deck {
     if (this.about.has(key)) return;
     this.about.set(key, { art: null, songs: [] });
     try {
-      if (type === 'track') {
-        this.about.set(key, { art: (await getTrack(id)).cover, songs: [] });
-        return;
-      }
       const [art, tracks] = await Promise.all(
         type === 'artist'
           ? [getArtist(id).then((a) => a.icon), getArtistTracks(id)]
@@ -407,7 +432,7 @@ export class Deck {
   /** Changes which side of a pair stays. */
   keepSide(id: number) {
     const [top, ...rest] = this.cards;
-    if (top?.kind === 'pair') this.cards = [{ ...top, keep: id }, ...rest];
+    if (top?.kind === 'pair' || top?.kind === 'copies') this.cards = [{ ...top, keep: id }, ...rest];
   }
 
   /** Whether "yes" means anything right now. */
@@ -537,6 +562,23 @@ export class Deck {
           send: () => (yes ? this.merge(card.type, gone, card.keep) : ignoreDuplicatePair(types[card.type], a.id, b.id)),
         };
       }
+      case 'copies': {
+        const [a, b] = card.sides.map((side) => side.track.id);
+        const gone = card.keep === a ? b : a;
+        const back = this.settle(card);
+        if (yes) this.answered.add(gone);
+        return {
+          tally: yes ? 'merged' : 'kept apart',
+          undo: () => { back(); this.answered.delete(gone); },
+          send: async () => {
+            if (!yes) return ignoreDuplicatePair('tracks', a, b);
+            const [keep, remove] = [this.root('track', card.keep), this.root('track', gone)];
+            if (keep === remove) return;
+            const { id } = await keepCopy(keep, remove);
+            this.merged.set(`track:${id === keep ? remove : keep}`, id);
+          },
+        };
+      }
       case 'rename':
         return {
           tally: yes ? 'renamed' : 'left as is',
@@ -612,7 +654,7 @@ export class Deck {
     await approveValidation(id, patch);
   }
 
-  private root(type: Kind, id: number): number {
+  private root(type: Kind | 'track', id: number): number {
     const into = this.merged.get(`${type}:${id}`);
     return into === undefined ? id : this.root(type, into);
   }
@@ -622,8 +664,7 @@ export class Deck {
     const [gone, keep] = [this.root(type, from), this.root(type, to)];
     if (gone === keep) return;
     if (type === 'artist') await mergeArtists([gone], keep);
-    else if (type === 'album') await mergeAlbums([gone], keep);
-    else await mergeTracks([gone], keep);
+    else await mergeAlbums([gone], keep);
     this.merged.set(`${type}:${gone}`, keep);
   }
 
@@ -677,6 +718,7 @@ export function nameOf(card: Card): string {
     case 'keep':
     case 'blocked': return `“${card.track.title}”`;
     case 'pair': return `“${card.sides[0].name}” and “${card.sides[1].name}”`;
+    case 'copies': return `“${card.sides[0].track.title}”`;
     case 'rename': return `“${card.audit.local_name}”`;
     case 'sure': return 'the sure matches';
     case 'empty': return 'the empty artists and albums';

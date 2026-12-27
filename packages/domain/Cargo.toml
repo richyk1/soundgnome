@@ -25,3 +25,4 @@ schemars = "0.8"
 cron = "0.12"
 sha2 = { workspace = true }
 rusty-chromaprint = { workspace = true }
+rustfft = "6.4"

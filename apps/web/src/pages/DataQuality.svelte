@@ -43,6 +43,7 @@
           : { question: 'Same track?', no: more ? 'No, show another' : 'Remove', yes: 'Yes, download' };
       }
       case 'pair': return { question: `Same ${card.type}?`, no: 'No, different', yes: 'Yes, merge' };
+      case 'copies': return { question: 'You have this song twice', no: 'Keep both', yes: card.keep === card.sides[0].track.id ? 'Keep the best' : 'Keep this one' };
       case 'rename': return { question: 'Use the online name?', no: 'Keep mine', yes: 'Rename' };
       case 'sure': return { question: `Add ${n(card.items.length)} sure matches?`, no: 'One by one', yes: 'Add all' };
       case 'auto': return { question: 'Approve ones like these for you?', no: 'Not now', yes: 'Turn on' };
@@ -124,6 +125,10 @@
 
   function artOf(card: Card): { src: string | null; seed: string } {
     if (card.kind === 'pair') return { src: deck.about.get(`${card.type}:${card.keep}`)?.art ?? null, seed: `${card.type}:${card.keep}` };
+    if (card.kind === 'copies') {
+      const { track } = card.sides.find((s) => s.track.id === card.keep) ?? card.sides[0];
+      return { src: deck.about.get(`track:${track.id}`)?.art ?? track.cover, seed: `track:${track.id}` };
+    }
     if ('track' in card) return { src: (card.kind === 'match' ? card.candidate.cover : null) ?? card.track.cover, seed: `track:${card.track.id}` };
     return { src: null, seed: card.key };
   }

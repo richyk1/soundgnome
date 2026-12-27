@@ -68,7 +68,7 @@ pub struct PendingValidationDto {
 }
 
 impl PendingValidationDto {
-    fn from_track(track: Track) -> Option<Self> {
+    pub fn from_track(track: Track) -> Option<Self> {
         Some(Self {
             id: track.id?,
             title: track.title,

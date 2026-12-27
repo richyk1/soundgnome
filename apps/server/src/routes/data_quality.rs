@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use diesel::{Connection as _, SqliteConnection};
-use domain::services::ServiceLayer;
+use domain::services::{sound, ServiceLayer};
 use rocket::{delete, get, http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
@@ -14,6 +14,7 @@ use shared::models::{
 };
 use shared::types::SoundomeResult;
 
+use crate::routes::{tracks::TrackQualityDto, validations::PendingValidationDto};
 use crate::utils::{
     database::Db,
     error::CustomError,
@@ -484,6 +485,113 @@ pub async fn cleanup_orphans(
             );
         }
         Ok::<_, shared::errors::Error>(result)
+    })
+    .await
+    .map(Json)
+    .map_err(internal_error)
+}
+
+/// One of several copies of a song.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CopyDto {
+    pub track: PendingValidationDto,
+    pub in_library: bool,
+    pub quality: Option<TrackQualityDto>,
+    /// Lossless by format, but made from a compressed file.
+    pub converted: bool,
+    /// Up to where there is sound, in Hz. A compressed file lacks the highest tones.
+    pub highest_hz: Option<u32>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CopiesDto {
+    /// How long the song is meant to be, when that is known.
+    pub official_secs: Option<i32>,
+    /// Best first.
+    pub copies: Vec<CopyDto>,
+}
+
+/// Songs that are there more than once, in the library or in Review.
+#[openapi]
+#[get("/data-quality/copies")]
+pub async fn get_copies(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<Vec<CopiesDto>>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    db.run(move |conn| {
+        let songs = services.copies_service.find(conn)?;
+        Ok::<_, shared::errors::Error>(
+            songs
+                .into_iter()
+                .map(|tracks| CopiesDto {
+                    official_secs: sound::official_length(&tracks.iter().collect::<Vec<_>>()),
+                    copies: tracks
+                        .into_iter()
+                        .filter_map(|track| {
+                            let sound = sound::measure(&track);
+                            Some(CopyDto {
+                                in_library: !track.needs_validation,
+                                quality: TrackQualityDto::probe(&track),
+                                converted: sound.as_ref().is_some_and(|s| s.quality.converted),
+                                highest_hz: sound.map(|s| s.highest_hz),
+                                track: PendingValidationDto::from_track(track)?,
+                            })
+                        })
+                        .collect(),
+                })
+                .collect(),
+        )
+    })
+    .await
+    .map(Json)
+    .map_err(internal_error)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct KeepCopyBody {
+    pub keep: i32,
+    pub remove: i32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct KeptCopyDto {
+    /// The entry that stays. It can be the other one, with the audio that was kept.
+    pub id: i32,
+}
+
+/// Keeps the audio of one copy of a song and removes the other. Playlists and links of
+/// both end up on one entry, with the sharper cover.
+#[openapi]
+#[post("/data-quality/copies/keep", data = "<body>")]
+pub async fn keep_copy(
+    body: Json<KeepCopyBody>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<KeptCopyDto>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    let _turn = CHANGING.lock().await;
+    let runtime = tokio::runtime::Handle::current();
+    db.run(move |conn| {
+        let removed = services.track_service.get_by_id(conn, body.remove)?;
+        let kept = runtime.block_on(services.download_service.keep_copy(
+            conn,
+            body.keep,
+            body.remove,
+        ))?;
+        services.task_service.record_change(
+            conn,
+            format!("Kept one copy of {}", kept.title),
+            vec![TaskTrackValidation {
+                track: removed.display(),
+                track_id: None,
+                reason: None,
+            }],
+        );
+        let id = kept
+            .id
+            .ok_or_else(|| shared::errors::Error::Internal("track without an id".into()))?;
+        Ok::<_, shared::errors::Error>(KeptCopyDto { id })
     })
     .await
     .map(Json)

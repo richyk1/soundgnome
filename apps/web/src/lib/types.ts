@@ -200,6 +200,23 @@ export interface TrackQualityDto {
   lossless: boolean;
 }
 
+/** One of several copies of a song. */
+export interface CopyDto {
+  track: PendingValidationDto;
+  in_library: boolean;
+  quality: TrackQualityDto | null;
+  /** Lossless by format, but made from a compressed file. */
+  converted: boolean;
+  /** Up to where there is sound, in Hz. */
+  highest_hz: number | null;
+}
+
+export interface CopiesDto {
+  official_secs: number | null;
+  /** Best first. */
+  copies: CopyDto[];
+}
+
 export type TrackRating = 'liked' | 'disliked';
 
 export interface LibraryTrackDto {
@@ -284,24 +301,6 @@ export interface PlaylistTrackDto {
 }
 
 // ── Data Quality ─────────────────────────────────────────────────────────────
-
-export interface StructuralFindingEntityDto {
-  entity_type: 'artist' | 'album' | 'track';
-  id: number;
-  name: string;
-}
-
-export interface StructuralFindingDto {
-  kind:
-    | 'conflicting_reference'
-    | 'multiple_platform_references'
-    | 'platform_url_mismatch'
-    | 'track_missing_source_reference';
-  message: string;
-  entities: StructuralFindingEntityDto[];
-  platform: string | null;
-  reference_id: number | null;
-}
 
 export type DuplicateEntityType = 'artists' | 'albums' | 'tracks';
 

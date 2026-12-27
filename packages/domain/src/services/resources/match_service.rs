@@ -15,12 +15,13 @@ use tagger::enricher::{self, CandidateSearch, MatchCandidate};
 
 use crate::{
     ports::repositories::{MatchCacheEntry, MatchCacheRepository, ReviewGroup, TrackRepository},
-    services::download_service::stored_fingerprint,
+    services::{copies_service::CopiesService, download_service::stored_fingerprint},
 };
 
 pub struct MatchService {
     match_repo: Arc<dyn MatchCacheRepository>,
     track_repo: Arc<dyn TrackRepository>,
+    copies_service: Arc<CopiesService>,
 }
 
 /// Search for a track by its audio. Finds nothing without a fingerprint or an
@@ -237,10 +238,12 @@ impl MatchService {
     pub fn new(
         match_repo: Arc<dyn MatchCacheRepository>,
         track_repo: Arc<dyn TrackRepository>,
+        copies_service: Arc<CopiesService>,
     ) -> Self {
         Self {
             match_repo,
             track_repo,
+            copies_service,
         }
     }
 
@@ -325,7 +328,8 @@ impl MatchService {
     }
 
     /// Tracks with a match certain enough to approve many at once. Leaves out those
-    /// whose recording is in the library already or matched another track before.
+    /// whose recording is in the library already or matched another track before, and
+    /// those with a copy the user has yet to choose from.
     pub fn certain_matches(
         &self,
         conn: &mut SqliteConnection,
@@ -353,6 +357,10 @@ impl MatchService {
                 }
             }
             sure.push((track, found));
+        }
+        if !sure.is_empty() {
+            let undecided = self.copies_service.undecided(conn)?;
+            sure.retain(|(track, _)| track.id.is_none_or(|id| !undecided.contains(&id)));
         }
         Ok(sure)
     }

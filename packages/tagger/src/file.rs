@@ -49,6 +49,41 @@ pub fn get_track_from_file(file_path: &PathBuf) -> SoundomeResult<Track> {
     Ok(track)
 }
 
+/// The Spotify release a file says it is, as download tools note it in the tags.
+#[derive(Debug, Clone, Default)]
+pub struct Origin {
+    pub spotify_id: Option<String>,
+    /// How long that release is.
+    pub secs: Option<i32>,
+}
+
+pub fn read_origin(path: &Path) -> Origin {
+    use lofty::{config::ParseOptions, file::AudioFile, flac::FlacFile};
+
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
+    {
+        return Origin::default();
+    }
+    let options = ParseOptions::new()
+        .read_properties(false)
+        .read_cover_art(false);
+    let Some(file) = std::fs::File::open(path)
+        .ok()
+        .and_then(|mut file| FlacFile::read_from(&mut file, options).ok())
+    else {
+        return Origin::default();
+    };
+    let tag = |key: &str| file.vorbis_comments()?.get(key).map(str::to_string);
+    Origin {
+        spotify_id: tag("SPOTIFY_ID").filter(|id| id.len() == 22),
+        secs: tag("DURATION_MS")
+            .and_then(|ms| ms.parse::<i32>().ok())
+            .map(|ms| (ms + 500) / 1000),
+    }
+}
+
 /// Extract the embedded cover picture from an audio file, if any. Returns the
 /// raw image bytes and its MIME type (e.g. `"image/png"`). Prefers the front
 /// cover, falling back to the first embedded picture. Reads via lofty, which
