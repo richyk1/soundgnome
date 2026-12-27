@@ -13,7 +13,10 @@ use shared::{
     types::SoundomeResult,
 };
 
-use crate::ports::repositories::{FreeVersion, FreeVersionRepository, TrackRepository};
+use crate::{
+    ports::repositories::{FreeVersion, FreeVersionRepository, TrackRepository},
+    services::sound,
+};
 
 pub struct FreeVersionService {
     repo: Arc<dyn FreeVersionRepository>,
@@ -100,11 +103,14 @@ impl FreeVersionService {
             .map(|(id, _)| id)
             .collect();
         let offered = self.repo.offered(conn)?;
-        Ok(offered
+        let offers: Vec<Offer> = offered
             .into_iter()
             .filter(|version| !disliked.contains(&version.track_id))
             .filter_map(|version| self.with_track(conn, version))
-            .collect())
+            .collect();
+        let files: Vec<&Track> = offers.iter().flat_map(|o| [&o.track, &o.version]).collect();
+        sound::measure_all(&files);
+        Ok(offers)
     }
 
     fn with_track(&self, conn: &mut SqliteConnection, found: FreeVersion) -> Option<Offer> {

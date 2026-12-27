@@ -39,9 +39,9 @@ const STREAK = 3;
 const CERTAIN = 0.9;
 const EMPTY_KEY = 'soundome.sort.empty-kept';
 const QUESTIONS_KEY = 'soundome.sort.questions';
-/** Finding songs you have twice is quick, unless the server just started. Then the
- *  others are dealt first. */
-const COPIES_MS = 15_000;
+/** Comparing files is quick, unless the server just started. Then the other cards are
+ *  dealt first. */
+const FILES_MS = 2_500;
 
 /** `remove` is for a card about one song, whatever it asks. */
 export type Answer = 'yes' | 'no' | 'later' | 'remove';
@@ -291,10 +291,11 @@ export class Deck {
     // Answers that couldn't be sent yet are not asked again either.
     for (const id of answeredTracks()) this.answered.add(id);
     const copies = this.findCopies();
-    await Promise.race([copies, new Promise((done) => setTimeout(done, COPIES_MS))]);
+    const better = this.findBetter(copies);
+    await Promise.race([better, new Promise((done) => setTimeout(done, FILES_MS))]);
     try {
-      const [sure, orphans, audits, auto, better] = await Promise.all([
-        getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(), getBetterVersions(),
+      const [sure, orphans, audits, auto] = await Promise.all([
+        getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(),
         ...Object.values(this.pools).map((pool) => pool.load(this)),
       ]);
       this.auto = auto.from;
@@ -307,10 +308,6 @@ export class Deck {
         this.batches.push({ kind: 'empty', key: 'empty', items: orphans });
         this.ask(1);
       }
-      // Of a song you have twice, the copy that stays comes first.
-      const offers = better.filter(({ yours }) => !this.copied.has(yours.track.id));
-      this.others.unshift(...offers.map((offer): Card => ({ kind: 'better', key: `better:${offer.yours.track.id}`, offer })));
-      this.ask(offers.length);
       const renames = audits.filter((a) => a.status === 'mismatch' && a.remote_name);
       this.others.push(...renames.map((audit): Card => ({ kind: 'rename', key: `rename:${audit.id}`, audit })));
       this.ask(renames.length);
@@ -321,6 +318,19 @@ export class Deck {
     this.loading = false;
     this.fill();
     if (!this.error && !this.scanning) void this.scan(copies);
+  }
+
+  private async findBetter(copies: Promise<boolean>) {
+    try {
+      const [better] = await Promise.all([getBetterVersions(), copies]);
+      // Of a song you have twice, the copy that stays comes first.
+      const offers = better.filter(({ yours }) => !this.copied.has(yours.track.id));
+      this.others.unshift(...offers.map((offer): Card => ({ kind: 'better', key: `better:${offer.yours.track.id}`, offer })));
+      this.ask(offers.length);
+      this.fill();
+    } catch {
+      // The other cards don't depend on it; the next visit looks again.
+    }
   }
 
   private async findCopies(): Promise<boolean> {

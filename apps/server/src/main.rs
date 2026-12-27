@@ -388,6 +388,9 @@ fn rocket() -> _ {
                 Ok(songs) => tracing::info!("{} song(s) have several copies", songs.len()),
                 Err(e) => tracing::warn!("Failed to look for copies: {e}"),
             }
+            if let Err(e) = services_for_warm.free_version_service.offers(conn) {
+                tracing::warn!("Failed to look at better versions: {e}");
+            }
         });
     }
 

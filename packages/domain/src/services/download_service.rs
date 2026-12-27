@@ -974,6 +974,10 @@ impl DownloadService {
             Some(id) => Some(self.track_service.get_by_id(conn, id)?),
             None => None,
         };
+        // Downloaded from this very page already, on the user's own request.
+        if known.as_ref().and_then(|t| t.get_provider()?.external_url) == Some(song.url.clone()) {
+            return Ok(QueuedOutcome::NotNeeded);
+        }
         if let (Some(id), Some(false)) = (song.track_id, known.as_ref().map(|t| t.needs_validation))
         {
             return self.improve_from_spotify(conn, id, &song.url).await;
@@ -1111,6 +1115,8 @@ impl DownloadService {
     ) -> SoundomeResult<FreeVersionCheck> {
         let existing = self.track_service.get_by_id(conn, track_id)?;
         let version = version_of(&existing, file, url);
+        // Remembered, so the card is there at once.
+        super::sound::measure_all(&[&existing, &version]);
         let print = compute_fingerprint(file).ok();
         let known = existing
             .file_path
@@ -2313,6 +2319,17 @@ impl DownloadService {
     ) -> SoundomeResult<Track> {
         // 1. Load current track from DB
         let mut track = self.track_service.get_by_id(conn, id)?;
+        // The same answer can arrive again while its download is still going. It waits,
+        // and then finds the track done.
+        static DOWNLOADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _turn = match track.file_path {
+            Some(_) => None,
+            None => {
+                let turn = DOWNLOADING.lock().await;
+                track = self.track_service.get_by_id(conn, id)?;
+                Some(turn)
+            }
+        };
         // The same answer again: its reply was lost, not the answer.
         if !track.needs_validation && self.library_file_present(&track) {
             return Ok(track);
