@@ -204,6 +204,8 @@ export interface TrackQualityDto {
 export interface CopyDto {
   track: PendingValidationDto;
   in_library: boolean;
+  /** The first copy is clearly better, by its length or its sound. */
+  worse: boolean;
   quality: TrackQualityDto | null;
   /** Lossless by format, but made from a compressed file. */
   converted: boolean;

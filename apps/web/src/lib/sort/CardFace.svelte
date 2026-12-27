@@ -24,17 +24,18 @@
 
   const format = ({ quality: q }: CopyDto) =>
     q && `${q.format === 'VORBIS' ? 'OGG' : q.format}${q.lossless ? ', lossless' : q.bitrate_kbps ? ` ${q.bitrate_kbps} kbps` : ''}`;
-  /** What sets a copy apart from the other one. */
-  function tells(own: CopyDto, other: CopyDto, official: number | null): string {
-    if (own.track.file_path === other.track.file_path) return 'Same file as the other';
-    const off = (copy: CopyDto) => (official && copy.track.duration ? copy.track.duration - official : 0);
-    const wrong = (copy: CopyDto) => Math.abs(off(copy)) > 8;
-    const best = copies?.sides[0] === own;
-    const brighter = (own.highest_hz ?? 0) - (other.highest_hz ?? 0);
-    return [
-      wrong(own) ? `${clock(Math.abs(off(own)))} ${off(own) > 0 ? 'longer' : 'shorter'} than the original` : wrong(other) && 'Right length',
-      best && brighter >= 1500 ? 'Fuller sound' : !best && brighter <= -1500 ? 'Duller sound' : own.converted && !other.converted && 'Made from a compressed file',
-    ].filter(Boolean).join(' · ');
+  /** How the copies compare, and why. The first one is the better one, if there is any. */
+  function judge(own: CopyDto, [best, other]: [CopyDto, CopyDto], official: number | null): { verdict: string; why: string; better: boolean } {
+    if (!other.worse) {
+      const verdict = best.track.file_path === other.track.file_path ? 'Same file' : 'Same quality';
+      return { verdict, why: '', better: false };
+    }
+    const off = official && other.track.duration ? other.track.duration - official : 0;
+    const wrong = Math.abs(off) > 8;
+    if (own === best) return { verdict: wrong ? 'Right version' : 'Better quality', why: '', better: true };
+    if (wrong) return { verdict: 'Other version', why: `${clock(Math.abs(off))} ${off > 0 ? 'longer' : 'shorter'} than the original`, better: false };
+    const why = (best.highest_hz ?? 0) - (other.highest_hz ?? 0) >= 1500 ? 'Sounds duller' : other.converted ? 'Made from a compressed file' : 'Less detail';
+    return { verdict: 'Lower quality', why, better: false };
   }
 </script>
 
@@ -115,8 +116,9 @@
   <div class="text"><h2>{question}</h2></div>
 {:else if copies}
   <div class="sides" role="radiogroup" aria-label="Which copy to keep">
-    {#each copies.sides as side, i (side.track.id)}
+    {#each copies.sides as side (side.track.id)}
       {@const { track } = side}
+      {@const { verdict, why, better } = judge(side, copies.sides, copies.official)}
       {@const kept = copies.keep === track.id}
       {@const on = player?.isPlaying(track.id, 'library') ?? false}
       <div class="copy">
@@ -124,8 +126,9 @@
           <span class="side-art"><PixelCover size="large" src={usable(deck.about.get(`track:${track.id}`)?.art ?? track.cover)} seed="track:{track.id}" loading="eager" /><span class="source"><SourceTag references={track.references} /></span></span>
           <span class="t">{track.title}</span>
           <span class="sub">{names(track.artists)}</span>
-          <span class="sub fact">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
-          <span class="sub">{tells(side, copies.sides[1 - i], copies.official)}</span>
+          <span class="verdict" class:better>{verdict}</span>
+          {#if why}<span class="sub">{why}</span>{/if}
+          <span class="sub">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
           <span class="stays">{kept ? 'Stays' : 'Tap to keep this one'}</span>
         </button>
         {#if player && playable(track)}
@@ -224,7 +227,8 @@
     .copy .source :global(.tag) { gap: 4px; padding: 0 7px; font-size: 11px; }
   }
   .copy + .copy { border-left: 1px solid var(--border-soft); }
-  .side .fact { margin-top: 6px; color: var(--text); }
+  .verdict { margin-top: 10px; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--text); }
+  .verdict.better { color: var(--success); }
   .side + .side { border-left: 1px solid var(--border-soft); }
   .side-art { flex: 0 1 auto; min-height: 56px; max-width: 100%; margin-bottom: 12px; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-control); background: var(--surface); }
   .side-art.round { border-radius: 50%; }

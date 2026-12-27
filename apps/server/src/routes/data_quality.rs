@@ -496,6 +496,8 @@ pub async fn cleanup_orphans(
 pub struct CopyDto {
     pub track: PendingValidationDto,
     pub in_library: bool,
+    /// The first copy is clearly better, by its length or its sound.
+    pub worse: bool,
     pub quality: Option<TrackQualityDto>,
     /// Lossless by format, but made from a compressed file.
     pub converted: bool,
@@ -524,7 +526,11 @@ pub async fn get_copies(
         Ok::<_, shared::errors::Error>(
             songs
                 .into_iter()
-                .map(|tracks| CopiesDto {
+                .map(|tracks| {
+                    let best = tracks[0].clone();
+                    (best, tracks)
+                })
+                .map(|(best, tracks)| CopiesDto {
                     official_secs: sound::official_length(&tracks.iter().collect::<Vec<_>>()),
                     copies: tracks
                         .into_iter()
@@ -532,6 +538,7 @@ pub async fn get_copies(
                             let sound = sound::measure(&track);
                             Some(CopyDto {
                                 in_library: !track.needs_validation,
+                                worse: track.id != best.id && sound::is_better(&track, &best),
                                 quality: TrackQualityDto::probe(&track),
                                 converted: sound.as_ref().is_some_and(|s| s.quality.converted),
                                 highest_hz: sound.map(|s| s.highest_hz),

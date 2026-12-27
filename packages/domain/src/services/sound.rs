@@ -24,9 +24,25 @@ pub struct Sound {
     /// Up to where there is sound. Compressing a file cuts off its highest tones, and
     /// saving it as FLAC afterwards doesn't bring them back.
     pub highest_hz: u32,
+    /// What its format makes of the bits, compared to AAC, in percent.
+    efficiency: u32,
+}
+
+/// Opus keeps clearly more at the same size, MP3 less.
+fn efficiency(path: &Path) -> u32 {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("opus") => 125,
+        Some("mp3") => 85,
+        _ => 100,
+    }
 }
 
 impl Sound {
+    /// The bitrate an AAC file needs to sound like this one.
+    fn detail(&self) -> u32 {
+        self.quality.bitrate_bps / 100 * self.efficiency
+    }
+
     /// Bits per second the sound is worth, given the highest tones it is judged by.
     fn worth(&self, highest_hz: u32) -> u32 {
         let by_tones = match highest_hz {
@@ -44,7 +60,7 @@ impl Sound {
             AudioQuality {
                 converted: true, ..
             } => 192_000,
-            AudioQuality { bitrate_bps, .. } => bitrate_bps,
+            _ => self.detail(),
         };
         by_tones.min(by_file)
     }
@@ -65,7 +81,7 @@ impl Sound {
         // A dull recording has no high tones to lose: then the better file still wins.
         let rank = |q: AudioQuality| (q.lossless, !q.converted);
         rank(a) > rank(b)
-            || (rank(a) == rank(b) && !a.lossless && clearly(a.bitrate_bps, b.bitrate_bps))
+            || (rank(a) == rank(b) && !a.lossless && clearly(self.detail(), other.detail()))
     }
 }
 
@@ -104,6 +120,7 @@ pub fn measure(track: &Track) -> Option<Sound> {
         Some(Sound {
             quality: track.audio_quality()?,
             highest_hz: highest_tone(path)?,
+            efficiency: efficiency(path),
         })
     })?
 }
@@ -249,6 +266,7 @@ mod tests {
                 converted,
             },
             highest_hz,
+            efficiency: 100,
         }
     }
 
@@ -261,6 +279,14 @@ mod tests {
         assert!(ogg.beats(&from_video) && !from_video.beats(&ogg));
         // Only the size differs: not worth replacing.
         assert!(!sound(false, false, 325, 22_000).beats(&ogg));
+        // The same size, but Opus gets more out of it. Not twice as much, though.
+        let aac = sound(false, false, 129, 16_500);
+        let opus = Sound {
+            efficiency: 125,
+            ..sound(false, false, 130, 20_000)
+        };
+        assert!(opus.beats(&aac) && !aac.beats(&opus));
+        assert!(sound(false, false, 258, 18_000).beats(&opus));
         // An old recording has no high tones in any copy.
         let dull = sound(true, false, 600, 15_000);
         assert!(dull.beats(&sound(false, false, 320, 15_500)));

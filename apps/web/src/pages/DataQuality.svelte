@@ -43,7 +43,7 @@
           : { question: 'Same track?', no: more ? 'No, show another' : 'Remove', yes: 'Yes, download' };
       }
       case 'pair': return { question: `Same ${card.type}?`, no: 'No, different', yes: 'Yes, merge' };
-      case 'copies': return { question: 'You have this song twice', no: 'Keep both', yes: card.keep === card.sides[0].track.id ? 'Keep the best' : 'Keep this one' };
+      case 'copies': return { question: 'You have this song twice', no: 'Keep both', yes: card.keep !== card.sides[0].track.id ? 'Keep this one' : card.sides[1].worse ? 'Keep the best' : 'Keep one' };
       case 'rename': return { question: 'Use the online name?', no: 'Keep mine', yes: 'Rename' };
       case 'sure': return { question: `Add ${n(card.items.length)} sure matches?`, no: 'One by one', yes: 'Add all' };
       case 'auto': return { question: 'Approve ones like these for you?', no: 'Not now', yes: 'Turn on' };
