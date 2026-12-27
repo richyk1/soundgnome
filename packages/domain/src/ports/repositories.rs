@@ -190,6 +190,14 @@ pub trait TrackRepository: Send + Sync {
         conn: &mut SqliteConnection,
     ) -> SoundomeResult<Vec<(Option<String>, i64)>>;
     fn get_by_url(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<Track>;
+    /// Remember that the user removed the track with this source.
+    fn mark_removed(
+        &self,
+        conn: &mut SqliteConnection,
+        url: &str,
+        title: &str,
+    ) -> SoundomeResult<()>;
+    fn was_removed(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<bool>;
     fn count(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
     fn count_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
     /// Set (or clear, with `None`) the user's like/dislike rating for a track.

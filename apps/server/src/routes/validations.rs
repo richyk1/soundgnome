@@ -18,7 +18,7 @@ use shared::models::{Reference, TaskStatus, TaskType, Track};
 use crate::utils::{
     database::Db,
     error::{CustomError, Error},
-    match_approval::APPROVING,
+    match_approval::CHANGING,
     match_lookup::{tasks_active, MatchLookup},
     task_executor::{TaskExecutor, Work},
 };
@@ -284,7 +284,7 @@ pub async fn approve_validation(
     let body = body.into_inner();
     // A download takes long, so it doesn't hold up the others.
     let _turn = match body.provider_url {
-        None => Some(APPROVING.lock().await),
+        None => Some(CHANGING.lock().await),
         Some(_) => None,
     };
 
@@ -334,6 +334,7 @@ pub async fn reject_validation(
     services: &rocket::State<Arc<ServiceLayer>>,
 ) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
     let services = Arc::clone(services);
+    let _turn = CHANGING.lock().await;
 
     db.run(move |conn| {
         let track = services.track_service.get_by_id(conn, id)?;

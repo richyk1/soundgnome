@@ -23,6 +23,7 @@ use shared::models::{
 use crate::utils::{
     database::Db,
     error::CustomError,
+    match_approval::CHANGING,
     response::{
         is_desc, normalize_search, resolve_offset, resolve_page, resolve_page_size, PageDto,
         Success,
@@ -406,6 +407,7 @@ pub async fn merge(
     }
 
     let services = Arc::clone(services);
+    let _turn = CHANGING.lock().await;
     db.run(move |conn| {
         let mut merged = Vec::with_capacity(body.source_ids.len());
         for &id in &body.source_ids {

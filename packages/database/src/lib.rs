@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use diesel::{
+    connection::SimpleConnection,
     r2d2::{ConnectionManager, Pool},
     Connection, ExpressionMethods, QueryDsl, RunQueryDsl, SqliteConnection,
 };
@@ -103,8 +104,13 @@ fn normalize_existing_track_file_paths(
 
 pub fn init_connection(database_url: &str) -> SqliteConnection {
     // let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-    SqliteConnection::establish(database_url)
-        .unwrap_or_else(|_| panic!("Error connecting to {}", database_url))
+    let mut conn = SqliteConnection::establish(database_url)
+        .unwrap_or_else(|_| panic!("Error connecting to {}", database_url));
+    // Wait for other writers instead of failing at once.
+    if let Err(e) = conn.batch_execute("PRAGMA busy_timeout = 10000;") {
+        tracing::warn!("Could not set the busy timeout: {e}");
+    }
+    conn
 }
 
 pub fn init_pool(database_url: &str) -> SqlitePool {

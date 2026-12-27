@@ -784,6 +784,19 @@
     return resolvingId === id && (source === undefined || resolvingSource === source);
   }
 
+  /** Empties the player. */
+  function unload() {
+    current = null;
+    queue = [];
+    qIndex = 0;
+    rebuildOrder();
+    srcUrl = null;
+    audio?.removeAttribute('src');
+    audio?.load();
+    writeSnapshot();
+    syncAudioState();
+  }
+
   async function onAudioError() {
     const el = audio;
     const track = current;
@@ -803,8 +816,10 @@
         const res = await fetch(`/api/tracks/${track.id}/audio`, { method: 'HEAD' });
         if (id !== requestId || destroyed) return;
         if (res.status === 404) {
-          reportError(track, 'This track is no longer available.');
-          if (shouldResume && canStep) advance(1);
+          // Restored after a refresh, but removed in the meantime: nobody asked for it.
+          if (!shouldResume) return unload();
+          reportError(track, `“${track.title}” is no longer available.`);
+          if (canStep) advance(1);
           return;
         }
       } catch {

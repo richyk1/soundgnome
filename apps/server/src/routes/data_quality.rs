@@ -17,6 +17,7 @@ use shared::types::SoundomeResult;
 use crate::utils::{
     database::Db,
     error::CustomError,
+    match_approval::CHANGING,
     response::Success,
     task_executor::{TaskExecutor, Work},
 };
@@ -462,6 +463,7 @@ pub async fn cleanup_orphans(
     services: &rocket::State<Arc<ServiceLayer>>,
 ) -> Result<Json<OrphanCleanupResult>, crate::utils::error::Error> {
     let services = Arc::clone(services);
+    let _turn = CHANGING.lock().await;
     db.run(move |conn| {
         let removed: Vec<TaskTrackValidation> = services
             .data_quality_service

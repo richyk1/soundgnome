@@ -1132,6 +1132,9 @@ impl DownloadService {
                         tracing::warn!("Failed to update task stats: {}", e);
                     }
                 }
+            } else if self.track_service.was_removed(conn, &track_url) {
+                tracing::info!("Skipping a track the user removed: {}", track.display());
+                stats.skipped += 1;
             } else {
                 new_tracks.push((position, track.clone()));
             }
@@ -2120,12 +2123,24 @@ impl DownloadService {
         };
         track.file_path = Some(file_path.clone());
         self.process_track_file(&mut track, &file_path).await?;
+        let moved_to = track.file_path.clone();
 
         // 4. Clear validation flag and persist
         track.needs_validation = false;
         track.validation_reason = None;
 
-        let saved = self.save_track(conn, &track).await?;
+        let saved = match self.save_track(conn, &track).await {
+            Ok(saved) => saved,
+            Err(e) => {
+                // The database still points at the old place, so the file goes back.
+                if let Some(moved_to) = moved_to.filter(|p| *p != file_path) {
+                    if let Err(e) = std::fs::rename(&moved_to, &file_path) {
+                        tracing::error!("Could not move {:?} back: {}", moved_to, e);
+                    }
+                }
+                return Err(e);
+            }
+        };
         if let Some(id) = previous_album {
             let left_empty = saved.album.as_ref().and_then(|a| a.id) != Some(id)
                 && self.track_service.get_by_album(conn, id)?.is_empty();

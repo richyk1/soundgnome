@@ -138,6 +138,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    removed_source (url) {
+        url -> Text,
+        title -> Text,
+        removed_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     sync_schedule (id) {
         id -> Integer,
         entity_type -> Text,
@@ -246,6 +254,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     playlist,
     playlist_tracks,
     reference_audit_cache,
+    removed_source,
     sync_schedule,
     sync_settings,
     task,

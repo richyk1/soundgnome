@@ -13,9 +13,9 @@ use shared::{
     types::SoundomeResult,
 };
 
-/// Two approvals at once would each create the artist or album they share, or fail
-/// on a locked database.
-pub static APPROVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Held while the library changes. Two approvals at once would each create the artist
+/// or album they share, and other changes would fail on a locked database.
+pub static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The details of a match, as an approval would set them.
 fn patch_from(found: &MatchCandidate) -> ValidationPatch {
@@ -85,7 +85,7 @@ async fn add(
     id: i32,
     found: &MatchCandidate,
 ) -> SoundomeResult<Track> {
-    let _turn = APPROVING.lock().await;
+    let _turn = CHANGING.lock().await;
     let track = services
         .download_service
         .finalize_validated_track(conn, id, patch_from(found))

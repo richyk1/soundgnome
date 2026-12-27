@@ -174,47 +174,63 @@ impl TrackService {
         )
     }
 
-    /// Delete a pending-validation track and its staged audio file.
+    /// Delete a pending-validation track and its staged audio file, and remember its
+    /// links so that a sync doesn't download it again.
     ///
-    /// The file is removed before the database row so a filesystem failure
-    /// leaves the validation row available for retry instead of orphaning the
-    /// staged audio file.
+    /// All or nothing: the file only goes once the database accepted the rest, and
+    /// if it can't be deleted the track stays.
     pub fn delete_pending_validation(
         &self,
         conn: &mut SqliteConnection,
         id: i32,
     ) -> SoundomeResult<()> {
-        let track = self.track_repo.get_by_id(conn, id)?;
-
-        if !track.needs_validation {
-            return Err(Error::Custom(format!(
-                "track {} is not pending validation",
-                id
-            )));
-        }
-
-        if let Some(file_path) = track.file_path {
-            let staging_root = Path::new(&Config::get().general.temp_download_dir);
-            if shared::utils::fs::path_is_within_root(&file_path, staging_root) {
-                match std::fs::remove_file(&file_path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(Error::Custom(format!(
-                            "Failed to delete staged audio file {:?}: {}",
-                            file_path, error
-                        )));
-                    }
+        // Immediate, so it waits for another writer instead of failing halfway.
+        conn.immediate_transaction(|tx| {
+            let track = self.track_repo.get_by_id(tx, id)?;
+            if !track.needs_validation {
+                return Err(Error::Custom(format!(
+                    "track {} is not pending validation",
+                    id
+                )));
+            }
+            // Every link, because a sync recognizes a track by any of them.
+            for url in track
+                .references
+                .iter()
+                .filter_map(|r| r.external_url.as_deref())
+            {
+                if url.starts_with("http") {
+                    self.track_repo.mark_removed(tx, url, &track.title)?;
                 }
-            } else {
+            }
+            self.delete_by_id(tx, id)?;
+
+            let Some(file_path) = track.file_path else {
+                return Ok(());
+            };
+            let staging_root = Path::new(&Config::get().general.temp_download_dir);
+            if !shared::utils::fs::path_is_within_root(&file_path, staging_root) {
                 tracing::debug!(
                     path = %file_path.display(),
                     "Preserving validation audio outside the staging directory"
                 );
+                return Ok(());
             }
-        }
+            match std::fs::remove_file(&file_path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(Error::Custom(format!(
+                        "Failed to delete staged audio file {:?}: {}",
+                        file_path, error
+                    )))
+                }
+                _ => Ok(()),
+            }
+        })
+    }
 
-        self.delete_by_id(conn, id)
+    /// Whether the user removed a track with this link in Review.
+    pub fn was_removed(&self, conn: &mut SqliteConnection, url: &str) -> bool {
+        self.track_repo.was_removed(conn, url).unwrap_or(false)
     }
 
     // Getters

@@ -54,6 +54,8 @@ The track appears in your library.
 
 ### Removing a track
 
+The source of a removed track is remembered, so syncing a playlist that still lists it doesn't download it again. To get it back, download its link on the **Download** page.
+
 Removing a track permanently deletes the database row and its staged audio file. Soundome removes audio only when its resolved path is under `general.temp_download_dir`; if a validation flag was placed on a file that remains in the library (for example, a scan-detected tag conflict), the library audio is preserved.
 
 ## Keyboard shortcuts

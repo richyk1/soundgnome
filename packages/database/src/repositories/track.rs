@@ -563,6 +563,28 @@ impl TrackRepository for DieselTrackRepository {
         ))
     }
 
+    fn mark_removed(
+        &self,
+        conn: &mut SqliteConnection,
+        url: &str,
+        title: &str,
+    ) -> SoundomeResult<()> {
+        diesel::replace_into(schema::removed_source::table)
+            .values((
+                schema::removed_source::url.eq(url),
+                schema::removed_source::title.eq(title),
+            ))
+            .execute(conn)
+            .map_err(map_error)?;
+        Ok(())
+    }
+
+    fn was_removed(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<bool> {
+        diesel::select(diesel::dsl::exists(schema::removed_source::table.find(url)))
+            .get_result(conn)
+            .map_err(map_error)
+    }
+
     fn delete(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
         delete_with_relations!(
             conn,

@@ -44,6 +44,10 @@ changed after that point.
 - **Auto approve matches** in Tools adds tracks whose match is certain enough, 90% by
   default, without asking. **Data quality** offers it after three such matches in a row.
   Other versions, other lengths and songs you already have are still asked about.
+- Tracks removed in **Data quality** stay away: a playlist that still lists them no
+  longer downloads them again. Downloading the link itself brings one back.
+- Fixed: removing or approving several tracks at once could delete or move a file and
+  then fail to save, which left a track without its audio.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

@@ -20,7 +20,7 @@ use std::{
 };
 
 use config::Config;
-use diesel::{connection::SimpleConnection, SqliteConnection};
+use diesel::SqliteConnection;
 use domain::{
     ports::repositories::ReviewGroup,
     services::{
@@ -434,10 +434,5 @@ pub fn tasks_active(conn: &mut SqliteConnection, services: &ServiceLayer) -> Sou
 }
 
 fn connect() -> SqliteConnection {
-    let mut conn = database::init_connection(&Config::get().database.url);
-    // Wait for other writers instead of failing at once.
-    if let Err(e) = conn.batch_execute("PRAGMA busy_timeout = 10000;") {
-        tracing::warn!("Match lookup: could not set the busy timeout: {e}");
-    }
-    conn
+    database::init_connection(&Config::get().database.url)
 }
