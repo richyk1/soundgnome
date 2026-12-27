@@ -66,9 +66,12 @@ changed after that point.
 - Fixed: the sidebar and **Data quality** showed different numbers, and a track waiting for
   review was counted twice when you also have another copy of it.
 - Downloads from Spotify for playlists and artists are spread out: 24 a night, at random times between midnight and 8 AM. After an error they rest, longer with every one in a row. **Tools** shows what is waiting.
+- Data quality: the up arrow, or **Remove**, deletes the track on the card with its file. Undo takes it back.
 - A track that SoundCloud blocks can be downloaded from Spotify too, not only from YouTube.
 - Fixed: a track kept saying it came from Spotify after your own file had replaced its audio.
 - Fixed: two files made from the same kind of video were called better and worse.
+- Fixed: removing a track in review left its file behind when that was already in the library folder.
+- Fixed: a file that two tracks use could be deleted with one of them.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.

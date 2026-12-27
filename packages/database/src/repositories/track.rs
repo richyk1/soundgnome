@@ -703,8 +703,13 @@ impl TrackRepository for DieselTrackRepository {
         file_path: &str,
         exclude_id: Option<i32>,
     ) -> SoundomeResult<i64> {
+        // Stored relative to its root; either order of the roots gives the same path.
+        let stored = shared::utils::fs::track_file_path_for_storage_from_config(
+            std::path::Path::new(file_path),
+            false,
+        );
         let mut query = schema::track::table
-            .filter(schema::track::file_path.eq(file_path))
+            .filter(schema::track::file_path.eq(stored.to_string_lossy().into_owned()))
             .into_boxed();
         if let Some(id) = exclude_id {
             query = query.filter(schema::track::id.ne(id));

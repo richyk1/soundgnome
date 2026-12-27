@@ -116,6 +116,7 @@
           : key === 'arrowright' ? () => answer('yes')
             : key === 'arrowleft' ? () => answer('no')
               : key === 'arrowdown' ? () => answer('later')
+                : key === 'arrowup' ? () => answer('remove')
                 : key === 'e' && editable ? () => { editing = true; }
                   : key === ' ' && track && !target.closest('button, a') ? () => player?.play(toPlayer(track))
                     : undefined;
@@ -226,6 +227,7 @@
         <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={() => deck.undo()}>Undo</button>
         <button type="button" class="quiet" disabled={!top} title="Later (down arrow)" onclick={() => answer('later')}>Later</button>
         <button type="button" class="quiet" disabled={!editable} title="{top?.kind === 'match' ? 'More' : 'Edit'} (E)" onclick={() => (editing = true)}>{top?.kind === 'match' ? 'More' : 'Edit'}</button>
+        <button type="button" class="quiet" disabled={!top || !deck.canSay(top, 'remove')} title="Remove the track and its file (up arrow)" onclick={() => answer('remove')}>Remove</button>
       </div>
     </div>
   {/if}

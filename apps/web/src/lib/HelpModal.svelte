@@ -38,6 +38,7 @@
         ['Right arrow', 'Yes'],
         ['Left arrow', 'No'],
         ['Down arrow', 'Later'],
+        ['Up arrow', 'Remove the track and its file'],
         ['Z', 'Undo'],
         ['E', 'Edit the track, or see all options'],
       ],

@@ -43,7 +43,8 @@ const QUESTIONS_KEY = 'soundome.sort.questions';
  *  others are dealt first. */
 const COPIES_MS = 15_000;
 
-export type Answer = 'yes' | 'no' | 'later';
+/** `remove` is only for a track in review, whatever the card asks about it. */
+export type Answer = 'yes' | 'no' | 'later' | 'remove';
 type Kind = 'artist' | 'album';
 
 export interface Side {
@@ -493,8 +494,9 @@ export class Deck {
     if (top?.kind === 'pair' || top?.kind === 'copies') this.cards = [{ ...top, keep: id }, ...rest];
   }
 
-  /** Whether "yes" means anything right now. */
+  /** Whether this answer means anything right now. */
   canSay(card: Card, answer: Answer): boolean {
+    if (answer === 'remove') return 'track' in card;
     return answer === 'later' || card.kind !== 'blocked' || this.versionOf(card) !== undefined;
   }
 
@@ -586,6 +588,9 @@ export class Deck {
       this.later.add(id);
       note();
       return { tally: 'for later', undo: () => { this.later.delete(id); note(); } };
+    }
+    if (answer === 'remove' && 'track' in card) {
+      return { tally: 'removed', undo: this.settle(card), send: () => rejectValidation(card.track.id) };
     }
     const yes = answer === 'yes';
     switch (card.kind) {

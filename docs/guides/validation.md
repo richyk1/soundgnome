@@ -18,13 +18,13 @@ Open **Data quality** in the web UI. It is one stack of cards, dealt in rounds o
 |---|---|---|
 | Same track? | Apply the match and add the track | Add it with its current details |
 | Keep this track? (no match found) | Add it as it is | Remove it |
-| Same track? (blocked on SoundCloud) | Download this YouTube version | Show the next version, or remove the track after the last one |
+| Same track? (blocked on SoundCloud) | Download this version | Show the next version, or remove the track after the last one |
 | Same artist, album or track? | Merge them; tap a side to choose which one stays | Remember that they are different |
 | Use the online name? | Rename it | Keep the current name |
 | Add sure matches? | Add them all in a background task | Ask about them one by one |
 | Delete empty artists and albums? | Delete them | Leave them; asked again only when there are more |
 
-**Later** sets a card aside. **Undo** takes back up to five answers: an answer is only sent once five newer ones follow it, the next round starts, or you leave the page. **Edit** opens the full form. On a match card it is called **More**, and also lists the other candidates and **Remove**.
+**Later** sets a card aside. **Remove** deletes the track and its file, whatever the card asks; it works on every card about a track in review, not on duplicates. **Undo** takes back up to five answers: an answer is only sent once five newer ones follow it, the next round starts, or you leave the page. **Edit** opens the full form. On a match card it is called **More**, and also lists the other candidates.
 
 Suggestions are looked up in the background and saved, one track at a time because MusicBrainz allows one request per second and is often busy. The queue waits while a sync or download task runs. A lookup is only saved once every provider has answered; until then it is retried.
 
@@ -60,7 +60,7 @@ A song with two files gets one card with both, and a play button for each. The b
 
 The source of a removed track is remembered, so syncing a playlist that still lists it doesn't download it again. To get it back, download its link on the **Download** page.
 
-Removing a track permanently deletes the database row and its staged audio file. Soundome removes audio only when its resolved path is under `general.temp_download_dir`; if a validation flag was placed on a file that remains in the library (for example, a scan-detected tag conflict), the library audio is preserved.
+Removing a track permanently deletes its entry and its audio file, whether the file still waits in `general.temp_download_dir` or is already in `general.base_library_dir`. A library file that another track uses too is kept, and so is a file outside both folders.
 
 ## Keyboard shortcuts
 
@@ -69,6 +69,7 @@ Removing a track permanently deletes the database row and its staged audio file.
 | `→` | Yes |
 | `←` | No |
 | `↓` | Later |
+| `↑` | Remove the track and its file |
 | `Z` | Undo |
 | `E` | Edit the track, or see all options |
 | `Space` | Listen |

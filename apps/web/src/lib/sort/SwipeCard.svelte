@@ -79,6 +79,8 @@
   const path = (answer: Answer, from: number) => (u: number) =>
     answer === 'later'
       ? `translate(${from}px, ${u * 60}px) scale(${1 - u * 0.06})`
+      : answer === 'remove'
+      ? `translate(${from}px, ${-u * window.innerHeight}px)`
       : `translate(${from + u * (answer === 'yes' ? 1 : -1) * (window.innerWidth / 2 + 260 - Math.abs(from))}px, ${u * 24}px) rotate(${from / 24 + u * (answer === 'yes' ? 10 : -10)}deg)`;
 
   function leave(_node: Element): TransitionConfig {

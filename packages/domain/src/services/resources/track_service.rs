@@ -174,8 +174,9 @@ impl TrackService {
         )
     }
 
-    /// Delete a pending-validation track and its staged audio file, and remember its
-    /// links so that a sync doesn't download it again.
+    /// Delete a pending-validation track and its audio file, and remember its links so
+    /// that a sync doesn't download it again. A file in the library that another track
+    /// uses too stays.
     ///
     /// All or nothing: the file only goes once the database accepted the rest, and
     /// if it can't be deleted the track stays.
@@ -208,21 +209,27 @@ impl TrackService {
             let Some(file_path) = track.file_path else {
                 return Ok(());
             };
-            let staging_root = Path::new(&Config::get().general.temp_download_dir);
-            if !shared::utils::fs::path_is_within_root(&file_path, staging_root) {
-                tracing::debug!(
-                    path = %file_path.display(),
-                    "Preserving validation audio outside the staging directory"
-                );
-                return Ok(());
+            let general = &Config::get().general;
+            let within =
+                |root: &str| shared::utils::fs::path_is_within_root(&file_path, Path::new(root));
+            if !within(&general.temp_download_dir) {
+                let shared =
+                    self.track_repo
+                        .count_by_file_path(tx, &file_path.to_string_lossy(), None)?
+                        > 0;
+                if shared || !within(&general.base_library_dir) {
+                    tracing::info!(
+                        path = %file_path.display(),
+                        shared,
+                        "Preserving the audio of a removed track"
+                    );
+                    return Ok(());
+                }
             }
             match std::fs::remove_file(&file_path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    Err(Error::Custom(format!(
-                        "Failed to delete staged audio file {:?}: {}",
-                        file_path, error
-                    )))
-                }
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::Custom(
+                    format!("Failed to delete audio file {:?}: {}", file_path, error),
+                )),
                 _ => Ok(()),
             }
         })
