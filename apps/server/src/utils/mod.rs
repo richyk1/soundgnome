@@ -3,6 +3,7 @@ pub mod cancellation;
 pub mod database;
 pub mod error;
 pub mod free_versions;
+pub mod identical_copies;
 pub mod image_search;
 pub mod lastfm;
 pub mod macros;

@@ -61,6 +61,8 @@ The track appears in your library.
 
 A song with two files gets one card with both, and a play button for each. The better file is picked for you; tap the other one to keep that instead. **Keep the best** makes one entry of them: it keeps the playlists and links of both, and the sharper cover. **Keep both** leaves them as they are and doesn't ask again. **Remove both** deletes the song altogether, also from the library.
 
+Copies with exactly the same audio are merged without asking, shortly after the second one arrives: only their tags or cover can differ. The entry in the library stays, or else the one with the most details. You are still asked when you liked one and disliked the other, and copies you chose to keep both stay.
+
 ### Better versions
 
 Many artists on SoundCloud give away the original file of a song on Hypeddit. With `free_versions = true` under `[downloader]`, Soundome looks for that link behind the buy button and in the description of your SoundCloud tracks, once they are in the library. It downloads the file, and compares it by sound. When it is the same song in better quality, a card shows both: listen, then **Use this one** or **Keep mine**. Nothing is replaced before you answer. Another version of the song, like an extended mix, is offered too and marked as one. The details, rating and playlists of the track stay.

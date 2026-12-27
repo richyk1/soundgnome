@@ -171,6 +171,26 @@ pub fn measure(track: &Track) -> Option<Sound> {
     })?
 }
 
+static DIGESTS: Measured<Option<String>> = Measured::new();
+
+/// Tells files with the very same audio, whatever their tags and cover. `None` when it
+/// can't be read.
+pub fn audio_digest(path: &Path) -> Option<String> {
+    const NO_AUDIO: &str = "MD5=d41d8cd98f00b204e9800998ecf8427e";
+    DIGESTS.get(path, || {
+        let output = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(path)
+            .args(["-map", "0:a:0", "-c", "copy", "-f", "md5", "-"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let digest = String::from_utf8(output.stdout).ok()?.trim().to_string();
+        let read = output.status.success() && !digest.is_empty() && digest != NO_AUDIO;
+        read.then_some(digest)
+    })?
+}
+
 /// Measures many files at once, for the calls that follow.
 pub fn measure_all(tracks: &[&Track]) {
     let known = || TONES.lock().unwrap_or_else(|e| e.into_inner()).len();

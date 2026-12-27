@@ -38,6 +38,7 @@ use tagger::enricher::CandidateSearch;
 use tokio::sync::Notify;
 
 use crate::utils::{
+    identical_copies,
     match_approval::CHANGING,
     task_executor::{TaskExecutor, Work},
 };
@@ -228,6 +229,28 @@ impl MatchLookup {
                 .is_none_or(|at| at.elapsed() >= AUTO_APPROVE_EVERY)
     }
 
+    /// Merge copies with the very same audio, once after every new track.
+    async fn merge_identical(
+        &self,
+        conn: &mut SqliteConnection,
+        services: &ServiceLayer,
+        newest: &mut Option<i32>,
+    ) -> SoundomeResult<()> {
+        let latest = services.track_service.get_recent(conn, 1)?;
+        let latest = latest.first().and_then(|t| t.id);
+        if latest == *newest || tasks_active(conn, services)? {
+            return Ok(());
+        }
+        *newest = latest;
+        if identical_copies::merge(services, conn).await? > 0 {
+            // What was a copy to choose from can be a liked song or a sure match now.
+            let mut state = self.state();
+            state.likes_settled = false;
+            state.auto_settled = false;
+        }
+        Ok(())
+    }
+
     fn likes_due(&self) -> bool {
         let state = self.state();
         !state.likes_settled
@@ -344,11 +367,17 @@ impl MatchLookup {
         let conn = &mut connect();
         let mut failures = 0;
         let mut recheck = Recheck::default();
+        // The newest track when identical copies were last looked for.
+        let mut newest = None;
         loop {
             if self.auto_approve_due() {
                 if let Err(e) = self.auto_approve(conn, services, false) {
                     tracing::warn!("Could not approve matches: {e}");
                 }
+            }
+            match self.merge_identical(conn, services, &mut newest).await {
+                Ok(()) => {}
+                Err(e) => tracing::warn!("Could not merge identical copies: {e}"),
             }
             if self.likes_due() {
                 if let Err(e) = self.keep_likes(conn, services).await {

@@ -167,6 +167,34 @@ impl CopiesService {
         Ok(groups)
     }
 
+    /// Copies with the very same audio, the one with the best details first. Leaves out
+    /// what the user wants to keep twice.
+    pub fn identical(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Vec<Track>>> {
+        let kept_apart: HashSet<i32> = self
+            .data_quality_service
+            .list_ignored_duplicates(conn, DataQualityEntityType::Track)?
+            .into_iter()
+            .flat_map(|pair| [pair.id_a, pair.id_b])
+            .collect();
+        let mut identical = Vec::new();
+        for song in self.find(conn)? {
+            let mut by_audio: HashMap<String, Vec<Track>> = HashMap::new();
+            for track in song {
+                if track.id.is_none_or(|id| kept_apart.contains(&id)) {
+                    continue;
+                }
+                if let Some(digest) = track.file_path.as_deref().and_then(sound::audio_digest) {
+                    by_audio.entry(digest).or_default().push(track);
+                }
+            }
+            identical.extend(by_audio.into_values().filter(|same| same.len() > 1));
+        }
+        for same in &mut identical {
+            same.sort_by_key(|t| (std::cmp::Reverse(known_details(t)), t.id));
+        }
+        Ok(identical)
+    }
+
     /// Tracks that are waiting for the user to pick a copy.
     pub fn undecided(&self, conn: &mut SqliteConnection) -> SoundomeResult<HashSet<i32>> {
         Ok(self
@@ -203,6 +231,25 @@ impl CopiesService {
         }
         Ok(linked)
     }
+}
+
+/// How much is known about a track: approved by the user, recognized, and the details
+/// that are filled in.
+fn known_details(track: &Track) -> (bool, bool, usize) {
+    let recognized = track
+        .references
+        .iter()
+        .any(|r| r.platform == Platform::MusicBrainz && r.external_url.is_some());
+    let filled = [
+        track.album.is_some(),
+        track.date.is_some(),
+        track.genre.is_some(),
+        track.cover.is_some(),
+        track.track_number.is_some(),
+        track.label.is_some(),
+    ];
+    let filled = filled.into_iter().filter(|there| *there).count();
+    (!track.needs_validation, recognized, filled)
 }
 
 /// Whether two recordings have a good part in common. `None` when that isn't known.

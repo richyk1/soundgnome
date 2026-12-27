@@ -1130,6 +1130,17 @@ impl TrackRepository for DieselTrackRepository {
                 shared::errors::Error::Database(format!("merge: delete stale track ignores: {e}"))
             })?;
 
+            // Better audio that is on its way is for the song, whichever entry stays.
+            diesel::update(
+                schema::spotify_queue::table
+                    .filter(schema::spotify_queue::track_id.eq_any(source_ids)),
+            )
+            .set(schema::spotify_queue::track_id.eq(target_id))
+            .execute(tx)
+            .map_err(|e| {
+                shared::errors::Error::Database(format!("merge: move queued downloads: {e}"))
+            })?;
+
             for &source_id in source_ids {
                 diesel::delete(
                     schema::playlist_tracks::table
