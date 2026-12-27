@@ -224,6 +224,16 @@ export interface CopiesDto {
   copies: CopyDto[];
 }
 
+/** A better file that the artist gives away. */
+export interface BetterVersionDto {
+  yours: CopyDto;
+  /** The same track with the other file. */
+  version: CopyDto;
+  /** Rather than an extended mix or another edit of the song. */
+  same_recording: boolean;
+  url: string;
+}
+
 export type TrackRating = 'liked' | 'disliked';
 
 export interface LibraryTrackDto {

@@ -36,7 +36,9 @@ impl Reference {
                     .nth(1)
                     .map(|s| s.to_string())
             }),
-            Platform::SoundCloud | Platform::Bandcamp | Platform::Unknown => None,
+            Platform::SoundCloud | Platform::Bandcamp | Platform::Hypeddit | Platform::Unknown => {
+                None
+            }
         };
         (platform, external_id)
     }
@@ -107,6 +109,7 @@ pub enum Platform {
     YoutubeMusic,
     Youtube,
     Bandcamp,
+    Hypeddit,
     Unknown,
 }
 
@@ -126,6 +129,7 @@ impl Platform {
             "youtubemusic" => Platform::YoutubeMusic,
             "youtube" => Platform::Youtube,
             "bandcamp" => Platform::Bandcamp,
+            "hypeddit" => Platform::Hypeddit,
             _ => Platform::Unknown,
         }
     }
@@ -160,6 +164,8 @@ impl Platform {
             Platform::Youtube
         } else if host.ends_with("bandcamp.com") {
             Platform::Bandcamp
+        } else if host.ends_with("hypeddit.com") || host.ends_with("hypd.it") {
+            Platform::Hypeddit
         } else {
             Platform::Unknown
         }

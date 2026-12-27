@@ -1,8 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
 import {
-  applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
+  answerBetterVersion, applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
   getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
-  getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions,
+  getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions, getBetterVersions,
   ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, removeCopies,
 } from '../api';
 import { artwork } from '../artwork';
@@ -11,7 +11,7 @@ import { answeredTracks, waiting } from '../outbox';
 import { failure } from '../reasons';
 import { toasts } from '../toasts.svelte';
 import type {
-  CopyDto, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
+  BetterVersionDto, CopyDto, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
   ReferenceAuditViewDto, ReviewGroup, SureMatchDto,
 } from '../types';
 
@@ -64,13 +64,15 @@ export type Card =
   | { kind: 'copies'; key: string; song: CopyDto[]; sides: [CopyDto, CopyDto]; keep: number; official: number | null;
       /** Merging them takes a track out of review, so the card itself is not counted. */
       sorts: boolean }
+  /** The artist gives away a better file of a library track. */
+  | { kind: 'better'; key: string; offer: BetterVersionDto }
   | { kind: 'rename'; key: string; audit: ReferenceAuditViewDto }
   | { kind: 'sure'; key: string; items: SureMatchDto[] }
   | { kind: 'empty'; key: string; items: OrphanedEntityDto[] }
   /** An offer, not something to sort: it takes no place in the round. */
   | { kind: 'auto'; key: string; from: number };
 
-export type Tally = 'added' | 'removed' | 'merged' | 'renamed' | 'kept apart' | 'left as is' | 'for later';
+export type Tally = 'added' | 'removed' | 'merged' | 'improved' | 'renamed' | 'kept apart' | 'left as is' | 'for later';
 
 export interface Done {
   card: Card;
@@ -291,8 +293,8 @@ export class Deck {
     const copies = this.findCopies();
     await Promise.race([copies, new Promise((done) => setTimeout(done, COPIES_MS))]);
     try {
-      const [sure, orphans, audits, auto] = await Promise.all([
-        getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(),
+      const [sure, orphans, audits, auto, better] = await Promise.all([
+        getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(), getBetterVersions(),
         ...Object.values(this.pools).map((pool) => pool.load(this)),
       ]);
       this.auto = auto.from;
@@ -305,6 +307,10 @@ export class Deck {
         this.batches.push({ kind: 'empty', key: 'empty', items: orphans });
         this.ask(1);
       }
+      // Of a song you have twice, the copy that stays comes first.
+      const offers = better.filter(({ yours }) => !this.copied.has(yours.track.id));
+      this.others.unshift(...offers.map((offer): Card => ({ kind: 'better', key: `better:${offer.yours.track.id}`, offer })));
+      this.ask(offers.length);
       const renames = audits.filter((a) => a.status === 'mismatch' && a.remote_name);
       this.others.push(...renames.map((audit): Card => ({ kind: 'rename', key: `rename:${audit.id}`, audit })));
       this.ask(renames.length);
@@ -431,6 +437,7 @@ export class Deck {
   private prepare(card: Card) {
     if (card.kind === 'pair') for (const side of card.sides) void this.describe(card.type, side.id);
     if (card.kind === 'blocked' && !this.versions.has(card.track.id)) void this.findVersions(card.track.id);
+    if (card.kind === 'better' && card.offer.yours.track.cover) new Image().src = artwork(card.offer.yours.track.cover, 'large');
     if (card.kind === 'copies') void this.sharpen(card.sides.map((side) => side.track));
     const cover = card.kind === 'match' ? card.candidate.cover ?? card.track.cover : 'track' in card ? card.track.cover : null;
     if (cover) new Image().src = artwork(cover, 'large');
@@ -499,7 +506,7 @@ export class Deck {
 
   /** Whether this answer means anything right now. */
   canSay(card: Card, answer: Answer): boolean {
-    if (answer === 'remove') return 'track' in card || card.kind === 'copies';
+    if (answer === 'remove') return 'track' in card || card.kind === 'copies' || card.kind === 'better';
     return answer === 'later' || card.kind !== 'blocked' || this.versionOf(card) !== undefined;
   }
 
@@ -626,6 +633,15 @@ export class Deck {
       return { tally: 'removed', undo: this.settle(card), send: () => removeCopies([card.track.id]) };
     }
     if (answer === 'remove' && card.kind === 'copies') return this.removeSong(card);
+    if (card.kind === 'better') {
+      const { id } = card.offer.yours.track;
+      if (answer === 'remove') return { tally: 'removed', undo: this.settle(card), send: () => removeCopies([id]) };
+      return {
+        tally: answer === 'yes' ? 'improved' : 'left as is',
+        undo: this.settle(card),
+        send: () => answerBetterVersion(id, answer === 'yes'),
+      };
+    }
     const yes = answer === 'yes';
     switch (card.kind) {
       case 'match':
@@ -812,6 +828,7 @@ export function nameOf(card: Card): string {
     case 'blocked': return `“${card.track.title}”`;
     case 'pair': return `“${card.sides[0].name}” and “${card.sides[1].name}”`;
     case 'copies': return `“${card.sides[0].track.title}”`;
+    case 'better': return `“${card.offer.yours.track.title}”`;
     case 'rename': return `“${card.audit.local_name}”`;
     case 'sure': return 'the sure matches';
     case 'empty': return 'the empty artists and albums';

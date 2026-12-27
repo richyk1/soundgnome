@@ -14,7 +14,7 @@
 
 <span class="tag" style:color={color}>
   {#if platform && color}<PlatformMark {platform} />
-  {:else}<i class="pxi pxi-upload" aria-hidden="true"></i>{/if}
+  {:else}<i class="pxi {platform ? 'pxi-download' : 'pxi-upload'}" aria-hidden="true"></i>{/if}
   <span><span class="sr">From </span>{platform ? platformLabel(platform.toLowerCase().replace('_', '')) : 'Your upload'}</span>
 </span>
 

@@ -19,6 +19,7 @@ use shared::{
 };
 use uuid::Uuid;
 
+use super::free_version_service::{version_of, Offer};
 use super::{
     album_service::AlbumService,
     artist_service::ArtistService,
@@ -30,6 +31,14 @@ use super::{
 };
 use crate::ports::repositories::QueuedSong;
 pub use tagger::enricher::MatchCandidate;
+
+/// How the artist's own download compares to the file of a track.
+pub enum FreeVersionCheck {
+    SameRecording,
+    /// The same song, but an extended mix or another edit of it.
+    OtherVersion,
+    NotBetter(&'static str),
+}
 
 /// What became of a song from the Spotify queue.
 pub enum QueuedOutcome {
@@ -1036,19 +1045,81 @@ impl DownloadService {
             return Ok(QueuedOutcome::Kept(reason));
         }
 
+        let saved = self
+            .swap_audio(conn, track_id, &existing, &fresh, &staged)
+            .await?;
+        Ok(QueuedOutcome::Added(Box::new(saved)))
+    }
+
+    /// Give a track the audio in `staged`, with the length and origin of `fresh`. The
+    /// rest of its details stay, and the old file goes.
+    async fn swap_audio(
+        &self,
+        conn: &mut SqliteConnection,
+        track_id: i32,
+        existing: &Track,
+        fresh: &Track,
+        staged: &Path,
+    ) -> SoundomeResult<Track> {
         // The cover may only be in the file that goes.
-        let cover = sharpest_cover(&[&existing]).await;
+        let cover = sharpest_cover(&[existing]).await;
         let mut improved = existing.clone();
-        apply_source_provider_replacement(&mut improved, &fresh);
+        apply_source_provider_replacement(&mut improved, fresh);
         improved.duration = fresh.duration;
-        self.process_track_file(&mut improved, &staged).await?;
+        self.process_track_file(&mut improved, staged).await?;
         embed_cover(&mut improved, track_id, cover);
         let saved = self.save_track(conn, &improved).await?;
         if saved.file_path != existing.file_path {
             self.track_service
-                .delete_track_file_if_unreferenced(conn, &existing);
+                .delete_track_file_if_unreferenced(conn, existing);
         }
-        Ok(QueuedOutcome::Added(Box::new(saved)))
+        Ok(saved)
+    }
+
+    /// Whether the artist's own download is worth offering for a track.
+    pub fn check_free_version(
+        &self,
+        conn: &mut SqliteConnection,
+        track_id: i32,
+        url: &str,
+        file: &Path,
+    ) -> SoundomeResult<FreeVersionCheck> {
+        let existing = self.track_service.get_by_id(conn, track_id)?;
+        let version = version_of(&existing, file, url);
+        let print = compute_fingerprint(file).ok();
+        let known = existing
+            .file_path
+            .as_deref()
+            .and_then(|path| compute_fingerprint(&self.resolve_library_path(path)).ok());
+        Ok(
+            if !self.track_service.is_better_quality(&existing, &version) {
+                FreeVersionCheck::NotBetter("it doesn't sound better")
+            } else if same_recording(
+                print.as_ref(),
+                known.as_ref(),
+                version.duration,
+                existing.duration,
+            ) {
+                FreeVersionCheck::SameRecording
+            } else if sounds_alike(&print, &known) == Some(true) {
+                FreeVersionCheck::OtherVersion
+            } else {
+                FreeVersionCheck::NotBetter("it is another song")
+            },
+        )
+    }
+
+    /// Replace the file of a track with the version the user chose.
+    pub async fn use_free_version(
+        &self,
+        conn: &mut SqliteConnection,
+        offer: &Offer,
+    ) -> SoundomeResult<Track> {
+        let (Some(track_id), Some(file)) = (offer.track.id, &offer.version.file_path) else {
+            return Err(Error::Internal("an offer without a file".to_string()));
+        };
+        self.swap_audio(conn, track_id, &offer.track, &offer.version, file)
+            .await
     }
 
     /// Whether an already-owned track is worth downloading again.

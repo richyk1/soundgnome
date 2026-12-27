@@ -18,6 +18,8 @@
   const facts = (t: { artists: { name: string }[]; album: { title: string } | null; date: string | null; duration: number | null }) =>
     [names(t.artists) || 'Unknown artist', t.album?.title, year(t.date), clock(t.duration)].filter(Boolean).join(' · ');
   const page = (t: PendingValidationDto) => t.references.find((r) => r.ref_type === 'Source' && r.external_url) ?? null;
+  const artistPage = (t: PendingValidationDto) =>
+    t.references.find((r) => r.external_url?.startsWith('https://soundcloud.com/'))?.external_url?.replace(/^(https:\/\/soundcloud\.com\/[^/]+).*/, '$1') ?? null;
   const matchPage = (c: MatchCandidateDto) => c.references.find((r) => r.external_url)?.external_url ?? null;
   const reading = $derived(card.kind === 'pair' ? card : null);
   const copies = $derived(card.kind === 'copies' ? card : null);
@@ -140,6 +142,38 @@
     {/each}
   </div>
   <div class="text"><h2>{question}</h2></div>
+{:else if card.kind === 'better'}
+  {@const { yours, version, same_recording: same } = card.offer}
+  {@const longer = (version.track.duration ?? 0) - (yours.track.duration ?? 0)}
+  {@const profile = artistPage(yours.track)}
+  <div class="sides">
+    {#each [yours, version] as side (side)}
+      {@const { track } = side}
+      {@const own = side === yours}
+      {@const source = own ? 'library' : 'version'}
+      {@const on = player?.isPlaying(track.id, source) ?? false}
+      <div class="copy">
+        <div class="side">
+          <span class="side-art"><PixelCover size="large" src={usable(track.cover)} seed="track:{track.id}" loading="eager" /><span class="source"><SourceTag references={track.references} /></span></span>
+          <span class="t">{own ? track.title : "Artist's own file"}</span>
+          <span class="sub">{own ? names(track.artists) : 'Free download'}</span>
+          <span class="verdict" class:better={!own}>{own ? (same ? 'Lower quality' : 'Yours') : same ? 'Better quality' : 'Other version'}</span>
+          <span class="sub facts">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
+          {#if own && (version.highest_hz ?? 0) - (yours.highest_hz ?? 0) >= 1500}<span class="sub why">Sounds duller</span>
+          {:else if !own && !same && longer !== 0}<span class="sub why">{clock(Math.abs(longer))} {longer > 0 ? 'longer' : 'shorter'}</span>{/if}
+        </div>
+        {#if player && playable(track)}
+          <button type="button" class="play" title={own ? undefined : on ? 'Pause (Space)' : 'Play (Space)'} aria-label="{on ? 'Pause' : 'Play'} {own ? 'your file' : "the artist's file"} of {track.title}" onclick={() => player.play(toPlayer(track, source))}>
+            <i class="pxi {player.isResolving(track.id, source) ? 'pxi-loader pxi-spin' : on ? 'pxi-pause' : 'pxi-play'}" aria-hidden="true"></i>
+          </button>
+        {/if}
+      </div>
+    {/each}
+  </div>
+  <div class="text">
+    <h2>{question}</h2>
+    {#if profile}<p class="note"><a href={profile} target="_blank" rel="noopener noreferrer">Follow the artist on SoundCloud</a></p>{/if}
+  </div>
 {:else if card.kind === 'rename'}
   <div class="text alone">
     <h2>{question}</h2>
@@ -226,6 +260,8 @@
   .copy .t, .copy .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   @media (max-height: 740px) { .copy .sub { -webkit-line-clamp: 1; line-clamp: 1; } .copy .why { -webkit-line-clamp: 2; line-clamp: 2; } }
   .stays { grid-row: 7; align-self: end; }
+  div.side { cursor: inherit; }
+  .sides + .text .note { margin-top: 6px; }
   .copy { position: relative; grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
   /* On the cover, wherever its size puts the other corners. */
   .copy .play { inset: 28px auto auto 28px; }

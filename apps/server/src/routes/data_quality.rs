@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use diesel::{Connection as _, SqliteConnection};
-use domain::services::{sound, ServiceLayer};
+use domain::services::{free_version_service::Offer, sound, ServiceLayer};
 use rocket::{delete, get, http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
@@ -10,7 +10,7 @@ use shared::models::{
     AiCleanupLogEntry, DataQualityEntityType, DedupIgnoreEntry, DuplicateGroup,
     OrphanCleanupResult, OrphanedEntity, Platform, PlaylistConsistencyIssue, ReferenceAuditView,
     StructuralFinding, StructuralFindingEntity, StructuralFindingKind, TaskStatus,
-    TaskTrackValidation, TaskType,
+    TaskTrackValidation, TaskType, Track,
 };
 use shared::types::SoundomeResult;
 
@@ -505,6 +505,20 @@ pub struct CopyDto {
     pub highest_hz: Option<u32>,
 }
 
+impl CopyDto {
+    fn of(track: Track, worse: bool) -> Option<Self> {
+        let sound = sound::measure(&track);
+        Some(Self {
+            in_library: !track.needs_validation,
+            worse,
+            quality: TrackQualityDto::probe(&track),
+            converted: sound.as_ref().is_some_and(|s| s.quality.converted),
+            highest_hz: sound.map(|s| s.highest_hz),
+            track: PendingValidationDto::from_track(track)?,
+        })
+    }
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CopiesDto {
     /// How long the song is meant to be, when that is known.
@@ -535,15 +549,8 @@ pub async fn get_copies(
                     copies: tracks
                         .into_iter()
                         .filter_map(|track| {
-                            let sound = sound::measure(&track);
-                            Some(CopyDto {
-                                in_library: !track.needs_validation,
-                                worse: track.id != best.id && sound::is_better(&track, &best),
-                                quality: TrackQualityDto::probe(&track),
-                                converted: sound.as_ref().is_some_and(|s| s.quality.converted),
-                                highest_hz: sound.map(|s| s.highest_hz),
-                                track: PendingValidationDto::from_track(track)?,
-                            })
+                            let worse = track.id != best.id && sound::is_better(&track, &best);
+                            CopyDto::of(track, worse)
                         })
                         .collect(),
                 })
@@ -624,6 +631,90 @@ pub async fn remove_copies(
     db.run(move |conn| {
         for track in services.track_service.remove(conn, &body.ids)? {
             services.task_service.record_review(conn, &track, false);
+        }
+        Ok::<_, shared::errors::Error>(Success { success: true })
+    })
+    .await
+    .map(Json)
+    .map_err(internal_error)
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BetterVersionDto {
+    /// The track as it is in the library.
+    pub yours: CopyDto,
+    /// The same track with the other file.
+    pub version: CopyDto,
+    /// Rather than an extended mix or another edit of the song.
+    pub same_recording: bool,
+    /// The page it comes from.
+    pub url: String,
+}
+
+/// Tracks for which the artist gives away a better file. It is downloaded already and
+/// waits for an answer.
+#[openapi]
+#[get("/data-quality/better-versions")]
+pub async fn get_better_versions(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<Vec<BetterVersionDto>>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    db.run(move |conn| services.free_version_service.offers(conn))
+        .await
+        .map(|offers| {
+            let dto = |offer: Offer| {
+                Some(BetterVersionDto {
+                    yours: CopyDto::of(offer.track, true)?,
+                    version: CopyDto::of(offer.version, false)?,
+                    same_recording: offer.same_recording,
+                    url: offer.url,
+                })
+            };
+            Json(offers.into_iter().filter_map(dto).collect())
+        })
+        .map_err(internal_error)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BetterVersionBody {
+    /// Replace the file, or keep the one that is there.
+    pub accept: bool,
+}
+
+/// Answers whether a better version replaces the file of a track. Its details, rating
+/// and playlists stay either way.
+#[openapi]
+#[post("/data-quality/better-versions/<track_id>", data = "<body>")]
+pub async fn answer_better_version(
+    track_id: i32,
+    body: Json<BetterVersionBody>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<Success>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    let _turn = CHANGING.lock().await;
+    let runtime = tokio::runtime::Handle::current();
+    db.run(move |conn| {
+        let versions = &services.free_version_service;
+        // The same answer again: its reply was lost, not the answer.
+        let Some(offer) = versions.get(conn, track_id)? else {
+            return Ok(Success { success: true });
+        };
+        if body.accept {
+            let track =
+                runtime.block_on(services.download_service.use_free_version(conn, &offer))?;
+            versions.note(conn, track_id, "accepted", Some(&offer.url))?;
+            services.task_service.record_change(
+                conn,
+                format!("Better file for {}", track.title),
+                Vec::new(),
+            );
+        } else {
+            versions.note(conn, track_id, "declined", Some(&offer.url))?;
+            if let Some(file) = &offer.version.file_path {
+                std::fs::remove_file(file)?;
+            }
         }
         Ok::<_, shared::errors::Error>(Success { success: true })
     })

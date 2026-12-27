@@ -25,6 +25,7 @@ pub struct ServiceLayer {
     pub match_service: Arc<match_service::MatchService>,
     pub copies_service: Arc<copies_service::CopiesService>,
     pub spotify_queue_service: Arc<spotify_queue_service::SpotifyQueueService>,
+    pub free_version_service: Arc<free_version_service::FreeVersionService>,
 
     pub download_service: Arc<download_service::DownloadService>,
     pub scan_service: Arc<scan_service::ScanService>,
@@ -81,6 +82,11 @@ impl ServiceLayer {
             repositories.spotify_queue.clone(),
         ));
 
+        let free_version_service = Arc::new(free_version_service::FreeVersionService::new(
+            repositories.free_version.clone(),
+            repositories.track.clone(),
+        ));
+
         // Services
         let download_service = Arc::new(download_service::DownloadService::new(
             track_service.clone(),
@@ -106,6 +112,7 @@ impl ServiceLayer {
             match_service,
             copies_service,
             spotify_queue_service,
+            free_version_service,
 
             download_service,
             scan_service,

@@ -20,6 +20,7 @@ pub struct RepositoryLayer {
     pub data_quality: Arc<dyn DataQualityRepository>,
     pub match_cache: Arc<dyn MatchCacheRepository>,
     pub spotify_queue: Arc<dyn SpotifyQueueRepository>,
+    pub free_version: Arc<dyn FreeVersionRepository>,
 }
 
 // ================================================================================================
@@ -681,6 +682,48 @@ pub trait MatchCacheRepository: Send + Sync {
         conn: &mut SqliteConnection,
         from: Option<f64>,
     ) -> SoundomeResult<()>;
+}
+
+/// What looking for the artist's own free download gave; see the `free_version` migration.
+#[derive(Debug, Clone)]
+pub struct FreeVersion {
+    pub track_id: i32,
+    pub outcome: String,
+    pub url: Option<String>,
+    /// The file that waits for an answer.
+    pub file_name: Option<String>,
+    /// Rather than an extended mix or another edit of the song.
+    pub same_recording: bool,
+}
+
+impl FreeVersion {
+    pub const OFFERED: &'static str = "offered";
+
+    pub fn without_file(track_id: i32, outcome: &str, url: Option<String>) -> Self {
+        Self {
+            track_id,
+            outcome: outcome.to_string(),
+            url,
+            file_name: None,
+            same_recording: true,
+        }
+    }
+}
+
+pub trait FreeVersionRepository: Send + Sync {
+    /// Library tracks from SoundCloud that are due for a look, with their SoundCloud ids.
+    fn unchecked(
+        &self,
+        conn: &mut SqliteConnection,
+        limit: i32,
+    ) -> SoundomeResult<Vec<(i32, String)>>;
+    fn save(&self, conn: &mut SqliteConnection, version: &FreeVersion) -> SoundomeResult<()>;
+    fn get(
+        &self,
+        conn: &mut SqliteConnection,
+        track_id: i32,
+    ) -> SoundomeResult<Option<FreeVersion>>;
+    fn offered(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<FreeVersion>>;
 }
 
 pub trait DataQualityRepository: Send + Sync {

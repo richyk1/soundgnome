@@ -189,7 +189,7 @@ const UNTAGGABLE_LOSSLESS: [&str; 3] = ["wav", "aiff", "aif"];
 /// finally write the metadata and the SOUNDOME_ID anchor.
 ///
 /// Any other extension is returned untouched.
-async fn repack_lossless_to_flac(path: PathBuf) -> Result<PathBuf, Error> {
+pub(crate) async fn repack_lossless_to_flac(path: PathBuf) -> Result<PathBuf, Error> {
     let is_untaggable_lossless = path
         .extension()
         .and_then(|e| e.to_str())

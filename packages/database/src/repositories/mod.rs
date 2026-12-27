@@ -1,6 +1,7 @@
 pub mod album;
 pub mod artist;
 pub mod data_quality;
+pub mod free_version;
 pub mod match_cache;
 pub mod playlist;
 pub mod spotify_queue;

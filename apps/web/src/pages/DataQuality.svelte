@@ -12,7 +12,7 @@
   import CardFace from '../lib/sort/CardFace.svelte';
   import SwipeCard from '../lib/sort/SwipeCard.svelte';
   import { deck, nameOf, ROUND, type Answer, type Card, type Tally } from '../lib/sort/deck.svelte';
-  import { heard, toPlayer } from '../lib/sort/listen';
+  import { heard } from '../lib/sort/listen';
 
   let { onReviewed }: {
     /** Something in the library changed. */
@@ -45,6 +45,7 @@
       }
       case 'pair': return { question: `Same ${card.type}?`, no: 'No, different', yes: 'Yes, merge' };
       case 'copies': return { question: 'You have this song twice', no: 'Keep both', yes: card.keep !== card.sides[0].track.id ? 'Keep this one' : card.sides[1].worse ? 'Keep the best' : 'Keep one' };
+      case 'better': return { question: card.offer.same_recording ? 'Better version found' : 'Another version found', no: 'Keep mine', yes: 'Use this one' };
       case 'rename': return { question: 'Use the online name?', no: 'Keep mine', yes: 'Rename' };
       case 'sure': return { question: `Add ${n(card.items.length)} sure matches?`, no: 'One by one', yes: 'Add all' };
       case 'auto': return { question: 'Approve ones like these for you?', no: 'Not now', yes: 'Turn on' };
@@ -57,7 +58,7 @@
     return copies > 2 ? `Remove all ${copies}` : copies === 2 ? 'Remove both' : 'Remove';
   });
 
-  const order: Tally[] = ['added', 'merged', 'renamed', 'removed', 'kept apart', 'left as is', 'for later'];
+  const order: Tally[] = ['added', 'improved', 'merged', 'renamed', 'removed', 'kept apart', 'left as is', 'for later'];
   const result = $derived(
     order
       .map((tally) => ({ tally, total: deck.done.filter((d) => d.tally === tally).reduce((sum, d) => sum + d.size, 0) }))
@@ -86,13 +87,14 @@
   function carryOn(card: ReturnType<typeof heard>, step: () => void) {
     const before = card ?? lastHeard;
     lastHeard = before;
-    const listening = !!before && (player?.isPlaying(before.id, 'library') ?? false);
+    // Either version, when there are two.
+    const listening = !!before && ((player?.isPlaying(before.id, 'library') ?? false) || (player?.isPlaying(before.id, 'version') ?? false));
     step();
     if (!listening || !before) return;
     if (deck.cards[0]?.kind === 'auto') return;
     const next = deck.finished ? null : heard(deck.cards[0]);
     if (next?.id === before.id) return;
-    player.play(toPlayer(next ?? before));
+    player.play(next ?? before);
   }
 
   function answer(value: Answer) {
@@ -122,7 +124,7 @@
               : key === 'arrowdown' ? () => answer('later')
                 : key === 'arrowup' ? () => answer('remove')
                 : key === 'e' && editable ? () => { editing = true; }
-                  : key === ' ' && track && !target.closest('button, a') ? () => player?.play(toPlayer(track))
+                  : key === ' ' && track && !target.closest('button, a') ? () => player?.play(track)
                     : undefined;
     if (!run) return;
     event.preventDefault();
@@ -138,6 +140,7 @@
       const { track } = card.sides.find((s) => s.track.id === card.keep) ?? card.sides[0];
       return { src: deck.about.get(`track:${track.id}`)?.art ?? track.cover, seed: `track:${track.id}` };
     }
+    if (card.kind === 'better') return { src: card.offer.yours.track.cover, seed: `track:${card.offer.yours.track.id}` };
     if ('track' in card) return { src: (card.kind === 'match' ? card.candidate.cover : null) ?? card.track.cover, seed: `track:${card.track.id}` };
     return { src: null, seed: card.key };
   }

@@ -224,6 +224,32 @@ pub async fn stream(
         .file_path
         .ok_or_else(|| not_found("NoFile", "Track has no local file".to_string()))?;
 
+    serve(path, range).await
+}
+
+/// The file of a better version that waits for an answer, to listen to.
+#[openapi]
+#[get("/data-quality/better-versions/<track_id>/audio")]
+pub async fn stream_better_version(
+    track_id: i32,
+    range: Option<crate::utils::range::RangeHeader>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<AudioResponse, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    let path = db
+        .run(move |conn| services.free_version_service.get(conn, track_id))
+        .await
+        .map_err(|err| not_found("NotFound", err.to_string()))?
+        .and_then(|offer| offer.version.file_path)
+        .ok_or_else(|| not_found("NoFile", "There is no other version".to_string()))?;
+    serve(path, range).await
+}
+
+async fn serve(
+    path: PathBuf,
+    range: Option<crate::utils::range::RangeHeader>,
+) -> Result<AudioResponse, crate::utils::error::Error> {
     let mut file = rocket::tokio::fs::File::open(&path)
         .await
         .map_err(|e| not_found("FileNotFound", format!("{}: {}", path.display(), e)))?;

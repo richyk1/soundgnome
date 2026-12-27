@@ -20,6 +20,7 @@ Open **Data quality** in the web UI. It is one stack of cards, dealt in rounds o
 | Keep this track? (no match found) | Add it as it is | Remove it |
 | Same track? (blocked on SoundCloud) | Download this version | Show the next version, or remove the track after the last one |
 | Same artist, album or track? | Merge them; tap a side to choose which one stays | Remember that they are different |
+| Better version found | Use the artist's own file | Keep yours |
 | Use the online name? | Rename it | Keep the current name |
 | Add sure matches? | Add them all in a background task | Ask about them one by one |
 | Delete empty artists and albums? | Delete them | Leave them; asked again only when there are more |
@@ -59,6 +60,12 @@ The track appears in your library.
 ### Songs you have twice
 
 A song with two files gets one card with both, and a play button for each. The better file is picked for you; tap the other one to keep that instead. **Keep the best** makes one entry of them: it keeps the playlists and links of both, and the sharper cover. **Keep both** leaves them as they are and doesn't ask again. **Remove both** deletes the song altogether, also from the library.
+
+### Better versions
+
+Many artists on SoundCloud give away the original file of a song on Hypeddit. With `free_versions = true` under `[downloader]`, Soundome looks for that link behind the buy button and in the description of your SoundCloud tracks, once they are in the library. It downloads the file, and compares it by sound. When it is the same song in better quality, a card shows both: listen, then **Use this one** or **Keep mine**. Nothing is replaced before you answer. Another version of the song, like an extended mix, is offered too and marked as one. The details, rating and playlists of the track stay.
+
+Only pages whose steps can be skipped are used. That includes follows and reposts the artist asks for without making them optional, so the card links to their SoundCloud page. Pages that need an email address or a login are left alone. New tracks are looked up within minutes, at most one page every 20 to 60 seconds; tracks without a link again after 90 days.
 
 ### Removing a track
 

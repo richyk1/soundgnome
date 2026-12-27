@@ -89,6 +89,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    free_version (track_id) {
+        track_id -> Integer,
+        outcome -> Text,
+        url -> Nullable<Text>,
+        file_name -> Nullable<Text>,
+        same_recording -> Bool,
+        checked_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     match_cache (track_id) {
         track_id -> Integer,
         lookup_key -> Text,
@@ -255,6 +266,7 @@ diesel::joinable!(artist_albums -> artist (artist_id));
 diesel::joinable!(artist_ref -> artist (artist_id));
 diesel::joinable!(artist_tracks -> artist (artist_id));
 diesel::joinable!(artist_tracks -> track (track_id));
+diesel::joinable!(free_version -> track (track_id));
 diesel::joinable!(playlist_tracks -> playlist (playlist_id));
 diesel::joinable!(playlist_tracks -> track (track_id));
 diesel::joinable!(sync_schedule -> artist (artist_id));
@@ -273,6 +285,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     artist_ref,
     artist_tracks,
     dedup_ignore,
+    free_version,
     genre,
     match_cache,
     match_settings,

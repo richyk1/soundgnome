@@ -83,7 +83,9 @@
   function resolveSrc(track: PlayerTrack): string | Promise<string> {
     return track.source === 'soundcloud'
       ? getSoundcloudStreamUrl(track.id)
-      : `/api/tracks/${track.id}/audio`;
+      : track.source === 'version'
+        ? `/api/data-quality/better-versions/${track.id}/audio`
+        : `/api/tracks/${track.id}/audio`;
   }
 
   setContext<GlobalPlayer>(GLOBAL_PLAYER, {

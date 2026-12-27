@@ -1,5 +1,6 @@
 import { keep } from './connection.svelte';
 import type {
+  BetterVersionDto,
   MatchLookupDto,
   SureMatchesDto,
   ApprovalDto,
@@ -1346,6 +1347,17 @@ export async function getCopies(): Promise<CopiesDto[]> {
 export async function keepCopy(keep: number, remove: number): Promise<{ id: number } | null> {
   const res = await kept('POST', '/data-quality/copies/keep', { keep, remove });
   return res && res.json();
+}
+
+/** Better files that wait for an answer. */
+export async function getBetterVersions(): Promise<BetterVersionDto[]> {
+  const res = await fetch(`${BASE}/data-quality/better-versions`);
+  if (!res.ok) throw new Error(`Failed to fetch better versions: ${res.statusText}`);
+  return res.json();
+}
+
+export async function answerBetterVersion(trackId: number, accept: boolean): Promise<void> {
+  await kept('POST', `/data-quality/better-versions/${trackId}`, { accept });
 }
 
 /** Removes tracks and their files, in the library or in review. */

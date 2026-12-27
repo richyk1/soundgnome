@@ -2,6 +2,7 @@ pub mod album_service;
 pub mod artist_service;
 pub mod copies_service;
 pub mod data_quality_service;
+pub mod free_version_service;
 pub mod match_service;
 pub mod playlist_service;
 pub mod spotify_queue_service;

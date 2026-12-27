@@ -461,6 +461,13 @@ pub struct DownloaderConfig {
     #[serde(default = "DownloaderConfig::default_upgrade_existing")]
     pub upgrade_existing: bool,
 
+    /// Look for the artist's own free download of SoundCloud tracks on Hypeddit, and offer
+    /// it in Data quality when it sounds better. Follows and reposts that a page asks for
+    /// are skipped, also when the artist didn't make them optional.
+    /// ENV: SOUNDOME__DOWNLOADER__FREE_VERSIONS
+    #[serde(default)]
+    pub free_versions: bool,
+
     /// How much better a lossy source must be before it replaces a lossy file,
     /// as a ratio of the stored bitrate. Lossless always wins regardless.
     /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
@@ -519,6 +526,7 @@ impl Default for DownloaderConfig {
             audio_quality: Self::default_audio_quality(),
             prefer_original: Self::default_prefer_original(),
             upgrade_existing: Self::default_upgrade_existing(),
+            free_versions: false,
             upgrade_bitrate_margin: Self::default_upgrade_bitrate_margin(),
             prefer_spotify_audio: Self::default_prefer_spotify_audio(),
             allow_youtube_for_spotify: Self::default_allow_youtube_for_spotify(),

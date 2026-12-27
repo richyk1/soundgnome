@@ -4,6 +4,7 @@ const NAMES: Record<string, string> = {
   youtubemusic: 'YouTube Music',
   youtube: 'YouTube',
   bandcamp: 'Bandcamp',
+  hypeddit: 'Hypeddit',
   musicbrainz: 'MusicBrainz',
 };
 

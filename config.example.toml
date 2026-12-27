@@ -313,6 +313,12 @@ ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 # ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
 # upgrade_existing = true
 
+# Look for the artist's own free download of SoundCloud tracks on Hypeddit, and offer it in
+# Data quality when it sounds better. Follows and reposts that a page asks for are skipped,
+# also when the artist didn't make them optional. Pages that need an email or a login are
+# left alone.
+# free_versions = false
+
 # Minimum bitrate ratio (e.g. 1.15 = +15%) before replacing a lossy file.
 # ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
 # upgrade_bitrate_margin = 1.15

@@ -44,6 +44,14 @@ pub struct LikedTrack {
     pub waveform_url: Option<String>,
 }
 
+fn hypeddit_link(text: &str) -> Option<String> {
+    let links =
+        Regex::new(r#"(?i)(?:https?://)?(?:www\.)?((?:hypeddit\.com|hypd\.it)/[^\s<>"')]+)"#);
+    let found = links.ok()?.captures(text).ok()??;
+    let link = found.get(1)?.as_str().trim_end_matches(['.', ',']);
+    Some(format!("https://{link}"))
+}
+
 impl Soundcloud {
     const TRACK_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)(?:[a-z0-9\-_]{1,25}))\/(?:(?:(?!sets|playlist|stats|settings|logout|notifications|you|messages)(?:[a-z0-9\-_]{1,100}))(?:\/s\-[a-zA-Z0-9\-_]{1,10})?)(?:\?.*)?$";
     const PLAYLIST_REGEX: &str = r"^https:\/\/soundcloud\.com\/(?:(?!sets|stats|groups|upload|you|mobile|stream|messages|discover|notifications|terms-of-use|people|pages|jobs|settings|logout|charts|imprint|popular)[a-z0-9\-_]{1,25})\/sets\/[a-z0-9\-_]{1,100}(?:\/s\-[a-zA-Z0-9\-_]{1,20})?(?:\?.*)?$";
@@ -220,6 +228,34 @@ impl Soundcloud {
             .ok()
             .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(str::to_string))
             .ok_or_else(|| Error::NotFound(format!("signed stream URL for track {}", track_id)))
+    }
+
+    /// How many tracks one request can ask for.
+    pub const IDS_AT_ONCE: usize = 50;
+
+    /// The Hypeddit page of each of these tracks that has one, by track id: behind the
+    /// buy button, or in the description.
+    pub async fn free_download_links(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::HashMap<String, String>, Error> {
+        let query = std::collections::HashMap::from([("ids".to_string(), ids.join(","))]);
+        let answer = self
+            .client
+            .api_get("/tracks", query)
+            .await
+            .map_err(|e| Error::Network(format!("Failed to read SoundCloud tracks: {e}")))?;
+        let tracks: Vec<serde_json::Value> = serde_json::from_str(&answer)
+            .map_err(|e| Error::Internal(format!("Failed to parse SoundCloud tracks: {e}")))?;
+        Ok(tracks
+            .iter()
+            .filter_map(|track| {
+                let text = |key| track.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+                let link = hypeddit_link(text("purchase_url"))
+                    .or_else(|| hypeddit_link(text("description")))?;
+                Some((track.get("id")?.to_string(), link))
+            })
+            .collect())
     }
 
     /// All liked tracks, and whether nothing is missing from them.
@@ -913,6 +949,20 @@ impl Source for Soundcloud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_free_download_in_a_text() {
+        let found = |text| hypeddit_link(text);
+        assert_eq!(
+            found("free download links:\nhttps://hypeddit.com/knechtjong/beamerboy\n(copy it)"),
+            Some("https://hypeddit.com/knechtjong/beamerboy".to_string())
+        );
+        assert_eq!(
+            found("Free DL: www.hypeddit.com/track/fncedq."),
+            Some("https://hypeddit.com/track/fncedq".to_string())
+        );
+        assert_eq!(found("buy it at https://www.beatport.com/track/1"), None);
+    }
 
     #[test]
     fn test_valid_playlist_with_utm_params() {

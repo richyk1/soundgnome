@@ -13,6 +13,7 @@ use shared::{init_globals, utils::logs::init_logger};
 use soundome_server::utils::{
     cancellation::CancellationRegistry,
     database::Db,
+    free_versions,
     match_lookup::MatchLookup,
     spotify_queue,
     task_executor::{TaskExecutor, Work},
@@ -203,6 +204,7 @@ fn rocket() -> _ {
         data_quality: data_quality_repo.clone(),
         match_cache: Arc::new(repositories::match_cache::DieselMatchCacheRepository::new()),
         spotify_queue: Arc::new(repositories::spotify_queue::DieselSpotifyQueueRepository::new()),
+        free_version: Arc::new(repositories::free_version::DieselFreeVersionRepository::new()),
     });
 
     let services = Arc::new(ServiceLayer::new(repositories));
@@ -218,6 +220,7 @@ fn rocket() -> _ {
 
     task_executor.resume(&services, &mut database::init_connection(&db_url));
     spotify_queue::start(services.clone(), task_executor.clone());
+    free_versions::start(services.clone());
 
     // Spawn the background sync scheduler (checks every 60 seconds).
     // A single global cron (`sync_settings`) decides *when* to run; when due,
@@ -463,6 +466,8 @@ fn rocket() -> _ {
                 routes::data_quality::get_copies,
                 routes::data_quality::keep_copy,
                 routes::data_quality::remove_copies,
+                routes::data_quality::get_better_versions,
+                routes::data_quality::answer_better_version,
                 routes::data_quality::get_orphans,
                 routes::data_quality::cleanup_orphans,
                 routes::data_quality::get_playlist_issues,
@@ -574,6 +579,7 @@ fn rocket() -> _ {
                 routes::lastfm::now_playing,
                 routes::lastfm::scrobble,
                 routes::audio::stream,
+                routes::audio::stream_better_version,
             ],
         )
         .mount(

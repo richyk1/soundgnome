@@ -191,7 +191,8 @@
   $effect(() => {
     const t = current;
     currentGainDb = 0;
-    if (!t || t.source !== 'library' || nativeAudio) return;
+    // A version on offer plays as loud as the track, for a fair comparison.
+    if (!t || (t.source !== 'library' && t.source !== 'version') || nativeAudio) return;
     let cancelled = false;
     fetch(`/api/tracks/${t.id}/loudness`)
       .then((r) => (r.ok ? r.json() : null))
