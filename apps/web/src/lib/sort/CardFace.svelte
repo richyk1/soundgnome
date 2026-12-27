@@ -127,8 +127,8 @@
           <span class="t">{track.title}</span>
           <span class="sub">{names(track.artists)}</span>
           <span class="verdict" class:better>{verdict}</span>
-          {#if why}<span class="sub why">{why}</span>{/if}
           <span class="sub facts">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
+          {#if why}<span class="sub why">{why}</span>{/if}
           <span class="stays">{kept ? 'Stays' : 'Tap to keep this one'}</span>
         </button>
         {#if player && playable(track)}
@@ -215,14 +215,16 @@
   .note a:hover, .again:hover { text-decoration: underline; }
 
   /* Both sides share their rows, so what belongs together lines up:
-     cover, name, artist, verdict, reason, facts, and which one stays. */
+     cover, name, artist, verdict, facts, reason, and which one stays. */
   .sides { flex: 1; min-height: 0; display: grid; grid-template: minmax(56px, max-content) repeat(5, auto) minmax(max-content, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
   .side { position: relative; grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); justify-items: start; min-width: 0; padding: 20px; overflow: hidden; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
   .side .t { grid-row: 2; }
   .side .sub { grid-row: 3; }
   .side .verdict, .songs { grid-row: 4; }
-  .side .why { grid-row: 5; }
-  .side .facts { grid-row: 6; }
+  .side .facts { grid-row: 5; }
+  .side .why { grid-row: 6; }
+  .copy .t, .copy .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  @media (max-height: 740px) { .copy .sub { -webkit-line-clamp: 1; line-clamp: 1; } .copy .why { -webkit-line-clamp: 2; line-clamp: 2; } }
   .stays { grid-row: 7; align-self: end; }
   .copy { position: relative; grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
   /* On the cover, wherever its size puts the other corners. */

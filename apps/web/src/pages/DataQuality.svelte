@@ -248,7 +248,7 @@
   .page { isolation: isolate; box-sizing: border-box; display: flex; flex-direction: column; width: 100%; padding: var(--space-page);
     /* Centred on the window, like the player under it, as far as the space allows. */
     padding-right: clamp(var(--space-page), 100% - 420px - var(--space-page), var(--sidebar-width) + var(--space-page)); }
-  .page.playing { flex: 1 0 auto; height: 0; min-height: 500px; }
+  .page.playing { flex: 1 0 auto; height: 0; min-height: 590px; }
   header, .game, .end, .failed { width: 100%; max-width: 420px; margin-inline: auto; }
   .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
