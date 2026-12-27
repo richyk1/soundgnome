@@ -115,7 +115,9 @@
     if (count === 0) return;
     if (
       !confirm(
-        `Delete all ${count} disliked track${count !== 1 ? 's' : ''} from the library? This removes the files from disk.`,
+        count === 1
+          ? "Delete the disliked track and its file? A sync won't download it again."
+          : `Delete all ${count} disliked tracks and their files? A sync won't download them again.`,
       )
     )
       return;

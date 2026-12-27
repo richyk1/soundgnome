@@ -721,6 +721,7 @@ fn sync_lastfm_love(track: &Track, rating: Option<Rating>) {
     });
 }
 
+/// Delete a track with its audio file. A sync doesn't download it again.
 #[openapi]
 #[delete("/tracks/<id>")]
 pub async fn delete(
@@ -729,7 +730,8 @@ pub async fn delete(
     services: &rocket::State<Arc<ServiceLayer>>,
 ) -> Result<Json<Success>, crate::utils::error::Error> {
     let services = Arc::clone(services);
-    db.run(move |conn| services.track_service.delete_by_id(conn, id))
+    let _turn = CHANGING.lock().await;
+    db.run(move |conn| services.track_service.remove(conn, &[id]))
         .await
         .map(|_| Json(Success { success: true }))
         .map_err(|err| {

@@ -4,11 +4,11 @@
   import PixelCover from '../PixelCover.svelte';
   import SourceTag from '../SourceTag.svelte';
   import { platformLabel } from '../library/platform';
-  import { GLOBAL_PLAYER, type GlobalPlayer } from '../player';
+  import { GLOBAL_PLAYER, type GlobalPlayer, type PlayerTrack } from '../player';
   import type { CopyDto, MatchCandidateDto, PendingValidationDto } from '../types';
   import AutoLimit from './AutoLimit.svelte';
   import { clock, deck, names, type Card } from './deck.svelte';
-  import { playable, toPlayer } from './listen';
+  import { offered, original, playable, toPlayer } from './listen';
 
   let { card, question }: { card: Card; question: string } = $props();
 
@@ -62,6 +62,17 @@
   </dd>
 {/snippet}
 
+{#snippet hear(track: PlayerTrack | null, which: string, keys = '')}
+  {#if player && track}
+    {@const on = player.isPlaying(track.id, 'sample')}
+    <dd class="hear">
+      <button type="button" title={`${on ? 'Pause' : 'Play'}${keys}`} aria-label={`${on ? 'Pause' : 'Play'} ${which}`} onclick={() => player.play(track)}>
+        <i class="pxi {player.isResolving(track.id, 'sample') ? 'pxi-loader pxi-spin' : on ? 'pxi-pause' : 'pxi-play'}" aria-hidden="true"></i>
+      </button>
+    </dd>
+  {/if}
+{/snippet}
+
 {#if card.kind === 'match'}
   {@render art(card.track, card.candidate.cover ?? card.track.cover)}
   <div class="text">
@@ -88,17 +99,25 @@
 {:else if card.kind === 'blocked'}
   {@const version = deck.versionOf(card)}
   {@const found = deck.versions.get(card.track.id)}
+  {@const source = page(card.track)}
+  {@const clip = original(card.track)}
   {@render art(card.track, version?.cover ?? card.track.cover, version?.references)}
   <div class="text">
     <h2>{question}</h2>
-    <dl>
-      {@render line(platformLabel(page(card.track)?.platform ?? 'soundcloud'), card.track.title, facts(card.track), page(card.track)?.external_url ?? null)}
-      {#if version}{@render line(platformLabel(version.provider.replace('_', '')), version.title, facts(version), matchPage(version))}{/if}
+    <dl class="both">
+      {@render line(platformLabel(source?.platform ?? 'soundcloud'), card.track.title, facts(card.track), source?.external_url ?? null)}
+      {@render hear(clip, 'the original')}
+      {#if version}
+        {@render line(platformLabel(version.provider.replace('_', '')), version.title, facts(version), matchPage(version))}
+        {@render hear(offered(card), 'this version', ' (Space)')}
+      {/if}
     </dl>
     <p class="note">
       {#if version === undefined}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Looking on Spotify and YouTube
       {:else if found === 'failed'}Couldn't search. <button type="button" class="again" onclick={() => deck.retryVersions(card.track.id)}>Try again</button>
       {:else if version}SoundCloud blocks this download.
+        {#if clip}{version.provider === 'spotify' ? 'Both play as a clip of 30 seconds.' : 'The original plays as a clip of 30 seconds.'}
+        {:else if source && deck.originals.get(card.track.id) === false}<a href={source.external_url} target="_blank" rel="noopener noreferrer">Listen to the original on SoundCloud</a>{/if}
       {:else}SoundCloud blocks this download, and it isn't on Spotify or YouTube.{/if}
     </p>
   </div>
@@ -236,6 +255,10 @@
   .sides + .text { border-top: 1px solid var(--border-soft); }
   .sides + .text h2 { margin: 0; }
   dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: 0; }
+  dl.both { grid-template-columns: max-content minmax(0, 1fr) auto; }
+  .both dt { grid-column: 1; }
+  .both .hear { display: grid; align-items: center; }
+  .hear button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--text-bright); color: var(--bg); font-size: 20px; cursor: pointer; }
   dt { font-size: 13px; line-height: 20px; color: var(--muted-2); }
   dd { min-width: 0; margin: 0; }
   .t, dd a, .name { display: block; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--text-bright); overflow-wrap: anywhere; }

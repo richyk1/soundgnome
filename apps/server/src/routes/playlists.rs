@@ -19,6 +19,7 @@ use crate::utils::{
     account_playlists::AccountPlaylists,
     database::Db,
     error::CustomError,
+    match_approval::CHANGING,
     response::{
         normalize_search, resolve_offset, resolve_page, resolve_page_size, PageDto, Success,
     },
@@ -624,8 +625,8 @@ pub async fn export(
 
 /// Delete a playlist (and its track associations).
 ///
-/// Pass `?delete_tracks=true` to also delete every track that belongs to this
-/// playlist from the library. Defaults to `false` (tracks are kept).
+/// Pass `?delete_tracks=true` to also delete every track in it with its audio file;
+/// a sync doesn't download those again. Defaults to `false` (tracks are kept).
 #[openapi]
 #[delete("/playlists/<id>?<delete_tracks>")]
 pub async fn delete(
@@ -636,10 +637,15 @@ pub async fn delete(
 ) -> Result<Json<Success>, crate::utils::error::Error> {
     let services = Arc::clone(services);
     let delete_tracks = delete_tracks.unwrap_or(false);
+    let _turn = CHANGING.lock().await;
     db.run(move |conn| {
-        services
-            .playlist_service
-            .delete_by_id(conn, id, delete_tracks)
+        // First, so the playlist is still there to try again if a file can't be deleted.
+        if delete_tracks {
+            let tracks = services.playlist_service.get_tracks(conn, id)?;
+            let ids: Vec<i32> = tracks.iter().filter_map(|t| t.id).collect();
+            services.track_service.remove(conn, &ids)?;
+        }
+        services.playlist_service.delete_by_id(conn, id)
     })
     .await
     .map(|_| Json(Success { success: true }))

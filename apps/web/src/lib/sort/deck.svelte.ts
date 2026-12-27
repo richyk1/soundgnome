@@ -3,7 +3,7 @@ import {
   answerBetterVersion, applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
   getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
   getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions, getBetterVersions,
-  ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, removeCopies,
+  hasSample, ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, originalAudio, removeCopies, versionAudio,
 } from '../api';
 import { artwork } from '../artwork';
 import { settled } from '../connection.svelte';
@@ -117,7 +117,7 @@ const patchFrom = (c: MatchCandidateDto): PatchValidationBody => ({
   label: c.label ?? undefined,
 });
 
-const versionUrl = (c: MatchCandidateDto) =>
+export const versionUrl = (c: MatchCandidateDto) =>
   c.references.find((r) => r.ref_type === 'Provider' && r.external_url)?.external_url ?? null;
 
 /** One review group, read a page at a time. */
@@ -188,6 +188,8 @@ export class Deck {
   /** Artwork and a few song names for the two sides of a pair. */
   about = new SvelteMap<string, { art: string | null; songs: string[] }>();
   versions = new SvelteMap<number, MatchCandidateDto[] | 'failed'>();
+  /** Whether there is a clip of a blocked track. */
+  originals = new SvelteMap<number, boolean>();
   /** Which way the last card left, for its animation. */
   exit: Answer = 'later';
   /** Set while a card comes back, for its animation. */
@@ -446,7 +448,11 @@ export class Deck {
   /** Fetches what a card shows while it is still under the stack. */
   private prepare(card: Card) {
     if (card.kind === 'pair') for (const side of card.sides) void this.describe(card.type, side.id);
-    if (card.kind === 'blocked' && !this.versions.has(card.track.id)) void this.findVersions(card.track.id);
+    if (card.kind === 'blocked') {
+      const { id } = card.track;
+      if (!this.versions.has(id)) void this.findVersions(id);
+      if (!this.originals.has(id)) void hasSample(originalAudio(id)).then((there) => this.originals.set(id, there));
+    }
     if (card.kind === 'better' && card.offer.yours.track.cover) new Image().src = artwork(card.offer.yours.track.cover, 'large');
     if (card.kind === 'copies') void this.sharpen(card.sides.map((side) => side.track));
     const cover = card.kind === 'match' ? card.candidate.cover ?? card.track.cover : 'track' in card ? card.track.cover : null;
@@ -492,9 +498,17 @@ export class Deck {
     try {
       const found = await getVersions(id);
       this.versions.set(id, found.toSorted((a, b) => b.score - a.score).filter(versionUrl).slice(0, VERSIONS));
+      this.warm(id, 0);
     } catch {
       this.versions.set(id, 'failed');
     }
+  }
+
+  /** Has the server fetch a version, so that it plays right away. */
+  private warm(id: number, at: number) {
+    const found = this.versions.get(id);
+    const url = Array.isArray(found) && found[at] ? versionUrl(found[at]) : null;
+    if (url) void hasSample(versionAudio(url));
   }
 
   retryVersions(id: number) {
@@ -541,6 +555,7 @@ export class Deck {
       const found = this.versions.get(card.track.id);
       if (Array.isArray(found) && card.at + 1 < found.length) {
         this.cards = [{ ...card, key: `track:${card.track.id}:${card.at + 1}`, at: card.at + 1 }, ...rest];
+        this.warm(card.track.id, card.at + 1);
         return;
       }
     }

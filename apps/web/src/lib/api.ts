@@ -148,6 +148,19 @@ export async function lookUpMatches(ids: number[], refresh = false): Promise<Mat
   return res.json();
 }
 
+/** Audio of a version that isn't downloaded, to compare it with the original. */
+export const versionAudio = (url: string) => `${BASE}/validations/versions/audio?url=${encodeURIComponent(url)}`;
+export const originalAudio = (id: number) => `${BASE}/validations/${id}/original/audio`;
+
+/** Lets the server fetch a sample, and answers whether there is one. */
+export const hasSample = (src: string) => fetch(src, { headers: { Range: 'bytes=0-0' } }).then((r) => r.ok, () => false);
+
+/** The same address, once it can play. */
+export async function readySample(src: string): Promise<string> {
+  if (await hasSample(src)) return src;
+  throw new Error("This version can't be played.");
+}
+
 /** Where a blocked track can be downloaded instead. */
 export async function getVersions(id: number): Promise<MatchCandidateDto[]> {
   const res = await fetch(`${BASE}/validations/${id}/versions`);

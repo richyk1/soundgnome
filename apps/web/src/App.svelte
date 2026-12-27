@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, setContext, untrack } from 'svelte';
-  import { getActiveTasksCount, getVersion, getSoundcloudStreamUrl } from './lib/api';
+  import { getActiveTasksCount, getVersion, getSoundcloudStreamUrl, readySample } from './lib/api';
   import { lib } from './lib/library/store.svelte';
   import { deck } from './lib/sort/deck.svelte';
   import Home from './pages/Home.svelte';
@@ -85,6 +85,8 @@
       ? getSoundcloudStreamUrl(track.id)
       : track.source === 'version'
         ? `/api/data-quality/better-versions/${track.id}/audio`
+      : track.source === 'sample' && track.src
+        ? readySample(track.src)
         : `/api/tracks/${track.id}/audio`;
   }
 

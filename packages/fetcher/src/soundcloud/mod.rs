@@ -230,6 +230,22 @@ impl Soundcloud {
             .ok_or_else(|| Error::NotFound(format!("signed stream URL for track {}", track_id)))
     }
 
+    /// The code of the recording on this page, when its label filled it in.
+    pub async fn isrc(&self, url: &str) -> Result<Option<String>, Error> {
+        let query = std::collections::HashMap::from([("url".to_string(), url.to_string())]);
+        let answer = self
+            .client
+            .api_get("/resolve", query)
+            .await
+            .map_err(|e| Error::Network(format!("Failed to read {url}: {e}")))?;
+        let track: serde_json::Value = serde_json::from_str(&answer)
+            .map_err(|e| Error::Internal(format!("Failed to parse {url}: {e}")))?;
+        let isrc = track["publisher_metadata"]["isrc"].as_str();
+        Ok(isrc
+            .map(|code| code.replace('-', "").to_uppercase())
+            .filter(|code| code.len() == 12 && code.chars().all(|c| c.is_ascii_alphanumeric())))
+    }
+
     /// How many tracks one request can ask for.
     pub const IDS_AT_ONCE: usize = 50;
 

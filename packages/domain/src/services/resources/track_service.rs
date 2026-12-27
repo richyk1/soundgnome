@@ -160,12 +160,13 @@ impl TrackService {
         self.track_repo.update(conn, id, updated_track)
     }
 
-    /// Delete a track by ID.
+    /// Delete only the entry of a track, for one that lives on in another. When the user
+    /// deletes a track, use `remove`.
     ///
     /// After removing the track row, checks whether its album and each of its
     /// artists have become orphans (no remaining tracks).  Orphaned albums and
     /// artists are deleted automatically inside the same transaction.
-    pub fn delete_by_id(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
+    pub(crate) fn delete_by_id(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
         delete_track_with_cascade(
             conn,
             id,
@@ -245,7 +246,7 @@ impl TrackService {
         }
     }
 
-    /// Whether the user removed a track with this link in Review.
+    /// Whether the user removed a track with this link.
     pub fn was_removed(&self, conn: &mut SqliteConnection, url: &str) -> bool {
         self.track_repo.was_removed(conn, url).unwrap_or(false)
     }

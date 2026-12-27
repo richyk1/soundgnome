@@ -8,8 +8,7 @@ use crate::ports::repositories::{AlbumRepository, ArtistRepository, TrackReposit
 
 /// Delete a single track and cascade-delete its album/artists if they become orphans.
 ///
-/// This is the canonical delete path used by both `TrackService` and `PlaylistService`
-/// so that orphan cleanup always runs regardless of the call site.
+/// Every delete goes through here, so orphan cleanup always runs.
 pub fn delete_track_with_cascade(
     conn: &mut SqliteConnection,
     track_id: i32,

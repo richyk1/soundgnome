@@ -1,4 +1,5 @@
 pub mod hypeddit;
+pub mod samples;
 pub mod soundcloud;
 pub mod spotify;
 mod utils;

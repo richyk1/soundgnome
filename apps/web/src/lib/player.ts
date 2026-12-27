@@ -26,10 +26,13 @@ export interface PlayerTrack {
    * numeric id are never confused.
    */
   source?: TrackSource;
+  /** Where the audio is, for `sample`. */
+  src?: string;
 }
 
-/** `version`: the better file on offer for the library track with that id. */
-export type TrackSource = 'library' | 'soundcloud' | 'version';
+/** `version`: the better file on offer for the library track with that id.
+ *  `sample`: something that isn't downloaded yet, with an id of its own. */
+export type TrackSource = 'library' | 'soundcloud' | 'version' | 'sample';
 
 /** iPadOS can identify as macOS. Keep iOS media on its native background-capable
  * output: routing it through an AudioContext makes playback depend on WebKit's

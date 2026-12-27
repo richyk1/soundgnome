@@ -178,6 +178,37 @@ pub async fn probe_available_quality(url: &str) -> SoundomeResult<AvailableQuali
     })
 }
 
+/// Fetch the audio of a YouTube video just to listen to, as `stem` plus an extension.
+pub(crate) async fn fetch_sample(url: &str, stem: &Path) -> SoundomeResult<PathBuf> {
+    let cookies = Config::get().resolved_youtube_cookies_file();
+    let stdout = run_ytdlp_with_retry(|| {
+        let mut args: Vec<String> = [
+            url,
+            "--no-playlist",
+            "-f",
+            "bestaudio[ext=m4a]/bestaudio",
+            "--no-simulate",
+            "--print",
+            "after_move:%(filepath)s",
+            "--output",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        args.push(format!("{}.%(ext)s", stem.display()));
+        if let Some(cookies) = cookies.as_deref() {
+            args.push("--cookies".to_string());
+            args.push(cookies.to_string_lossy().into_owned());
+        }
+        append_proxy_arg(&mut args);
+        args
+    })
+    .await?;
+    let printed = String::from_utf8_lossy(&stdout);
+    let path = printed.lines().rev().map(str::trim).find(|l| !l.is_empty());
+    path.map(PathBuf::from)
+        .ok_or_else(|| Error::NotFound(format!("audio of {url}")))
+}
+
 /// Containers that carry lossless audio but cannot hold the tags Soundome
 /// writes. Uploaders most often offer WAV, so these must not be rejected.
 const UNTAGGABLE_LOSSLESS: [&str; 3] = ["wav", "aiff", "aif"];

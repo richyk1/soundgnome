@@ -583,6 +583,8 @@ fn rocket() -> _ {
                 routes::lastfm::scrobble,
                 routes::audio::stream,
                 routes::audio::stream_better_version,
+                routes::audio::stream_version,
+                routes::audio::stream_original,
             ],
         )
         .mount(

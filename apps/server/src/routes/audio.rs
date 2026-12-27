@@ -246,6 +246,40 @@ pub async fn stream_better_version(
     serve(path, range).await
 }
 
+/// Another version of a blocked track, to listen to before downloading it. The first
+/// request takes as long as fetching it does.
+#[openapi]
+#[get("/validations/versions/audio?<url>")]
+pub async fn stream_version(
+    url: &str,
+    range: Option<crate::utils::range::RangeHeader>,
+) -> Result<AudioResponse, crate::utils::error::Error> {
+    let path = downloader::samples::version(url)
+        .await
+        .map_err(|err| not_found("NotFound", err.to_string()))?;
+    serve(path, range).await
+}
+
+/// A clip of a track that its own source blocks. Not every track has one.
+#[openapi]
+#[get("/validations/<id>/original/audio")]
+pub async fn stream_original(
+    id: i32,
+    range: Option<crate::utils::range::RangeHeader>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<AudioResponse, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    let track = db
+        .run(move |conn| services.track_service.get_by_id(conn, id))
+        .await
+        .map_err(|err| not_found("NotFound", err.to_string()))?;
+    let path = downloader::samples::original(&track)
+        .await
+        .map_err(|err| not_found("NotFound", err.to_string()))?;
+    serve(path, range).await
+}
+
 async fn serve(
     path: PathBuf,
     range: Option<crate::utils::range::RangeHeader>,

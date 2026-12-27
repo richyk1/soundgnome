@@ -184,7 +184,7 @@ pub fn catalog() -> Vec<Tool> {
             false,
         ),
         http("merge_tracks", "Merge duplicate tracks into a target track. Sources are deleted.", M::POST, "/tracks/merge", merge_params(), true),
-        http("delete_track", "Delete a track.", M::DELETE, "/tracks/{id}", vec![pid("id", "Track ID")], true),
+        http("delete_track", "Delete a track and its audio file. A sync does not download it again.", M::DELETE, "/tracks/{id}", vec![pid("id", "Track ID")], true),
         // ---- Albums ----
         http("list_albums", "List/search albums (paginated).", M::GET, "/albums", paging("Sort column (e.g. title, date)"), false),
         http("get_album", "Get one album.", M::GET, "/albums/{id}", vec![pid("id", "Album ID")], false),
@@ -227,7 +227,7 @@ pub fn catalog() -> Vec<Tool> {
         http("export_playlist", "Export a playlist as an M3U8 file on the server.", M::POST, "/playlists/{id}/export", vec![pid("id", "Playlist ID")], false),
         http(
             "delete_playlist", "Delete a playlist, optionally with its tracks.", M::DELETE, "/playlists/{id}",
-            vec![pid("id", "Playlist ID"), qp("delete_tracks", Ty::Bool, "Also delete the playlist's tracks (default false)")],
+            vec![pid("id", "Playlist ID"), qp("delete_tracks", Ty::Bool, "Also delete the playlist's tracks and their audio files (default false)")],
             true,
         ),
         // ---- Validations ----

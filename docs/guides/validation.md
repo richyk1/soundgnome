@@ -18,7 +18,7 @@ Open **Data quality** in the web UI. It is one stack of cards, dealt in rounds o
 |---|---|---|
 | Same track? | Apply the match and add the track | Add it with its current details |
 | Keep this track? (no match found) | Add it as it is | Remove it |
-| Same track? (blocked on SoundCloud) | Download this version | Show the next version, or remove the track after the last one |
+| Same track? (blocked on SoundCloud; play both to compare) | Download this version | Show the next version, or remove the track after the last one |
 | Same artist, album or track? | Merge them; tap a side to choose which one stays | Remember that they are different |
 | Better version found | Use the artist's own file | Keep yours |
 | Use the online name? | Rename it | Keep the current name |
@@ -75,7 +75,9 @@ Only pages whose steps can be skipped are used. That includes follows and repost
 
 ### Removing a track
 
-The source of a removed track is remembered, so syncing a playlist that still lists it doesn't download it again. To get it back, download its link on the **Download** page.
+This works the same everywhere: here, in the library, with **Delete all disliked tracks** on the Liked page, and when you delete a playlist together with its tracks.
+
+The links of a removed track are remembered, so syncing a playlist that still lists it doesn't download it again. To get it back, download its link on the **Download** page.
 
 Removing a track permanently deletes its entry and its audio file, whether the file still waits in `general.temp_download_dir` or is already in `general.base_library_dir`. A library file that another track uses too is kept, and so is a file outside both folders.
 

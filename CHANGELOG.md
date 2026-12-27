@@ -44,8 +44,12 @@ changed after that point.
 - **Auto approve matches** in Tools adds tracks whose match is certain enough, 90% by
   default, without asking. **Data quality** offers it after three such matches in a row.
   Other versions, other lengths and songs you already have are still asked about.
-- Tracks removed in **Data quality** stay away: a playlist that still lists them no
-  longer downloads them again. Downloading the link itself brings one back.
+- A track that SoundCloud blocks can be compared by ear before you choose: play the
+  version on YouTube, or a clip of the one on Spotify, next to a clip of the original.
+- Tracks you delete stay away, whether you do it in **Data quality**, in the library,
+  on the Liked page or together with a playlist: a playlist that still lists them no
+  longer downloads them again. Their files are deleted too. Downloading the link
+  itself brings one back.
 - Fixed: removing or approving several tracks at once could delete or move a file and
   then fail to save, which left a track without its audio.
 - Fixed: different songs by one artist could be taken for the same song, which replaced or

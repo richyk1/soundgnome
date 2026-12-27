@@ -12,7 +12,7 @@
   import CardFace from '../lib/sort/CardFace.svelte';
   import SwipeCard from '../lib/sort/SwipeCard.svelte';
   import { deck, nameOf, ROUND, type Answer, type Card, type Tally } from '../lib/sort/deck.svelte';
-  import { heard } from '../lib/sort/listen';
+  import { heard, sounds } from '../lib/sort/listen';
 
   let { onReviewed }: {
     /** Something in the library changed. */
@@ -84,23 +84,24 @@
 
   let lastHeard: ReturnType<typeof heard> = null;
   /** While you listen, the next card plays by itself. */
-  function carryOn(card: ReturnType<typeof heard>, step: () => void) {
-    const before = card ?? lastHeard;
+  function carryOn(step: () => void) {
+    // Either side, when a card has two.
+    const all = sounds(top);
+    const before = all.find((t) => player?.isPlaying(t.id, t.source)) ?? all[0] ?? lastHeard;
     lastHeard = before;
-    // Either version, when there are two.
-    const listening = !!before && ((player?.isPlaying(before.id, 'library') ?? false) || (player?.isPlaying(before.id, 'version') ?? false));
+    const listening = !!before && !!player?.isPlaying(before.id, before.source);
     step();
-    if (!listening || !before) return;
+    if (!player || !listening || !before) return;
     if (deck.cards[0]?.kind === 'auto') return;
     const next = deck.finished ? null : heard(deck.cards[0]);
-    if (next?.id === before.id) return;
+    if (next?.id === before.id && next.source === before.source) return;
     player.play(next ?? before);
   }
 
   function answer(value: Answer) {
     if (!top || deck.finished || !deck.canSay(top, value)) return;
     pull = 0;
-    carryOn(heard(top), () => deck.answer(value));
+    carryOn(() => deck.answer(value));
   }
 
   function swiped(value: Answer) {
@@ -247,7 +248,7 @@
       startEditing={top?.kind !== 'match'}
       onApprove={async (id, patch) => { await approveValidation(id, patch); outcome = 'added'; }}
       onReject={async (id) => { await rejectValidation(id); outcome = 'removed'; }}
-      onResolved={() => { editing = false; carryOn(heard(top), () => deck.drop(outcome)); }}
+      onResolved={() => { editing = false; carryOn(() => deck.drop(outcome)); }}
     />
   {/if}
 </Dialog>

@@ -1091,7 +1091,7 @@ function createLibraryStore() {
   }
 
   async function handleDeleteTrack(id: number) {
-    if (!confirm('Delete this track from the library?')) return;
+    if (!confirm("Delete this track and its file? A sync won't download it again.")) return;
     try {
       await deleteTrack(id);
       entityCache.removeTrack(id);
@@ -1131,7 +1131,8 @@ function createLibraryStore() {
   async function handleDeletePlaylist(id: number) {
     if (!confirm('Delete this playlist?')) return;
     const deleteTracks = confirm(
-      'Also delete the tracks that belong to this playlist?\n\n' +
+      'Also delete the tracks in this playlist and their files? ' +
+      "That includes tracks that are in other playlists too, and a sync won't download them again.\n\n" +
       'OK → delete the playlist AND its tracks\n' +
       'Cancel → delete only the playlist (tracks are kept)',
     );
