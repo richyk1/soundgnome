@@ -52,6 +52,11 @@ Rust monorepo for a personal music library manager — centralizes, downloads, e
 - Favor small, architecture-aligned changes over broad rewrites
 - Preserve staged-file behavior for tracks needing manual validation
 
+## Temporary files
+
+- Put every temporary file and folder (test copies, scripts, screenshots, builds) in `tmp/` in this repository, which Git ignores. Never in `/tmp`, `~/.cache` or anywhere else.
+- Remove them when you are done.
+
 ## Config & runtime
 
 - Config: `packages/config` loads `config.toml`, supports `SOUNDOME_CONFIG_PATH` and `SOUNDOME__...` overrides

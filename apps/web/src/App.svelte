@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount, setContext } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import { getActiveTasksCount, getVersion, getSoundcloudStreamUrl } from './lib/api';
   import { lib } from './lib/library/store.svelte';
+  import { deck } from './lib/sort/deck.svelte';
   import Home from './pages/Home.svelte';
   import Tasks from './pages/Tasks.svelte';
   import Library from './pages/Library.svelte';
@@ -70,6 +71,13 @@
 
   $effect(() => {
     document.documentElement.toggleAttribute('data-player-loaded', hasTrack);
+  });
+
+  $effect(() => {
+    if (!lib.countsLoaded) return;
+    const inReview = lib.needsReviewCount;
+    const watched = page === 'data-quality';
+    untrack(() => deck.hear(inReview, watched));
   });
 
   function resolveSrc(track: PlayerTrack): string | Promise<string> {
@@ -236,8 +244,8 @@
   <button class="nav-item" class:active={page === item.id} aria-current={page === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
     <i class="pxi pxi-{item.icon}" aria-hidden="true"></i>
     <span class="nav-text">{item.label}</span>
-    {#if item.id === 'data-quality' && lib.needsReviewCount > 0}
-      <span class="side-count" aria-label="{lib.needsReviewCount} to review" use:roll={lib.needsReviewCount}>{lib.needsReviewCount}</span>
+    {#if item.id === 'data-quality' && deck.left > 0}
+      <span class="side-count" aria-label="{deck.left} left" use:roll={deck.left}>{deck.left}</span>
     {:else if item.id === 'tasks' && activeTasksCount > 0}
       <span class="badge-live" aria-label="{activeTasksCount} running" use:roll={activeTasksCount}>{activeTasksCount}</span>
     {/if}
@@ -380,7 +388,7 @@
     </button>
     <button class="more-item" onclick={() => { navigate('data-quality'); moreOpen = false; }}>
       <i class="pxi pxi-database" aria-hidden="true"></i>Data quality
-      {#if lib.needsReviewCount > 0}<span class="more-value" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>{/if}
+      {#if deck.left > 0}<span class="more-value" aria-label="{deck.left} left">{deck.left}</span>{/if}
     </button>
     <button class="more-item" onclick={() => { navigate('tasks'); moreOpen = false; }}>
       <i class="pxi pxi-bell" aria-hidden="true"></i>Activity

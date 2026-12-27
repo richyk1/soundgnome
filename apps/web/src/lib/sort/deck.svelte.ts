@@ -7,7 +7,7 @@ import {
 } from '../api';
 import { artwork } from '../artwork';
 import { settled } from '../connection.svelte';
-import { answeredTracks } from '../outbox';
+import { answeredTracks, waiting } from '../outbox';
 import { failure } from '../reasons';
 import { toasts } from '../toasts.svelte';
 import type {
@@ -38,6 +38,7 @@ const OFFERED_KEY = 'soundome.sort.auto-offered';
 const STREAK = 3;
 const CERTAIN = 0.9;
 const EMPTY_KEY = 'soundome.sort.empty-kept';
+const QUESTIONS_KEY = 'soundome.sort.questions';
 /** Finding songs you have twice is quick, unless the server just started. Then the
  *  others are dealt first. */
 const COPIES_MS = 15_000;
@@ -58,7 +59,9 @@ export type Card =
   | { kind: 'blocked'; key: string; group: ReviewGroup; track: PendingValidationDto; at: number }
   | { kind: 'pair'; key: string; type: Kind; sides: [Side, Side]; keep: number }
   /** One song, two files. The better one comes first. */
-  | { kind: 'copies'; key: string; sides: [CopyDto, CopyDto]; keep: number; official: number | null }
+  | { kind: 'copies'; key: string; sides: [CopyDto, CopyDto]; keep: number; official: number | null;
+      /** Merging them takes a track out of review, so the card itself is not counted. */
+      sorts: boolean }
   | { kind: 'rename'; key: string; audit: ReferenceAuditViewDto }
   | { kind: 'sure'; key: string; items: SureMatchDto[] }
   | { kind: 'empty'; key: string; items: OrphanedEntityDto[] }
@@ -116,6 +119,8 @@ const versionUrl = (c: MatchCandidateDto) =>
 /** One review group, read a page at a time. */
 class Pool {
   cards: Card[] = [];
+  /** How many there were at the start. */
+  total = 0;
   private after: number | undefined;
   private more = true;
   private loading: Promise<void> | null = null;
@@ -132,7 +137,7 @@ class Pool {
   private async read(deck: Deck) {
     while (this.more && this.cards.length < 10) {
       const page = await getPendingPage({ group: this.group, after: this.after, limit: PAGE });
-      deck.counts[this.group] = page.counts[this.group];
+      if (this.after === undefined) this.total = page.counts[this.group];
       this.after = page.items.at(-1)?.id ?? this.after;
       this.more = page.items.length === PAGE;
       const tracks = page.items.filter((t) => !deck.skips(t.id));
@@ -164,9 +169,13 @@ export class Deck {
   cards: Card[] = $state.raw([]);
   /** This round's answers, oldest first. */
   done: Done[] = $state.raw([]);
-  counts: Record<ReviewGroup, number> = $state({ possible: 0, no_match: 0, blocked: 0 });
-  /** Questions that are not about a track in review. */
-  extra = $state(0);
+  /** Tracks in review, without those answered here. `null` until it is known. */
+  private tracks: number | null = $state(null);
+  /** Questions that are not about a track in review. Finding them takes a while, so
+   *  until then it is as many as last time. */
+  private questions = $state(read(QUESTIONS_KEY, 0));
+  /** Those found so far. */
+  private found = 0;
   loading = $state(true);
   /** The slow search for duplicates is still going. */
   scanning = $state(false);
@@ -199,7 +208,7 @@ export class Deck {
     return { possible: new Pool('possible'), no_match: new Pool('no_match'), blocked: new Pool('blocked') };
   }
 
-  left = $derived(this.counts.possible + this.counts.no_match + this.counts.blocked + this.extra);
+  left = $derived((this.tracks ?? 0) + this.questions);
   /** Nothing is left to deal, apart from what was set aside. */
   drained = $state(false);
   finished = $derived(this.done.length >= ROUND || (this.cards.length === 0 && this.drained && this.done.length > 0));
@@ -212,6 +221,32 @@ export class Deck {
   private streak = 0;
 
   skips = (id: number) => this.later.has(id) || this.answered.has(id) || this.copied.has(id);
+
+  /** Takes over the server's number of tracks in review, once it knows every answer.
+   *  `watched`: the page is open, where the number only goes down. */
+  hear(tracks: number, watched: boolean) {
+    if (this.tracks === null) this.tracks = Math.max(0, tracks - answeredTracks().size);
+    else if (!this.loading && this.sending === 0 && !this.done.some((d) => d.held) && waiting().length === 0 && (!watched || tracks < this.tracks)) {
+      this.tracks = tracks;
+    }
+  }
+
+  private ask(n: number) {
+    this.found += n;
+    this.questions = Math.max(this.questions, this.found);
+  }
+
+  /** One less to go; the result takes it back. */
+  private less(what: 'tracks' | 'questions', n = 1): () => void {
+    const change = (by: number) => {
+      if (what === 'tracks') { this.tracks = Math.max(0, (this.tracks ?? 0) + by); return; }
+      this.found += by;
+      this.questions = Math.max(0, this.questions + by);
+      write(QUESTIONS_KEY, this.questions);
+    };
+    change(-n);
+    return () => change(n);
+  }
 
   // ── Loading ────────────────────────────────────────────────────────────────
   start() {
@@ -244,44 +279,49 @@ export class Deck {
     this.cards = [];
     this.batches = [];
     this.others = [];
-    this.extra = 0;
+    this.found = 0;
     this.pools = Deck.pools();
     this.aside = this.later.size;
     this.copied.clear();
     await settled();
     // Answers that couldn't be sent yet are not asked again either.
     for (const id of answeredTracks()) this.answered.add(id);
-    await Promise.race([this.findCopies(), new Promise((done) => setTimeout(done, COPIES_MS))]);
+    const copies = this.findCopies();
+    await Promise.race([copies, new Promise((done) => setTimeout(done, COPIES_MS))]);
     try {
       const [sure, orphans, audits, auto] = await Promise.all([
         getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(),
         ...Object.values(this.pools).map((pool) => pool.load(this)),
       ]);
       this.auto = auto.from;
+      this.tracks = Math.max(0, Object.values(this.pools).reduce((sum, pool) => sum + pool.total, 0) - answeredTracks().size);
       if (sure.running === null && sure.items.length >= SURE_MIN) {
         this.batches.push({ kind: 'sure', key: 'sure', items: sure.items });
       }
       // Asked again only once there is more to clear than what was left last time.
       if (orphans.length > read(EMPTY_KEY, 0)) {
         this.batches.push({ kind: 'empty', key: 'empty', items: orphans });
-        this.extra += 1;
+        this.ask(1);
       }
       const renames = audits.filter((a) => a.status === 'mismatch' && a.remote_name);
       this.others.push(...renames.map((audit): Card => ({ kind: 'rename', key: `rename:${audit.id}`, audit })));
-      this.extra += renames.length;
+      this.ask(renames.length);
     } catch {
       this.error = "Couldn't load what needs sorting.";
       this.openedAt = 0;
     }
     this.loading = false;
     this.fill();
-    if (!this.error && !this.scanning) void this.scan();
+    if (!this.error && !this.scanning) void this.scan(copies);
   }
 
-  private async findCopies() {
+  private async findCopies(): Promise<boolean> {
     try {
       for (const { official_secs, copies: [best, ...rest] } of await getCopies()) {
-        for (const other of rest) {
+        // Merging leaves one entry, in the library if any of them is.
+        const reviewed = [best, ...rest].filter((copy) => !copy.in_library).length;
+        const sorts = reviewed > rest.length ? reviewed - 1 : reviewed;
+        for (const [i, other] of rest.entries()) {
           if (this.answered.has(other.track.id) || this.answered.has(best.track.id)) continue;
           this.others.unshift({
             kind: 'copies',
@@ -289,21 +329,24 @@ export class Deck {
             sides: [best, other],
             keep: best.track.id,
             official: official_secs,
+            sorts: i < sorts,
           });
-          this.extra += 1;
+          if (i >= sorts) this.ask(1);
         }
         for (const { track } of [best, ...rest]) this.copied.add(track.id);
       }
       // It took too long and they were dealt already. The card on top stays put.
       const [top, ...under] = this.cards;
       if (top) this.cards = [top, ...under.filter((card) => !('track' in card) || !this.copied.has(card.track.id))];
+      return true;
     } catch {
       // The other cards don't depend on it; the next visit looks again.
+      return false;
     }
   }
 
   /** Comparing all names takes a while, so these cards join later. */
-  private async scan() {
+  private async scan(copies: Promise<boolean>) {
     this.scanning = true;
     const seen = new Set<string>();
     const add = (type: Kind, a: Side, b: Side) => {
@@ -311,7 +354,7 @@ export class Deck {
       if (seen.has(key)) return;
       seen.add(key);
       this.others.push({ kind: 'pair', key, type, sides: [a, b], keep: a.id });
-      this.extra += 1;
+      this.ask(1);
       this.fill();
     };
     try {
@@ -327,6 +370,10 @@ export class Deck {
           const keep = sides.find((s) => s.id === group.suggested_target_id) ?? sides[0];
           for (const side of sides) if (side !== keep) add(type, keep, side);
         }
+      }
+      if (await copies) {
+        this.questions = this.found;
+        write(QUESTIONS_KEY, this.found);
       }
     } catch {
       // The other cards don't depend on it; the next visit looks again.
@@ -509,7 +556,7 @@ export class Deck {
       this.auto = from;
       if (task_id === null) return;
       this.started = { count: track_ids.length, taskId: task_id };
-      this.counts.possible -= track_ids.length;
+      this.less('tracks', track_ids.length);
       for (const id of track_ids) this.answered.add(id);
       // The card being looked at stays; the ones under it make way.
       const [top, ...rest] = this.cards;
@@ -522,15 +569,11 @@ export class Deck {
 
   /** Counts something as dealt with; the result takes it back. */
   private settle(card: Card): () => void {
-    if (!('track' in card)) {
-      this.extra -= 1;
-      return () => { this.extra += 1; };
-    }
-    const { group } = card;
-    this.counts[group] -= 1;
+    if (!('track' in card)) return this.less('questions');
+    const back = this.less('tracks');
     this.answered.add(card.track.id);
     return () => {
-      this.counts[group] += 1;
+      back();
       this.answered.delete(card.track.id);
     };
   }
@@ -575,7 +618,8 @@ export class Deck {
       case 'copies': {
         const [a, b] = card.sides.map((side) => side.track.id);
         const gone = card.keep === a ? b : a;
-        const back = this.settle(card);
+        // Kept both: each still gets its own question.
+        const back = !card.sorts ? this.less('questions') : yes ? this.less('tracks') : () => {};
         if (yes) this.answered.add(gone);
         return {
           tally: yes ? 'merged' : 'kept apart',
@@ -612,7 +656,7 @@ export class Deck {
         if (!yes) return { tally: 'left as is' };
         const ids = card.items.map((i) => i.track.id);
         const waiting = this.cards;
-        this.counts.possible -= ids.length;
+        const back = this.less('tracks', ids.length);
         for (const id of ids) this.answered.add(id);
         const dropped = waiting.filter((c) => 'track' in c && this.answered.has(c.track.id));
         this.cards = waiting.filter((c) => !dropped.includes(c));
@@ -620,7 +664,7 @@ export class Deck {
           tally: 'added',
           size: ids.length,
           undo: () => {
-            this.counts.possible += ids.length;
+            back();
             for (const id of ids) this.answered.delete(id);
             this.pools.possible.cards.unshift(...dropped);
           },

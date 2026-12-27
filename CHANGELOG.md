@@ -63,6 +63,8 @@ changed after that point.
 - **Offline mode**: when the server can't be reached, a message says so and you can keep going.
   Answers in **Data quality** and likes are kept and sent when it is back, also after a refresh.
   Pages show what you last saw, and playback picks up where it stopped.
+- Fixed: the sidebar and **Data quality** showed different numbers, and a track waiting for
+  review was counted twice when you also have another copy of it.
 - Playlists keep the order of their source: every sync puts tracks back in place.
 - **Ingest** is now **Add music**.
 - Suggested matches are looked up in the background and saved.
