@@ -79,8 +79,8 @@
     <p class="sub">{facts(card.track)}</p>
     <p class="note">
       {#if card.track.validation_reason === 'audio_duration_mismatch'}The audio is a different length than expected. Listen first.
-      {:else if source}No match found. <a href={source.external_url} target="_blank" rel="noopener noreferrer">Open on {platformLabel(source.platform)}</a>
-      {:else}No match found.{/if}
+      {:else if source}Not in the music databases, so check the title and artist. <a href={source.external_url} target="_blank" rel="noopener noreferrer">Open on {platformLabel(source.platform)}</a>
+      {:else}Not in the music databases, so check the title and artist.{/if}
     </p>
   </div>
 {:else if card.kind === 'blocked'}
