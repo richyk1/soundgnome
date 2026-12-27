@@ -9,6 +9,7 @@
     curveFreqs,
     flatGains,
     isDevicePreset,
+    preampFor,
     responseCurveDb,
     type EqState,
   } from './equalizer';
@@ -77,6 +78,7 @@
   }
 
   function choosePreset(name: string) {
+    state.preamp = preampFor(state, name);
     if (name === 'custom') {
       state.preset = 'custom';
     } else if (GRAPHIC_PRESETS[name]) {

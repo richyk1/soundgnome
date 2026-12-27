@@ -1,6 +1,6 @@
 // In-app parametric equalizer built on the Web Audio API — the same technique
 // browser EQ extensions (e.g. Ears) use: the <audio> element is routed through a
-// chain of peaking BiquadFilters, one per band, plus a preamp gain.
+// chain of BiquadFilters, one per band, plus a preamp gain.
 //
 // Each band is fully parametric (frequency + gain + Q), which is what lets a
 // calibrated device-correction curve (e.g. AirPods Pro 2, exported from Ears) be
@@ -12,9 +12,12 @@
 // media — library files (`/api/tracks/<id>/audio`) are same-origin.
 
 export interface Band {
+  /** Defaults to 'peaking'. */
+  type?: 'peaking' | 'lowshelf' | 'highshelf';
   freq: number;
   /** dB */
   gain: number;
+  /** Peaking only: Web Audio shelves have a fixed slope (Q = 0.707). */
   q: number;
 }
 
@@ -34,10 +37,23 @@ export const GRAPHIC_PRESETS: Record<string, number[]> = {
   Podcast: [-4, -3, 0, 2, 3, 3, 2, 1, -1, -3],
 };
 
+/** oratory1990's AirPods Max correction to the Harman target, original earpads
+ *  (via OPRA, CC BY-SA 4.0). Its 105 Hz low shelf is the bass-to-taste control. */
+const AIRPODS_MAX: Band[] = [
+  { freq: 17, gain: -2.8, q: 0.8 },
+  { freq: 210, gain: -1.5, q: 1.5 },
+  { freq: 1200, gain: -2.4, q: 1.4 },
+  { type: 'highshelf', freq: 1300, gain: 4.5, q: Math.SQRT1_2 },
+  { freq: 2900, gain: -0.8, q: 5 },
+  { freq: 4920, gain: -2.5, q: 6 },
+  { freq: 6300, gain: -1, q: 6 },
+  { freq: 8450, gain: -2, q: 7 },
+  { type: 'highshelf', freq: 11000, gain: -9, q: Math.SQRT1_2 },
+];
+
 /**
- * Calibrated device-correction curves (parametric). AirPods Pro 2 is the curve
- * from the Ears preset export (oratory1990-style correction): arbitrary
- * frequencies and Q per band, applied verbatim.
+ * Calibrated device-correction curves (parametric), applied verbatim. AirPods
+ * Pro 2 is the curve from the Ears preset export (oratory1990-style correction).
  */
 export const DEVICE_PRESETS: Record<string, Band[]> = {
   'AirPods Pro 2': [
@@ -52,7 +68,26 @@ export const DEVICE_PRESETS: Record<string, Band[]> = {
     { freq: 16000, gain: 2.59, q: 0.917 },
     { freq: 16000, gain: 2.06, q: 1.737 },
   ],
+  'AirPods Max': AIRPODS_MAX,
+  'AirPods Max + bass': [
+    { type: 'lowshelf', freq: 105, gain: 3, q: Math.SQRT1_2 },
+    ...AIRPODS_MAX,
+  ],
 };
+
+/** Preamp (dB) a device curve needs so its boosts cannot clip. */
+const DEVICE_PREAMP: Record<string, number> = {
+  'AirPods Max': -4,
+  'AirPods Max + bass': -4,
+};
+
+/** Preamp after switching presets: a curve's own preamp comes and goes with it;
+ *  one the user set by hand stays. */
+export function preampFor(state: EqState, next: PresetName): number {
+  const own = DEVICE_PREAMP[next];
+  if (own !== undefined) return own;
+  return state.preamp === DEVICE_PREAMP[state.preset] ? 0 : state.preamp;
+}
 
 /** 'custom' = manual graphic sliders; otherwise a preset name. */
 export type PresetName = 'custom' | string;
@@ -139,19 +174,33 @@ function dbToGain(db: number): number {
 
 // ── Frequency-response curve (display; independent of the live graph) ─────────
 
-/** Magnitude (dB) of a single RBJ peaking biquad at frequency `f`. */
-function peakingMagDb(f: number, f0: number, gainDb: number, q: number, fs: number): number {
-  if (gainDb === 0) return 0;
-  const A = Math.pow(10, gainDb / 40);
-  const w0 = (2 * Math.PI * f0) / fs;
+/** Magnitude (dB) of a single RBJ biquad (what Web Audio uses) at frequency `f`. */
+function bandMagDb(f: number, band: Band, fs: number): number {
+  if (band.gain === 0) return 0;
+  const A = Math.pow(10, band.gain / 40);
+  const w0 = (2 * Math.PI * band.freq) / fs;
   const cw0 = Math.cos(w0);
-  const alpha = Math.sin(w0) / (2 * q);
-  const b0 = 1 + alpha * A;
-  const b1 = -2 * cw0;
-  const b2 = 1 - alpha * A;
-  const a0 = 1 + alpha / A;
-  const a1 = -2 * cw0;
-  const a2 = 1 - alpha / A;
+  let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number;
+  if (band.type === 'lowshelf' || band.type === 'highshelf') {
+    // The high shelf is the low shelf mirrored: the cosine terms change sign.
+    const m = band.type === 'lowshelf' ? 1 : -1;
+    const c = m * cw0;
+    const slope = Math.sqrt(2 * A) * Math.sin(w0);
+    b0 = A * (A + 1 - (A - 1) * c + slope);
+    b1 = 2 * m * A * (A - 1 - (A + 1) * c);
+    b2 = A * (A + 1 - (A - 1) * c - slope);
+    a0 = A + 1 + (A - 1) * c + slope;
+    a1 = -2 * m * (A - 1 + (A + 1) * c);
+    a2 = A + 1 + (A - 1) * c - slope;
+  } else {
+    const alpha = Math.sin(w0) / (2 * band.q);
+    b0 = 1 + alpha * A;
+    b1 = -2 * cw0;
+    b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A;
+    a1 = -2 * cw0;
+    a2 = 1 - alpha / A;
+  }
   const w = (2 * Math.PI * f) / fs;
   const cw = Math.cos(w);
   const c2w = Math.cos(2 * w);
@@ -168,7 +217,7 @@ export function responseCurveDb(
   fs = 44100,
 ): number[] {
   return freqs.map(
-    (f) => preampDb + bands.reduce((sum, b) => sum + peakingMagDb(f, b.freq, b.gain, b.q, fs), 0),
+    (f) => preampDb + bands.reduce((sum, b) => sum + bandMagDb(f, b, fs), 0),
   );
 }
 
@@ -182,7 +231,7 @@ export function curveFreqs(points = 96): number[] {
 /**
  * Owns the Web Audio graph. Built once (lazily) from the shared <audio> element;
  * `createMediaElementSource` can only be called once per element. The filter
- * segment is rebuilt when the band topology (frequencies/Qs) changes; gain-only
+ * segment is rebuilt when the band topology (types/frequencies/Qs) changes; gain-only
  * changes update the existing nodes in place (no clicks while dragging a slider).
  */
 export class Equalizer {
@@ -240,7 +289,7 @@ export class Equalizer {
     const bands = state.enabled ? activeBands(state) : [];
     this.preampNode.gain.value = state.enabled ? dbToGain(clampDb(state.preamp)) : 1;
 
-    const sig = bands.map((b) => `${b.freq}:${b.q}`).join(',');
+    const sig = bands.map((b) => `${b.type}:${b.freq}:${b.q}`).join(',');
     if (sig === this.sig) {
       // Same topology — just update gains (smooth, no reconnection clicks).
       bands.forEach((b, i) => {
@@ -254,7 +303,7 @@ export class Equalizer {
     this.filters.forEach((f) => f.disconnect());
     this.filters = bands.map((b) => {
       const filter = this.ctx!.createBiquadFilter();
-      filter.type = 'peaking';
+      filter.type = b.type ?? 'peaking';
       filter.frequency.value = b.freq;
       filter.Q.value = b.q;
       filter.gain.value = b.gain;
