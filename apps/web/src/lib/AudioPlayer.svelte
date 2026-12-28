@@ -233,6 +233,8 @@
       if (!raw) return null;
       const s = JSON.parse(raw) as PersistedPlayer;
       if (!s || !Array.isArray(s.queue)) return null;
+      // Only played to compare it on a card.
+      if (s.current?.source === 'sample') return { ...s, current: null, queue: [], qIndex: 0, order: [], orderPos: 0 };
       return s;
     } catch {
       return null;
@@ -811,13 +813,14 @@
     const mediaError = el.error.message || `Media error ${el.error.code}`;
     syncAudioState();
 
-    // A deleted/missing library track 404s deterministically, so retrying is
+    // A deleted/missing file 404s deterministically, so retrying is
     // pointless. Detect it and skip with an accurate message instead of the
     // generic "try again" - this happens when a cleanup removes a track a
     // client still has queued.
-    if (track.source === 'library') {
+    // A better version is gone once it was answered or put in the library.
+    if (srcUrl && (track.source === 'library' || track.source === 'version')) {
       try {
-        const res = await fetch(`/api/tracks/${track.id}/audio`, { method: 'HEAD' });
+        const res = await fetch(srcUrl, { headers: { Range: 'bytes=0-0' } });
         if (id !== requestId || destroyed) return;
         if (res.status === 404) {
           // Restored after a refresh, but removed in the meantime: nobody asked for it.
@@ -836,11 +839,8 @@
     if (id !== requestId || destroyed) return;
 
     if (retriedCurrent) {
-      reportError(track,
-        track.source === 'soundcloud'
-          ? `Playback failed after refreshing the audio link: ${mediaError}`
-          : `Playback failed: ${mediaError}`,
-      );
+      console.warn('Playback failed:', mediaError);
+      reportError(track, `Couldn't play “${track.title}”.`);
       return;
     }
 
