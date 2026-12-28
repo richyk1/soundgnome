@@ -498,7 +498,10 @@
     try {
       const resolved = resolveSrc(track);
       const src = typeof resolved === 'string' ? resolved : await resolved;
+      const start = track.startAt instanceof Promise ? await track.startAt : track.startAt;
       if (id !== requestId || destroyed || !wantsPlayback) return;
+      // One that was restored after a refresh may hold the remains of a promise.
+      pendingSeek = typeof start === 'number' && start > 0 ? start : null;
       srcUrl = src;
       el.src = src;
       publishMetadata(track);

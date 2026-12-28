@@ -8,11 +8,12 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use domain::services::ServiceLayer;
+use domain::services::{sound, ServiceLayer};
 use rocket::{
     get,
     http::{ContentType, Status},
     response::{self, Responder},
+    serde::json::Json,
     tokio::io::{AsyncReadExt, AsyncSeekExt},
     Request, Response,
 };
@@ -225,6 +226,33 @@ pub async fn stream(
         .ok_or_else(|| not_found("NoFile", "Track has no local file".to_string()))?;
 
     serve(path, range).await
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct BestPartDto {
+    /// `0` when it is best heard from the beginning.
+    pub start_secs: f64,
+}
+
+/// Where to start a track to hear quickly what it is: its chorus or drop, most likely.
+#[openapi]
+#[get("/tracks/<id>/best-part")]
+pub async fn best_part(
+    id: i32,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<BestPartDto>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    let path = db
+        .run(move |conn| services.track_service.get_by_id(conn, id))
+        .await
+        .map_err(|err| not_found("NotFound", err.to_string()))?
+        .file_path
+        .ok_or_else(|| not_found("NoFile", "Track has no local file".to_string()))?;
+    let start = rocket::tokio::task::spawn_blocking(move || sound::best_part(&path)).await;
+    Ok(Json(BestPartDto {
+        start_secs: start.ok().flatten().unwrap_or(0.0),
+    }))
 }
 
 /// The file of a better version that waits for an answer, to listen to.

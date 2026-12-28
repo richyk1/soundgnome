@@ -61,6 +61,10 @@ When you add a track, Soundome will:
 
 The track appears in your library.
 
+### Listening
+
+The play button on a card, and **Space**, start at the best part instead of the beginning: the loudest half minute, leaning towards the middle of the track, which is usually the chorus or the drop. Drag the bar in the player to hear the rest. A track that SoundCloud blocks starts at the beginning.
+
 ### Songs you have twice
 
 A song with two files gets one card with both, and a play button for each. The better file is picked for you; tap the other one to keep that instead. **Keep the best** makes one entry of them: it keeps the playlists and links of both, and the sharper cover. **Keep both** leaves them as they are and doesn't ask again. **Remove both** deletes the song altogether, also from the library.

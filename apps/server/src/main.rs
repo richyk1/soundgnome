@@ -582,6 +582,7 @@ fn rocket() -> _ {
                 routes::lastfm::now_playing,
                 routes::lastfm::scrobble,
                 routes::audio::stream,
+                routes::audio::best_part,
                 routes::audio::stream_better_version,
                 routes::audio::stream_version,
                 routes::audio::stream_original,

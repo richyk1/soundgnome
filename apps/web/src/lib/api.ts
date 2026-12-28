@@ -148,6 +148,13 @@ export async function lookUpMatches(ids: number[], refresh = false): Promise<Mat
   return res.json();
 }
 
+/** Where the best part of a track starts, in seconds. */
+export async function getBestPart(id: number): Promise<number> {
+  const res = await fetch(`${BASE}/tracks/${id}/best-part`);
+  if (!res.ok) throw new Error(res.statusText);
+  return ((await res.json()) as { start_secs: number }).start_secs;
+}
+
 /** Audio of a version that isn't downloaded, to compare it with the original. */
 export const versionAudio = (url: string) => `${BASE}/validations/versions/audio?url=${encodeURIComponent(url)}`;
 export const originalAudio = (id: number) => `${BASE}/validations/${id}/original/audio`;

@@ -26,6 +26,8 @@ export interface PlayerTrack {
    * numeric id are never confused.
    */
   source?: TrackSource;
+  /** Seconds to skip, to start with the best part. Playing waits until it is known. */
+  startAt?: number | Promise<number>;
   /** Where the audio is, for `sample`. */
   src?: string;
 }

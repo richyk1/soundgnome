@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import {
   answerBetterVersion, applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
-  getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
+  getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getBestPart, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
   getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions, getBetterVersions,
   hasSample, ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, originalAudio, removeCopies, versionAudio,
 } from '../api';
@@ -192,6 +192,8 @@ export class Deck {
   /** Artwork and a few song names for the two sides of a pair. */
   about = new SvelteMap<string, { art: string | null; songs: string[] }>();
   versions = new SvelteMap<number, MatchCandidateDto[] | 'failed'>();
+  /** Where to start a track, to hear quickly what it is. */
+  bestParts = new Map<number, number | Promise<number>>();
   /** Whether there is a clip of a blocked track. */
   originals = new SvelteMap<number, boolean>();
   /** Which way the last card left, for its animation. */
@@ -451,6 +453,7 @@ export class Deck {
 
   /** Fetches what a card shows while it is still under the stack. */
   private prepare(card: Card) {
+    this.findBestPart(card);
     if (card.kind === 'pair') for (const side of card.sides) void this.describe(card.type, side.id);
     if (card.kind === 'blocked') {
       const { id } = card.track;
@@ -477,6 +480,14 @@ export class Deck {
     if (Math.min(a, b) < 300 && Math.max(a, b) > 0) {
       this.about.set(`track:${tracks[small].id}`, { art: tracks[sharp].cover, songs: [] });
     }
+  }
+
+  /** Two files of a song start at the same place, to compare them. */
+  private findBestPart(card: Card) {
+    const tracks = card.kind === 'copies' ? card.sides.map((s) => s.track) : card.kind === 'better' ? [card.offer.yours.track] : 'track' in card ? [card.track] : [];
+    if (!tracks[0]?.file_path || this.bestParts.has(tracks[0].id)) return;
+    const set = (start: number | Promise<number>) => { for (const track of tracks) this.bestParts.set(track.id, start); };
+    set(getBestPart(tracks[0].id).catch(() => 0).then((start) => { set(start); return start; }));
   }
 
   private async describe(type: Kind, id: number) {

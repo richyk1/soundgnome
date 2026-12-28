@@ -44,6 +44,8 @@ changed after that point.
 - **Auto approve matches** in Tools adds tracks whose match is certain enough, 90% by
   default, without asking. **Data quality** offers it after three such matches in a row.
   Other versions, other lengths and songs you already have are still asked about.
+- **Data quality** plays a track from its best part, usually the chorus or the drop,
+  instead of the beginning.
 - A track that SoundCloud blocks can be compared by ear before you choose: play the
   version on YouTube, or a clip of the one on Spotify, next to a clip of the original.
 - Tracks you delete stay away, whether you do it in **Data quality**, in the library,

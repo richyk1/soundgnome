@@ -12,6 +12,7 @@ export const toPlayer = (track: PendingValidationDto, source: 'library' | 'versi
   artwork: track.cover,
   coverSeed: `track:${track.id}`,
   durationSecs: track.duration,
+  startAt: deck.bestParts.get(track.id),
   source,
 });
 
@@ -21,7 +22,7 @@ const SAMPLES = 1000;
 /** A clip of a blocked track, if there is one. */
 export const original = (track: PendingValidationDto): PlayerTrack | null =>
   deck.originals.get(track.id)
-    ? { ...toPlayer(track), id: track.id * SAMPLES, durationSecs: null, source: 'sample', src: originalAudio(track.id) }
+    ? { ...toPlayer(track), id: track.id * SAMPLES, durationSecs: null, startAt: undefined, source: 'sample', src: originalAudio(track.id) }
     : null;
 
 /** The version of a blocked track that is on the card. */
