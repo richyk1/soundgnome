@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import {
-  answerBetterVersion, applyRemoteAuditName, approveSureMatches, approveValidation, cleanupOrphans, dismissRemoteAuditResult,
-  getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getBestPart, getCopies, getDuplicateGroups, getIgnoredDuplicates, getOrphans,
+  answerBetterVersion, applyRemoteAuditName, approveSureMatches, approveValidation, dismissRemoteAuditResult,
+  getAlbum, getAlbumTracks, getAutoApprove, setAutoApprove, getArtist, getArtistTracks, getBestPart, getCopies, getDuplicateGroups, getIgnoredDuplicates,
   getPendingPage, getRemoteReferenceAudit, getSureMatches, getVersions, getBetterVersions,
   hasSample, ignoreDuplicatePair, keepCopy, lookUpMatches, mergeLater, originalAudio, removeCopies, versionAudio,
 } from '../api';
@@ -11,7 +11,7 @@ import { answeredTracks, waiting } from '../outbox';
 import { failure } from '../reasons';
 import { toasts } from '../toasts.svelte';
 import type {
-  BetterVersionDto, CopyDto, MatchCandidateDto, OrphanedEntityDto, PatchValidationBody, PendingValidationDto,
+  BetterVersionDto, CopyDto, MatchCandidateDto, PatchValidationBody, PendingValidationDto,
   ReferenceAuditViewDto, ReviewGroup, SureMatchDto,
 } from '../types';
 
@@ -37,7 +37,6 @@ const OFFERED_KEY = 'soundome.sort.auto-offered';
 /** This many matches in a row, each this certain, and it offers to do them itself. */
 const STREAK = 3;
 const CERTAIN = 0.9;
-const EMPTY_KEY = 'soundome.sort.empty-kept';
 const QUESTIONS_KEY = 'soundome.sort.questions';
 /** Comparing files is quick, unless the server just started. Then the other cards are
  *  dealt first. */
@@ -68,7 +67,6 @@ export type Card =
   | { kind: 'better'; key: string; offer: BetterVersionDto }
   | { kind: 'rename'; key: string; audit: ReferenceAuditViewDto }
   | { kind: 'sure'; key: string; items: SureMatchDto[] }
-  | { kind: 'empty'; key: string; items: OrphanedEntityDto[] }
   /** An offer, not something to sort: it takes no place in the round. */
   | { kind: 'auto'; key: string; from: number };
 
@@ -302,19 +300,14 @@ export class Deck {
     const better = this.findBetter(copies);
     await Promise.race([better, new Promise((done) => setTimeout(done, FILES_MS))]);
     try {
-      const [sure, orphans, audits, auto] = await Promise.all([
-        getSureMatches(), getOrphans(), getRemoteReferenceAudit(), getAutoApprove(),
+      const [sure, audits, auto] = await Promise.all([
+        getSureMatches(), getRemoteReferenceAudit(), getAutoApprove(),
         ...Object.values(this.pools).map((pool) => pool.load(this)),
       ]);
       this.auto = auto.from;
       this.tracks = Math.max(0, Object.values(this.pools).reduce((sum, pool) => sum + pool.total, 0) - answeredTracks().size);
       if (sure.running === null && sure.items.length >= SURE_MIN) {
         this.batches.push({ kind: 'sure', key: 'sure', items: sure.items });
-      }
-      // Asked again only once there is more to clear than what was left last time.
-      if (orphans.length > read(EMPTY_KEY, 0)) {
-        this.batches.push({ kind: 'empty', key: 'empty', items: orphans });
-        this.ask(1);
       }
       const renames = audits.filter((a) => a.status === 'mismatch' && a.remote_name);
       this.others.push(...renames.map((audit): Card => ({ kind: 'rename', key: `rename:${audit.id}`, audit })));
@@ -735,17 +728,6 @@ export class Deck {
           undo: this.settle(card),
           send: () => (yes ? applyRemoteAuditName(card.audit.id) : dismissRemoteAuditResult(card.audit.id)),
         };
-      case 'empty': {
-        const before = read(EMPTY_KEY, 0);
-        const back = this.settle(card);
-        write(EMPTY_KEY, yes ? 0 : card.items.length);
-        return {
-          tally: yes ? 'removed' : 'left as is',
-          size: yes ? card.items.length : 1,
-          undo: () => { back(); write(EMPTY_KEY, before); },
-          send: yes ? async () => { await cleanupOrphans(); } : undefined,
-        };
-      }
       case 'sure': {
         // "No" only means one by one: they are still in the stack.
         if (!yes) return { tally: 'left as is' };
@@ -871,7 +853,6 @@ export function nameOf(card: Card): string {
     case 'better': return `“${card.offer.yours.track.title}”`;
     case 'rename': return `“${card.audit.local_name}”`;
     case 'sure': return 'the sure matches';
-    case 'empty': return 'the empty artists and albums';
     case 'auto': return 'auto approve';
   }
 }

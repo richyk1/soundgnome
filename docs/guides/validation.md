@@ -23,7 +23,6 @@ Open **Data quality** in the web UI. It is one stack of cards, dealt in rounds o
 | Better version found | Use the artist's own file | Keep yours |
 | Use the online name? | Rename it | Keep the current name |
 | Add sure matches? | Add them all in a background task | Ask about them one by one |
-| Delete empty artists and albums? | Delete them | Leave them; asked again only when there are more |
 
 **Later** sets a card aside. **Remove** deletes the track and its file, whatever the card asks; on a song you have twice it deletes every copy. It doesn't work on cards about artists or albums. **Undo** takes back up to five answers: an answer is only sent once five newer ones follow it, the next round starts, or you leave the page. **Edit** opens the full form. On a match card it is called **More**, and also lists the other candidates.
 

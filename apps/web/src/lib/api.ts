@@ -25,8 +25,6 @@ import type {
   DuplicateGroupDto,
   DedupIgnoreDto,
   ReferenceAuditViewDto,
-  OrphanCleanupResultDto,
-  OrphanedEntityDto,
   AiCleanupLogDto,
 } from './types';
 
@@ -1435,16 +1433,6 @@ export async function applyRemoteAuditName(auditId: number): Promise<void> {
 
 export async function dismissRemoteAuditResult(auditId: number): Promise<void> {
   await postRemoteAuditAction(`/data-quality/audit/remote/${auditId}/dismiss`);
-}
-
-export async function getOrphans(): Promise<OrphanedEntityDto[]> {
-  const res = await fetch(`${BASE}/data-quality/orphans`);
-  if (!res.ok) throw new Error(`Failed to fetch orphans: ${res.statusText}`);
-  return res.json();
-}
-
-export async function cleanupOrphans(): Promise<void> {
-  await kept('POST', '/data-quality/orphans/cleanup');
 }
 
 export async function getAiCleanupLog(limit = 50): Promise<AiCleanupLogDto[]> {

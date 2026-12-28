@@ -219,16 +219,6 @@
     <p class="sub">Several matches in a row were right. Matches this certain can be added without asking, now and when new tracks come in. You can change it in Tools.</p>
   </div>
   <div class="offer"><AutoLimit value={card.from} onchange={(from) => deck.setLimit(from)} /></div>
-{:else if card.kind === 'empty'}
-  <div class="text alone">
-    <h2>{question}</h2>
-    <p class="sub">Nothing in your library belongs to them anymore.</p>
-  </div>
-  <ul class="list">
-    {#each card.items as item (`${item.entity_type}:${item.id}`)}
-      <li><span class="t">{item.name}</span><span class="sub">{item.entity_type === 'artist' ? 'Artist' : 'Album'}</span></li>
-    {/each}
-  </ul>
 {/if}
 
 <style>

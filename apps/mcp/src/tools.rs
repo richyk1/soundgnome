@@ -277,8 +277,6 @@ pub fn catalog() -> Vec<Tool> {
         http("data_quality_apply_remote_audit_name", "Apply the provider's remote name/title to the local entity.", M::POST, "/data-quality/audit/remote/{audit_id}/apply", vec![pid("audit_id", "Audit entry ID")], false),
         http("data_quality_dismiss_remote_audit", "Dismiss an audit result (kept in history).", M::POST, "/data-quality/audit/remote/{audit_id}/dismiss", vec![pid("audit_id", "Audit entry ID")], false),
         http("data_quality_delete_audited_reference", "Delete the audited reference from the library and drop its cached audit result.", M::POST, "/data-quality/audit/remote/{audit_id}/delete-reference", vec![pid("audit_id", "Audit entry ID")], true),
-        http("data_quality_get_orphans", "Artists and albums not linked to any track.", M::GET, "/data-quality/orphans", vec![], false),
-        http("data_quality_cleanup_orphans", "Delete all currently orphaned artists and albums.", M::POST, "/data-quality/orphans/cleanup", vec![], true),
         http("data_quality_get_playlist_issues", "Playlists with missing or duplicate track positions.", M::GET, "/data-quality/playlists/issues", vec![], false),
         http("data_quality_renumber_playlist", "Restore a deterministic zero-based position sequence for a playlist.", M::POST, "/data-quality/playlists/{playlist_id}/renumber", vec![pid("playlist_id", "Playlist ID")], false),
         http("data_quality_get_ai_cleanup_log", "Most recent SoundCloud AI metadata cleanup changes.", M::GET, "/data-quality/ai-cleanup-log", vec![qp("limit", Ty::Int, "Max entries (default 50, max 200)")], false),

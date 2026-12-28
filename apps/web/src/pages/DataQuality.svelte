@@ -50,7 +50,6 @@
       case 'rename': return { question: 'Use the online name?', no: 'Keep mine', yes: 'Rename' };
       case 'sure': return { question: `Add ${n(card.items.length)} sure matches?`, no: 'One by one', yes: 'Add all' };
       case 'auto': return { question: 'Approve ones like these for you?', no: 'Not now', yes: 'Turn on' };
-      case 'empty': return { question: `Delete ${n(card.items.length)} empty artists and albums?`, no: 'Leave them', yes: 'Delete' };
     }
   }
   const asked = $derived(top ? ask(top) : null);

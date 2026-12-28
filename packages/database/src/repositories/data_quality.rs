@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
-use diesel::{ExpressionMethods, QueryDsl, RunQueryDsl, SqliteConnection};
-use domain::ports::repositories::DataQualityRepository;
+use diesel::{
+    ExpressionMethods, NullableExpressionMethods, QueryDsl, RunQueryDsl, SqliteConnection,
+};
+use domain::ports::repositories::{DataQualityRepository, EmptyEntries};
 use shared::{
     models::{
         AiCleanupLogEntry, DataQualityEntityType, DedupIgnoreEntry, Platform, ReferenceAuditResult,
@@ -43,6 +45,39 @@ struct RefRow {
 }
 
 impl DataQualityRepository for DieselDataQualityRepository {
+    fn find_empty(&self, conn: &mut SqliteConnection) -> SoundomeResult<EmptyEntries> {
+        use schema::{album, artist, artist_albums, artist_tracks, sync_schedule, track};
+
+        let filled = track::table
+            .filter(track::album_id.is_not_null())
+            .select(track::album_id.assume_not_null());
+        let albums = album::table
+            .filter(album::id.ne_all(filled.clone()))
+            .select(album::id)
+            .load::<i32>(conn)
+            .map_err(map_error)?;
+        let playing = artist_tracks::table
+            .inner_join(track::table)
+            .select(artist_tracks::artist_id);
+        let credited = artist_albums::table
+            .filter(artist_albums::album_id.eq_any(filled))
+            .select(artist_albums::artist_id);
+        let synced = sync_schedule::table
+            .filter(sync_schedule::artist_id.is_not_null())
+            .select(sync_schedule::artist_id.assume_not_null());
+        let artists = artist::table
+            .filter(artist::id.ne_all(playing))
+            .filter(artist::id.ne_all(credited))
+            .filter(artist::id.ne_all(synced))
+            .select(artist::id)
+            .load::<i32>(conn)
+            .map_err(map_error)?;
+        Ok(EmptyEntries {
+            albums: albums.into_iter().collect(),
+            artists: artists.into_iter().collect(),
+        })
+    }
+
     fn find_structural_findings(
         &self,
         conn: &mut SqliteConnection,
@@ -516,5 +551,37 @@ impl DataQualityRepository for DieselDataQualityRepository {
                 created_at: Some(r.created_at),
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use diesel::{connection::SimpleConnection as _, Connection as _};
+    use diesel_migrations::MigrationHarness as _;
+
+    use super::*;
+
+    #[test]
+    fn empty_is_what_nothing_belongs_to() {
+        let conn = &mut SqliteConnection::establish(":memory:").unwrap();
+        conn.run_pending_migrations(crate::MIGRATIONS).unwrap();
+        conn.batch_execute(
+            "INSERT INTO album (id, title, album_type) VALUES (1, 'full', 'album'), (2, 'empty', 'album');
+             INSERT INTO track (id, title, album_id, needs_validation) VALUES
+                (1, 'on the album', 1, 0), (2, 'in review, without an album', NULL, 1);
+             INSERT INTO artist (id, name) VALUES (1, 'on a track'), (2, 'on a full album'),
+                (3, 'on an empty album'), (4, 'on nothing'), (5, 'synced');
+             INSERT INTO artist_tracks (track_id, artist_id) VALUES (2, 1);
+             INSERT INTO artist_albums (album_id, artist_id) VALUES (1, 2), (2, 3);
+             INSERT INTO sync_schedule (entity_type, artist_id, url) VALUES
+                ('artist', 5, 'https://open.spotify.com/artist/x'),
+                ('playlist', NULL, 'https://open.spotify.com/playlist/x');",
+        )
+        .unwrap();
+        let empty = DieselDataQualityRepository::new().find_empty(conn).unwrap();
+        assert_eq!(empty.albums, HashSet::from([2]));
+        assert_eq!(empty.artists, HashSet::from([3, 4]));
     }
 }

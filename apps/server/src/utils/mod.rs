@@ -1,6 +1,7 @@
 pub mod account_playlists;
 pub mod cancellation;
 pub mod database;
+pub mod empty_entries;
 pub mod error;
 pub mod free_versions;
 pub mod identical_copies;

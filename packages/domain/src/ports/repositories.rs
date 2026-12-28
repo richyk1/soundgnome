@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use diesel::SqliteConnection;
 use shared::{
@@ -730,7 +730,18 @@ pub trait FreeVersionRepository: Send + Sync {
     fn offered(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<FreeVersion>>;
 }
 
+/// Ids of albums and artists that nothing belongs to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmptyEntries {
+    pub albums: HashSet<i32>,
+    pub artists: HashSet<i32>,
+}
+
 pub trait DataQualityRepository: Send + Sync {
+    /// Albums without a track, and artists without a track or an album that has one.
+    /// Artists that are synced stay: their tracks may still come.
+    fn find_empty(&self, conn: &mut SqliteConnection) -> SoundomeResult<EmptyEntries>;
+
     /// Runs every structural check (A-D) directly against current data:
     /// conflicting references, multiple platform references on one entity,
     /// platform/URL mismatches, and tracks missing a `Source` reference.

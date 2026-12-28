@@ -7,10 +7,9 @@ use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use shared::models::{
-    AiCleanupLogEntry, DataQualityEntityType, DedupIgnoreEntry, DuplicateGroup,
-    OrphanCleanupResult, OrphanedEntity, Platform, PlaylistConsistencyIssue, ReferenceAuditView,
-    StructuralFinding, StructuralFindingEntity, StructuralFindingKind, TaskStatus,
-    TaskTrackValidation, TaskType, Track,
+    AiCleanupLogEntry, DataQualityEntityType, DedupIgnoreEntry, DuplicateGroup, Platform,
+    PlaylistConsistencyIssue, ReferenceAuditView, StructuralFinding, StructuralFindingEntity,
+    StructuralFindingKind, TaskStatus, TaskTrackValidation, TaskType, Track,
 };
 use shared::types::SoundomeResult;
 
@@ -440,55 +439,6 @@ pub async fn delete_audited_reference(
     })
     .await
     .map(|_| Json(Success { success: true }))
-    .map_err(internal_error)
-}
-
-/// Lists artists and albums that are not linked to any track.
-#[openapi]
-#[get("/data-quality/orphans")]
-pub async fn get_orphans(
-    db: Db,
-    services: &rocket::State<Arc<ServiceLayer>>,
-) -> Result<Json<Vec<OrphanedEntity>>, crate::utils::error::Error> {
-    let services = Arc::clone(services);
-    db.run(move |conn| services.data_quality_service.list_orphans(conn))
-        .await
-        .map(Json)
-        .map_err(internal_error)
-}
-
-/// Deletes the artists and albums that are currently unlinked from every track.
-#[openapi]
-#[post("/data-quality/orphans/cleanup")]
-pub async fn cleanup_orphans(
-    db: Db,
-    services: &rocket::State<Arc<ServiceLayer>>,
-) -> Result<Json<OrphanCleanupResult>, crate::utils::error::Error> {
-    let services = Arc::clone(services);
-    let _turn = CHANGING.lock().await;
-    db.run(move |conn| {
-        let removed: Vec<TaskTrackValidation> = services
-            .data_quality_service
-            .list_orphans(conn)?
-            .into_iter()
-            .map(|orphan| TaskTrackValidation {
-                track: orphan.name,
-                track_id: None,
-                reason: None,
-            })
-            .collect();
-        let result = services.data_quality_service.cleanup_orphans(conn)?;
-        if result.artists_deleted + result.albums_deleted > 0 {
-            services.task_service.record_change(
-                conn,
-                "Deleted artists and albums with no tracks".to_string(),
-                removed,
-            );
-        }
-        Ok::<_, shared::errors::Error>(result)
-    })
-    .await
-    .map(Json)
     .map_err(internal_error)
 }
 

@@ -367,17 +367,6 @@ export interface ReferenceAuditViewDto {
   checked_at: string | null;
 }
 
-export interface OrphanedEntityDto {
-  entity_type: 'artist' | 'album';
-  id: number;
-  name: string;
-}
-
-export interface OrphanCleanupResultDto {
-  artists_deleted: number;
-  albums_deleted: number;
-}
-
 export interface AiCleanupLogDto {
   id: number;
   track_id: number | null;

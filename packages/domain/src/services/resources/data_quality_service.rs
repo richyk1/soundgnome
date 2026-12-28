@@ -14,16 +14,17 @@ use shared::{
     http::HttpClientBuilder,
     models::{
         AiCleanupLogEntry, Album, Artist, DataQualityEntityType, DedupIgnoreEntry,
-        DuplicateCandidate, DuplicateGroup, OrphanCleanupResult, OrphanedEntity, Platform,
-        PlaylistConsistencyIssue, Reference, ReferenceAuditResult, ReferenceAuditStatus,
-        ReferenceAuditView, ReferenceType, StructuralFinding, TaskStats, Track,
+        DuplicateCandidate, DuplicateGroup, Platform, PlaylistConsistencyIssue, Reference,
+        ReferenceAuditResult, ReferenceAuditStatus, ReferenceAuditView, ReferenceType,
+        StructuralFinding, TaskStats, Track,
     },
     types::SoundomeResult,
     utils::string::{string_similarity, SimilarityAlgorithm},
 };
 
 use crate::ports::repositories::{
-    AlbumRepository, ArtistRepository, DataQualityRepository, PlaylistRepository, TrackRepository,
+    AlbumRepository, ArtistRepository, DataQualityRepository, EmptyEntries, PlaylistRepository,
+    TrackRepository,
 };
 use crate::services::resources::task_service::TaskService;
 
@@ -651,59 +652,24 @@ impl DataQualityService {
         self.repo.list_ai_cleanup_log(conn, limit)
     }
 
-    /// Lists artists and albums that have no linked tracks. This deliberately
-    /// leaves tracks alone: a track without a playlist is valid library data.
-    pub fn list_orphans(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<OrphanedEntity>> {
-        let mut orphans = Vec::new();
-        for album in self.album_repo.get_all(conn)? {
-            let Some(id) = album.id else { continue };
-            if self.album_repo.count_tracks(conn, id)? == 0 {
-                orphans.push(OrphanedEntity {
-                    entity_type: DataQualityEntityType::Album,
-                    id,
-                    name: album.title,
-                });
-            }
-        }
-        for artist in self.artist_repo.get_all(conn)? {
-            let Some(id) = artist.id else { continue };
-            if self.artist_repo.count_tracks(conn, id)? == 0 {
-                orphans.push(OrphanedEntity {
-                    entity_type: DataQualityEntityType::Artist,
-                    id,
-                    name: artist.name,
-                });
-            }
-        }
-        Ok(orphans)
-    }
-
-    /// Deletes orphaned albums first, then re-evaluates and deletes orphaned
-    /// artists in one transaction. The order preserves the normal relationship
-    /// cleanup semantics when an album was the last relation of an artist.
-    pub fn cleanup_orphans(
+    /// Deletes the artists and albums in `seen` that are still empty, and returns the
+    /// other empty ones.
+    pub fn delete_empty(
         &self,
         conn: &mut SqliteConnection,
-    ) -> SoundomeResult<OrphanCleanupResult> {
-        conn.transaction(|tx| {
-            let mut albums_deleted = 0;
-            for orphan in self.list_orphans(tx)? {
-                if orphan.entity_type == DataQualityEntityType::Album {
-                    self.album_repo.delete(tx, orphan.id)?;
-                    albums_deleted += 1;
-                }
+        seen: &EmptyEntries,
+    ) -> SoundomeResult<EmptyEntries> {
+        conn.immediate_transaction(|tx| {
+            let mut empty = self.repo.find_empty(tx)?;
+            for &id in empty.albums.intersection(&seen.albums) {
+                self.album_repo.delete(tx, id)?;
             }
-            let mut artists_deleted = 0;
-            for orphan in self.list_orphans(tx)? {
-                if orphan.entity_type == DataQualityEntityType::Artist {
-                    self.artist_repo.delete(tx, orphan.id)?;
-                    artists_deleted += 1;
-                }
+            for &id in empty.artists.intersection(&seen.artists) {
+                self.artist_repo.delete(tx, id)?;
             }
-            Ok(OrphanCleanupResult {
-                artists_deleted,
-                albums_deleted,
-            })
+            empty.albums.retain(|id| !seen.albums.contains(id));
+            empty.artists.retain(|id| !seen.artists.contains(id));
+            Ok(empty)
         })
     }
 
