@@ -13,6 +13,7 @@
   import SwipeCard from '../lib/sort/SwipeCard.svelte';
   import { deck, isBetter, nameOf, ROUND, type Answer, type Card, type Tally } from '../lib/sort/deck.svelte';
   import { heard, sounds } from '../lib/sort/listen';
+  import { stackIn, stackOut, wallIn, wallOut } from '../lib/sort/round-motion';
 
   let { onReviewed }: {
     /** Something in the library changed. */
@@ -151,94 +152,96 @@
 
 <!-- Clicking here never takes the keyboard from the cards; tabbing still does. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="page" class:playing={!deck.finished} onmousedown={(e) => e.preventDefault()}>
+<div class="page" onmousedown={(e) => e.preventDefault()}>
   <header>
     <h1>Data quality</h1>
     {#if deck.started}<p class="left" role="status"><a href="#tasks/{deck.started.taskId}">Adding {n(deck.started.count)} matches</a></p>
     {:else if !deck.loading && deck.left > 0}<p class="left"><span class="num" use:roll={deck.left}>{n(deck.left)}</span> left</p>{/if}
   </header>
 
-  {#if deck.finished}
-    <section class="end">
-      <h2>{deck.left > 0 || deck.aside > 0 ? `${n(deck.done.length)} sorted` : 'All sorted'}</h2>
-      <p class="sub">{result}</p>
-      <ul class="wall">
-        {#each deck.done as entry, i (entry.card.key)}
-          {@const art = artOf(entry.card)}
-          <li class:out={entry.answer === 'later' || entry.tally === 'removed'} style:--i={i} title={`${nameOf(entry.card)}: ${entry.tally}`}>
-            <PixelCover src={usable(art.src)} seed={art.seed} alt={`${nameOf(entry.card)}: ${entry.tally}`} />
-          </li>
-        {/each}
-      </ul>
-      {#if deck.auto !== null}<p class="sub">Matches from {Math.round(deck.auto * 100)}% up are added for you. <a href="#tools/checks">Change</a></p>{/if}
-      <div class="end-actions">
-        {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={() => deck.undo()}>Undo last<kbd class="key" aria-hidden="true">Z</kbd></button>{/if}
-        {#if deck.cards.length > 0}
-          <button type="button" class="btn-primary" title="Next round (Enter)" onclick={() => deck.nextRound()}>Next {ROUND}<kbd class="key" aria-hidden="true">Enter</kbd></button>
+  <!-- One view leaves while the other arrives, in the same place. -->
+  <div class="view">
+    {#if deck.finished}
+      <section class="end" in:wallIn out:wallOut>
+        <h2>{deck.left > 0 || deck.aside > 0 ? `${n(deck.done.length)} sorted` : 'All sorted'}</h2>
+        <p class="sub">{result}</p>
+        <ul class="wall">
+          {#each deck.done as entry (entry.card.key)}
+            {@const art = artOf(entry.card)}
+            <li class:out={entry.answer === 'later' || entry.tally === 'removed'} title={`${nameOf(entry.card)}: ${entry.tally}`}>
+              <PixelCover src={usable(art.src)} seed={art.seed} loading="eager" alt={`${nameOf(entry.card)}: ${entry.tally}`} />
+            </li>
+          {/each}
+        </ul>
+        <div class="end-actions">
+          {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={() => deck.undo()}>Undo last<kbd class="key" aria-hidden="true">Z</kbd></button>{/if}
+          {#if deck.cards.length > 0}
+            <button type="button" class="btn-primary" title="Next round (Enter)" onclick={() => deck.nextRound()}>Next {ROUND}<kbd class="key" aria-hidden="true">Enter</kbd></button>
+          {:else if deck.aside > 0}
+            <button type="button" class="btn-primary" onclick={() => void deck.restart()}>Go through the {n(deck.aside)} set aside</button>
+          {/if}
+        </div>
+      </section>
+    {:else if deck.error && !top}
+      <div class="empty">
+        <p class="empty-title">{deck.error}</p>
+        <button type="button" class="btn-secondary" onclick={() => deck.start()}>Try again</button>
+      </div>
+    {:else if !top && deck.drained}
+      <div class="empty">
+        {#if deck.scanning}
+          <p class="empty-title">Looking for duplicates</p>
         {:else if deck.aside > 0}
-          <button type="button" class="btn-primary" onclick={() => void deck.restart()}>Go through the {n(deck.aside)} set aside</button>
+          <p class="empty-title">Only what you set aside is left</p>
+          <button type="button" class="btn-secondary" onclick={() => void deck.restart()}>Go through {n(deck.aside)}</button>
+        {:else}
+          <p class="empty-title">Nothing to sort</p>
         {/if}
       </div>
-    </section>
-  {:else if deck.error && !top}
-    <div class="empty">
-      <p class="empty-title">{deck.error}</p>
-      <button type="button" class="btn-secondary" onclick={() => deck.start()}>Try again</button>
-    </div>
-  {:else if !top && deck.drained}
-    <div class="empty">
-      {#if deck.scanning}
-        <p class="empty-title">Looking for duplicates</p>
-      {:else if deck.aside > 0}
-        <p class="empty-title">Only what you set aside is left</p>
-        <button type="button" class="btn-secondary" onclick={() => void deck.restart()}>Go through {n(deck.aside)}</button>
-      {:else}
-        <p class="empty-title">Nothing to sort</p>
-      {/if}
-    </div>
-  {:else}
-    <div class="game">
-      <div class="round" role="progressbar" aria-label="This round" aria-valuemin="0" aria-valuemax={ROUND} aria-valuenow={deck.done.length}>
-        {#each { length: ROUND } as _, i}<span class:on={i < deck.done.length} class:later={deck.done[i]?.answer === 'later'}></span>{/each}
-      </div>
+    {:else}
+      <div class="game" in:stackIn out:stackOut>
+        <div class="round" role="progressbar" aria-label="This round" aria-valuemin="0" aria-valuemax={ROUND} aria-valuenow={deck.done.length}>
+          {#each { length: ROUND } as _, i}<span class:on={i < deck.done.length} class:later={deck.done[i]?.answer === 'later'}></span>{/each}
+        </div>
 
-      <div class="stack">
-        <CoverGlow src={light} />
-        {#if !top}
-          <div class="blank" role="status" aria-label="Loading"><span class="sk blank-art"></span><span class="sk blank-a"></span><span class="sk blank-b"></span></div>
-        {/if}
-        {#each deck.cards as card, index (card.key)}
-          {@const face = ask(card)}
-          <SwipeCard
-            {index}
-            label="{face.question} {nameOf(card)}"
-            bind:pull
-            allowed={(value) => deck.canSay(card, value)}
-            exit={() => deck.exit}
-            returning={deck.returning}
-            onanswer={swiped}
-          >
-            <CardFace {card} question={face.question} />
-          </SwipeCard>
-        {/each}
-      </div>
+        <div class="stack">
+          <CoverGlow src={light} />
+          {#if !top}
+            <div class="blank" role="status" aria-label="Loading"><span class="sk blank-art"></span><span class="sk blank-a"></span><span class="sk blank-b"></span></div>
+          {/if}
+          {#each deck.cards as card, index (card.key)}
+            {@const face = ask(card)}
+            <SwipeCard
+              {index}
+              label="{face.question} {nameOf(card)}"
+              bind:pull
+              allowed={(value) => deck.canSay(card, value)}
+              exit={() => deck.exit}
+              returning={deck.returning}
+              onanswer={swiped}
+            >
+              <CardFace {card} question={face.question} />
+            </SwipeCard>
+          {/each}
+        </div>
 
-      <div class="answers">
-        <button type="button" class="say no" style:--pull={Math.max(0, -pull)} disabled={!top || !deck.canSay(top, 'no')} onclick={() => answer('no')}>
-          <i class="pxi pxi-arrow-left" aria-hidden="true"></i><span>{asked?.no ?? 'No'}</span>
-        </button>
-        <button type="button" class="say yes" style:--pull={Math.max(0, pull)} disabled={!top || !deck.canSay(top, 'yes')} onclick={() => answer('yes')}>
-          <span>{asked?.yes ?? 'Yes'}</span><i class="pxi pxi-arrow-right" aria-hidden="true"></i>
-        </button>
+        <div class="answers">
+          <button type="button" class="say no" style:--pull={Math.max(0, -pull)} disabled={!top || !deck.canSay(top, 'no')} onclick={() => answer('no')}>
+            <i class="pxi pxi-arrow-left" aria-hidden="true"></i><span>{asked?.no ?? 'No'}</span>
+          </button>
+          <button type="button" class="say yes" style:--pull={Math.max(0, pull)} disabled={!top || !deck.canSay(top, 'yes')} onclick={() => answer('yes')}>
+            <span>{asked?.yes ?? 'Yes'}</span><i class="pxi pxi-arrow-right" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="more">
+          <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={() => deck.undo()}>Undo<kbd class="key" aria-hidden="true">Z</kbd></button>
+          <button type="button" class="quiet" disabled={!top} title="Later (down arrow)" onclick={() => answer('later')}>Later<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-down"></i></kbd></button>
+          <button type="button" class="quiet" disabled={!editable} title="{top?.kind === 'match' ? 'More' : 'Edit'} (E)" onclick={() => (editing = true)}>{top?.kind === 'match' ? 'More' : 'Edit'}<kbd class="key" aria-hidden="true">E</kbd></button>
+          <button type="button" class="quiet" disabled={!top || !deck.canSay(top, 'remove')} title="{removeLabel}, with the {top?.kind === 'copies' ? 'files' : 'file'} (up arrow)" onclick={() => answer('remove')}>{removeLabel}<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-up"></i></kbd></button>
+        </div>
       </div>
-      <div class="more">
-        <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={() => deck.undo()}>Undo<kbd class="key" aria-hidden="true">Z</kbd></button>
-        <button type="button" class="quiet" disabled={!top} title="Later (down arrow)" onclick={() => answer('later')}>Later<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-down"></i></kbd></button>
-        <button type="button" class="quiet" disabled={!editable} title="{top?.kind === 'match' ? 'More' : 'Edit'} (E)" onclick={() => (editing = true)}>{top?.kind === 'match' ? 'More' : 'Edit'}<kbd class="key" aria-hidden="true">E</kbd></button>
-        <button type="button" class="quiet" disabled={!top || !deck.canSay(top, 'remove')} title="{removeLabel}, with the {top?.kind === 'copies' ? 'files' : 'file'} (up arrow)" onclick={() => answer('remove')}>{removeLabel}<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-up"></i></kbd></button>
-      </div>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
 <Dialog open={editing && !!editable} onClose={() => (editing = false)} title={top?.kind === 'match' ? 'All options' : 'Edit track'} width={820}>
@@ -255,17 +258,19 @@
 
 <style>
   /* The stack takes the height that is left, so the buttons stay in one place. */
-  .page { isolation: isolate; box-sizing: border-box; display: flex; flex-direction: column; width: 100%; padding: var(--space-page);
+  .page { isolation: isolate; box-sizing: border-box; display: flex; flex-direction: column; flex: 1 0 auto; width: 100%; height: 0; min-height: 590px; padding: var(--space-page);
     /* Centred on the window, like the player under it, as far as the space allows. */
     padding-right: clamp(var(--space-page), 100% - 420px - var(--space-page), var(--sidebar-width) + var(--space-page)); }
-  .page.playing { flex: 1 0 auto; height: 0; min-height: 590px; }
+  .page:has(.end) { min-height: 650px; }
+  .view { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .view > :global(*) { grid-area: 1 / 1; }
   header, .game, .end { width: 100%; max-width: 420px; margin-inline: auto; }
-  .game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .game { min-height: 0; display: flex; flex-direction: column; }
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
   h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.05; letter-spacing: -0.035em; }
   .left { margin: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .num { display: inline-block; }
-  .left a, .sub a { color: var(--accent); }
+  .left a { color: var(--accent); }
 
   .round { display: flex; gap: 3px; margin-bottom: 16px; }
   .round span { flex: 1; height: 4px; border-radius: 1px; background: var(--border-strong); transition: background-color var(--motion-normal) var(--ease-out); }
@@ -314,11 +319,9 @@
   .end h2 { margin: 24px 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -0.025em; color: var(--text-bright); }
   .sub { margin: 0 0 20px; font-size: 14px; color: var(--muted); }
   .wall { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 0 0 24px; padding: 0; list-style: none; }
-  .wall li { aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-chip); background: var(--surface); animation: place var(--motion-normal) var(--ease-out) calc(var(--i) * 25ms) backwards; }
+  .wall li { aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-chip); background: var(--surface); }
   .wall li.out :global(.cover-art) { opacity: 0.2; }
   .wall :global(.cover-art) { width: 100%; height: 100%; object-fit: cover; }
-  @keyframes place { from { opacity: 0; transform: scale(0.9); } }
-  @media (prefers-reduced-motion: reduce) { .wall li { animation: none; } }
   .end-actions { display: flex; gap: 8px; }
   .end-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: 1; min-height: 48px; font-size: 14px; }
   .empty { padding: 72px 16px; }

@@ -6,6 +6,7 @@
   import type { TransitionConfig } from 'svelte/transition';
   import { duration } from '../motion';
   import type { Answer } from './deck.svelte';
+  import { flight } from './round-motion';
 
   interface Props {
     /** 0 is the top card. */
@@ -76,16 +77,9 @@
     if (moved) { event.preventDefault(); event.stopPropagation(); }
   }
 
-  const path = (answer: Answer, from: number) => (u: number) =>
-    answer === 'later'
-      ? `translate(${from}px, ${u * 60}px) scale(${1 - u * 0.06})`
-      : answer === 'remove'
-      ? `translate(${from}px, ${-u * window.innerHeight}px)`
-      : `translate(${from + u * (answer === 'yes' ? 1 : -1) * (window.innerWidth / 2 + 260 - Math.abs(from))}px, ${u * 24}px) rotate(${from / 24 + u * (answer === 'yes' ? 10 : -10)}deg)`;
-
   function leave(_node: Element): TransitionConfig {
     const answer = exit();
-    const at = path(answer, x);
+    const at = flight(answer, x);
     return {
       duration: duration(answer === 'later' ? 200 : 280),
       easing: (t) => 1 - cubicOut(1 - t),
@@ -95,7 +89,7 @@
 
   function arrive(_node: Element): TransitionConfig {
     if (!returning) return { duration: duration(180), css: (t) => `opacity: ${t};` };
-    const at = path(returning, 0);
+    const at = flight(returning, 0);
     return { duration: duration(280), easing: cubicOut, css: (t, u) => `transform: ${at(u)}; opacity: ${Math.min(1, t * 2)};` };
   }
 </script>
