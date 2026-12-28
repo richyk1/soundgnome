@@ -24,8 +24,9 @@
   const reading = $derived(card.kind === 'pair' ? card : null);
   const copies = $derived(card.kind === 'copies' ? card : null);
 
-  const format = ({ quality: q }: CopyDto) =>
-    q && `${q.format === 'VORBIS' ? 'OGG' : q.format}${q.lossless ? ', lossless' : q.bitrate_kbps ? ` ${q.bitrate_kbps} kbps` : ''}`;
+  /** The bitrate of a converted file only tells how big it is. */
+  const format = ({ quality: q, converted }: CopyDto) =>
+    q && converted ? `${q.format}, converted` : q && `${q.format === 'VORBIS' ? 'OGG' : q.format}${q.lossless ? ', lossless' : q.bitrate_kbps ? ` ${q.bitrate_kbps} kbps` : ''}`;
   /** How the copies compare, and why. The first one is the better one, if there is any. */
   function judge(own: CopyDto, [best, other]: [CopyDto, CopyDto], official: number | null): { verdict: string; why: string; better: boolean } {
     if (!other.worse) {
@@ -36,7 +37,7 @@
     const wrong = Math.abs(off) > 8;
     if (own === best) return { verdict: wrong ? 'Right version' : 'Better quality', why: '', better: true };
     if (wrong) return { verdict: 'Other version', why: `${clock(Math.abs(off))} ${off > 0 ? 'longer' : 'shorter'} than the original`, better: false };
-    const why = (best.highest_hz ?? 0) - (other.highest_hz ?? 0) >= 1500 ? 'Sounds duller' : other.converted ? 'Made from a compressed file' : 'Less detail';
+    const why = other.converted ? 'Made from a compressed file' : (best.highest_hz ?? 0) - (other.highest_hz ?? 0) >= 1500 ? 'Sounds duller' : 'Less detail';
     return { verdict: 'Lower quality', why, better: false };
   }
 </script>
