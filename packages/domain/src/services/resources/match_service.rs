@@ -71,7 +71,7 @@ const SURE_SCORE: f64 = 0.9;
 const SURE_DURATION_DIFF_SECS: i32 = 8;
 
 /// Words in a title that say nothing about which recording it is.
-const NOISE: &[&str] = &[
+pub(crate) const NOISE: &[&str] = &[
     "a",
     "and",
     "audio",
@@ -104,7 +104,7 @@ const NOISE: &[&str] = &[
     "with",
 ];
 /// Bracketed text with one of these is about the upload or a credit, all of it.
-const UPLOAD_NOTES: &[&str] = &[
+pub(crate) const UPLOAD_NOTES: &[&str] = &[
     "download",
     "exclusive",
     "free",
@@ -116,7 +116,7 @@ const UPLOAD_NOTES: &[&str] = &[
     "video",
 ];
 
-fn words(text: &str) -> HashSet<String> {
+pub(crate) fn words(text: &str) -> HashSet<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
@@ -124,7 +124,7 @@ fn words(text: &str) -> HashSet<String> {
 }
 
 /// Unless it also names another version, as in "bootleg, free download".
-const VERSIONS: &[&str] = &[
+pub(crate) const VERSIONS: &[&str] = &[
     "bootleg", "cover", "edit", "flip", "live", "mashup", "remix", "rework", "slowed", "sped",
     "version", "vip",
 ];
@@ -154,7 +154,7 @@ fn says_more(track: &Track, found: &Track) -> bool {
 
 /// Words that make it another recording. "Version" is not one: "single version" and
 /// the like name the release.
-fn is_other_version(track: &Track, found: &Track) -> bool {
+pub(crate) fn is_other_version(track: &Track, found: &Track) -> bool {
     const MORE: &[&str] = &["acapella", "demo", "instrumental"];
     let explained = words(&found.title);
     version_qualifiers_conflict(&track.title, &found.title)

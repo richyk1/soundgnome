@@ -88,10 +88,19 @@
   {@render art(card.track, card.track.cover)}
   <div class="text">
     <h2>{question}</h2>
+    {#if card.track.on_spotify}
+      <dl class="both">
+        {@render line('Yours', card.track.title, facts(card.track), source?.external_url ?? null)}
+        {@render line('Spotify', card.track.on_spotify.title, facts(card.track.on_spotify), matchPage(card.track.on_spotify))}
+        {@render hear(offered(card), 'a clip from Spotify')}
+      </dl>
+    {:else}
     <p class="name">{card.track.title}</p>
     <p class="sub">{facts(card.track)}</p>
+    {/if}
     <p class="note">
-      {#if card.track.validation_reason === 'audio_duration_mismatch'}The audio is a different length than expected. Listen first.
+      {#if card.track.on_spotify}Sounds the same, in better quality. It replaces yours in one of the next nights.
+      {:else if card.track.validation_reason === 'audio_duration_mismatch'}The audio is a different length than expected. Listen first.
       {:else if source}Not in the music databases, so check the title and artist. <a href={source.external_url} target="_blank" rel="noopener noreferrer">Open on {platformLabel(source.platform)}</a>
       {:else}Not in the music databases, so check the title and artist.{/if}
     </p>

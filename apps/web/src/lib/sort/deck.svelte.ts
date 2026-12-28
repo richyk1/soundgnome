@@ -115,6 +115,10 @@ const patchFrom = (c: MatchCandidateDto): PatchValidationBody => ({
   label: c.label ?? undefined,
 });
 
+/** The details of a track on Spotify. Its audio waits there already, until the track is kept. */
+const upgradeOf = ({ on_spotify: found }: PendingValidationDto): PatchValidationBody =>
+  found ? { ...patchFrom(found), cover: found.cover ?? undefined } : {};
+
 /** Of the same recording, one that lacks some high tones may not be the better file. */
 export const isBetter = ({ yours, version, same_recording }: BetterVersionDto) =>
   same_recording && (version.highest_hz ?? 0) >= (yours.highest_hz ?? 0);
@@ -447,6 +451,7 @@ export class Deck {
   /** Fetches what a card shows while it is still under the stack. */
   private prepare(card: Card) {
     this.findBestPart(card);
+    if (card.kind === 'keep' && card.track.on_spotify) this.warm(card.track.on_spotify);
     if (card.kind === 'pair') for (const side of card.sides) void this.describe(card.type, side.id);
     if (card.kind === 'blocked') {
       const { id } = card.track;
@@ -506,16 +511,16 @@ export class Deck {
     try {
       const found = await getVersions(id);
       this.versions.set(id, found.toSorted((a, b) => b.score - a.score).filter(versionUrl).slice(0, VERSIONS));
-      this.warm(id, 0);
+      const first = this.versions.get(id);
+      if (Array.isArray(first)) this.warm(first[0]);
     } catch {
       this.versions.set(id, 'failed');
     }
   }
 
   /** Has the server fetch a version, so that it plays right away. */
-  private warm(id: number, at: number) {
-    const found = this.versions.get(id);
-    const url = Array.isArray(found) && found[at] ? versionUrl(found[at]) : null;
+  private warm(version: MatchCandidateDto | undefined) {
+    const url = version && versionUrl(version);
     if (url) void hasSample(versionAudio(url));
   }
 
@@ -563,7 +568,7 @@ export class Deck {
       const found = this.versions.get(card.track.id);
       if (Array.isArray(found) && card.at + 1 < found.length) {
         this.cards = [{ ...card, key: `track:${card.track.id}:${card.at + 1}`, at: card.at + 1 }, ...rest];
-        this.warm(card.track.id, card.at + 1);
+        this.warm(found[card.at + 1]);
         return;
       }
     }
@@ -683,7 +688,7 @@ export class Deck {
         return {
           tally: yes ? 'added' : 'removed',
           undo: this.settle(card),
-          send: () => (yes ? this.approve(card.track.id, {}) : removeCopies([card.track.id])),
+          send: () => (yes ? this.approve(card.track.id, upgradeOf(card.track)) : removeCopies([card.track.id])),
         };
       case 'blocked': {
         const version = this.versionOf(card);

@@ -25,13 +25,13 @@ export const original = (track: PendingValidationDto): PlayerTrack | null =>
     ? { ...toPlayer(track), id: track.id * SAMPLES, durationSecs: null, startAt: undefined, source: 'sample', src: originalAudio(track.id) }
     : null;
 
-/** The version of a blocked track that is on the card. */
-export function offered(card: Card & { kind: 'blocked' }): PlayerTrack | null {
-  const version = deck.versionOf(card);
+/** The version on the card: of a blocked track, or a better one on Spotify. */
+export function offered(card: Card & { kind: 'blocked' | 'keep' }): PlayerTrack | null {
+  const version = card.kind === 'keep' ? card.track.on_spotify : deck.versionOf(card);
   const url = version && versionUrl(version);
   if (!version || !url) return null;
   return {
-    id: card.track.id * SAMPLES + card.at + 1,
+    id: card.track.id * SAMPLES + (card.kind === 'keep' ? 0 : card.at) + 1,
     title: version.title,
     artist: names(version.artists),
     artwork: version.cover ?? card.track.cover,
@@ -48,6 +48,7 @@ export function sounds(card: Card | undefined): PlayerTrack[] {
   if (!card) return [];
   if (card.kind === 'better') return [toPlayer(card.offer.version.track, 'version'), toPlayer(card.offer.yours.track)];
   if (card.kind === 'blocked') return [offered(card), original(card.track)].filter((t) => t !== null);
+  if (card.kind === 'keep') return [toPlayer(card.track), offered(card)].filter((t) => t !== null && (t.source === 'sample' || playable(card.track))) as PlayerTrack[];
   const track = card.kind === 'copies' ? card.sides.find((s) => s.track.id === card.keep)?.track : 'track' in card ? card.track : null;
   return track && playable(track) ? [toPlayer(track)] : [];
 }

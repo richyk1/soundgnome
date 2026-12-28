@@ -4,6 +4,7 @@ pub mod copies_service;
 pub mod data_quality_service;
 pub mod free_version_service;
 pub mod match_service;
+pub mod on_spotify_service;
 pub mod playlist_service;
 pub mod spotify_queue_service;
 pub mod sync_schedule_service;

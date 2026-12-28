@@ -65,6 +65,8 @@ pub struct PendingValidationDto {
     pub file_path: Option<String>,
     pub validation_reason: Option<String>,
     pub references: Vec<ReferenceDto>,
+    /// The same recording on Spotify, with better audio. Only for a page of tracks.
+    pub on_spotify: Option<Box<MatchCandidateDto>>,
 }
 
 impl PendingValidationDto {
@@ -109,6 +111,7 @@ impl PendingValidationDto {
                 .filter(|r| !crate::routes::tracks::is_internal_reference(r))
                 .map(reference_to_dto)
                 .collect(),
+            on_spotify: None,
         })
     }
 }
@@ -138,6 +141,8 @@ pub struct ApproveValidationBody {
     pub track_number: Option<i32>,
     pub disc_number: Option<i32>,
     pub label: Option<String>,
+    /// Address of a better cover than its own.
+    pub cover: Option<String>,
     /// YouTube or YouTube Music URL to download from when the track has no staged file.
     /// Required for SoundCloud DRM-protected tracks.
     pub provider_url: Option<String>,
@@ -228,6 +233,20 @@ pub async fn get_pending_page(
             after,
             limit.unwrap_or(50).clamp(1, 500),
         )?;
+        let ids: Vec<i32> = page.items.iter().filter_map(|t| t.id).collect();
+        let mut found = services.on_spotify_service.found(conn, &ids)?;
+        let items = page.items.into_iter().filter_map(|track| {
+            let mut item = PendingValidationDto::from_track(track)?;
+            item.on_spotify = found.remove(&item.id).map(|track| {
+                Box::new(MatchCandidateDto::from_candidate(MatchCandidate {
+                    track,
+                    score: 1.0,
+                    provider: "spotify".to_string(),
+                }))
+            });
+            Some(item)
+        });
+        let items: Vec<PendingValidationDto> = items.collect();
         let mut counts = PendingCountsDto::default();
         for (reason, count) in services.track_service.count_pending_by_reason(conn)? {
             match ReviewGroup::of(reason.as_deref()) {
@@ -237,11 +256,7 @@ pub async fn get_pending_page(
             }
         }
         Ok(Json(PendingPageDto {
-            items: page
-                .items
-                .into_iter()
-                .filter_map(PendingValidationDto::from_track)
-                .collect(),
+            items,
             total: page.total,
             counts,
             rechecking: services.match_service.count_unchecked(conn)?,
@@ -298,6 +313,7 @@ pub async fn approve_validation(
             track_number: body.track_number,
             disc_number: body.disc_number,
             label: body.label,
+            cover: body.cover,
             provider_url: body.provider_url,
         };
         let track = tokio::task::block_in_place(|| {

@@ -205,6 +205,7 @@ fn rocket() -> _ {
         match_cache: Arc::new(repositories::match_cache::DieselMatchCacheRepository::new()),
         spotify_queue: Arc::new(repositories::spotify_queue::DieselSpotifyQueueRepository::new()),
         free_version: Arc::new(repositories::free_version::DieselFreeVersionRepository::new()),
+        on_spotify: Arc::new(repositories::on_spotify::DieselOnSpotifyRepository::new()),
     });
 
     let services = Arc::new(ServiceLayer::new(repositories));

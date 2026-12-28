@@ -21,6 +21,7 @@ pub struct RepositoryLayer {
     pub match_cache: Arc<dyn MatchCacheRepository>,
     pub spotify_queue: Arc<dyn SpotifyQueueRepository>,
     pub free_version: Arc<dyn FreeVersionRepository>,
+    pub on_spotify: Arc<dyn OnSpotifyRepository>,
 }
 
 // ================================================================================================
@@ -635,6 +636,8 @@ pub trait SpotifyQueueRepository: Send + Sync {
     /// For a song that is already waiting it only updates the position, and the track it
     /// is for.
     fn add(&self, conn: &mut SqliteConnection, song: &QueuedSong) -> SoundomeResult<()>;
+    /// Whether the song at this address is waiting.
+    fn waits(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<bool>;
     fn keep_only(
         &self,
         conn: &mut SqliteConnection,
@@ -712,6 +715,21 @@ impl FreeVersion {
             same_recording: true,
         }
     }
+}
+
+/// What Spotify has of the tracks in review, as JSON.
+pub trait OnSpotifyRepository: Send + Sync {
+    /// Tracks in review that weren't looked for yet and could sound better, those without a
+    /// match first.
+    fn unchecked(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<i32>>;
+    fn save(
+        &self,
+        conn: &mut SqliteConnection,
+        track_id: i32,
+        found: Option<&str>,
+    ) -> SoundomeResult<()>;
+    fn found(&self, conn: &mut SqliteConnection, ids: &[i32])
+        -> SoundomeResult<Vec<(i32, String)>>;
 }
 
 pub trait FreeVersionRepository: Send + Sync {

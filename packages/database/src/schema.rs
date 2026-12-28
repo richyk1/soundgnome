@@ -116,6 +116,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    on_spotify (track_id) {
+        track_id -> Integer,
+        found -> Nullable<Text>,
+        checked_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     playlist (id) {
         id -> Integer,
         name -> Text,
@@ -267,6 +275,7 @@ diesel::joinable!(artist_ref -> artist (artist_id));
 diesel::joinable!(artist_tracks -> artist (artist_id));
 diesel::joinable!(artist_tracks -> track (track_id));
 diesel::joinable!(free_version -> track (track_id));
+diesel::joinable!(on_spotify -> track (track_id));
 diesel::joinable!(playlist_tracks -> playlist (playlist_id));
 diesel::joinable!(playlist_tracks -> track (track_id));
 diesel::joinable!(sync_schedule -> artist (artist_id));
@@ -289,6 +298,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     genre,
     match_cache,
     match_settings,
+    on_spotify,
     playlist,
     playlist_tracks,
     reference_audit_cache,

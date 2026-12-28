@@ -29,6 +29,7 @@ fn patch_from(found: &MatchCandidate) -> ValidationPatch {
         track_number: track.track_number,
         disc_number: track.disc_number,
         label: track.label.clone(),
+        cover: None,
         provider_url: None,
     }
 }

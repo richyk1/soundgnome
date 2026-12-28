@@ -242,7 +242,12 @@ pub(crate) async fn search_versions(track: &Track) -> Vec<Track> {
 pub async fn find(track: &Track) -> SoundomeResult<Vec<Track>> {
     const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
     let artist = track.artists.first().map_or("", |a| a.name.as_str());
-    let query = format!("{artist} {}", track.title);
+    // Signs like "&" and "-" make it answer with something else altogether.
+    let query = format!("{artist} {}", track.title)
+        .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     tokio::time::timeout(LIMIT, search_tracks(&query))
         .await
         .unwrap_or_else(|_| Err(Error::Custom("no answer in time".to_string())))

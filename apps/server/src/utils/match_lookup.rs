@@ -56,7 +56,7 @@ const AUTO_APPROVE_EVERY: Duration = Duration::from_secs(60);
 /// How certain a match has to be to give a liked song its details.
 const LIKED_MATCH_FROM: f64 = 0.9;
 /// Between two searches on Spotify, and after one that failed.
-const NEXT_BLOCKED: Duration = Duration::from_secs(10);
+const NEXT_ON_SPOTIFY: Duration = Duration::from_secs(10);
 const REST_SPOTIFY: Duration = Duration::from_secs(30 * 60);
 /// How long the list of tracks to check again is used before it is read anew.
 const RECHECK_LIST_FOR: Duration = Duration::from_secs(10 * 60);
@@ -85,6 +85,8 @@ struct State {
     /// Nothing was looked up since the last round of keeping liked songs.
     likes_settled: bool,
     likes_ran_at: Option<Instant>,
+    /// Tracks that Spotify gave an error for. The others don't wait for them.
+    not_on_spotify: HashSet<i32>,
 }
 
 impl State {
@@ -307,24 +309,22 @@ impl MatchLookup {
     }
 
     /// Look on Spotify for a liked song that SoundCloud blocks, and have it downloaded in
-    /// one of the next nights when it is there without doubt. Returns when to go on.
+    /// one of the next nights when it is there without doubt. Returns whether there was one.
     async fn queue_blocked(
         &self,
         conn: &mut SqliteConnection,
         services: &ServiceLayer,
-    ) -> SoundomeResult<Duration> {
-        if tasks_active(conn, services)? || !downloader::spotify::is_available() {
-            return Ok(IDLE);
-        }
-        let liked = liked(conn, services)?;
+    ) -> SoundomeResult<bool> {
+        let mut liked = liked(conn, services)?;
+        liked.retain(|id| !self.state().not_on_spotify.contains(id));
         let Some(track) = services.match_service.next_blocked(conn, &liked)? else {
-            return Ok(RECHECK_LIST_FOR);
+            return Ok(false);
         };
         let found = match downloader::spotify::find(&track).await {
             Ok(found) => found,
             Err(e) => {
-                tracing::warn!("Could not look for blocked songs on Spotify: {e}");
-                return Ok(REST_SPOTIFY);
+                self.state().not_on_spotify.extend(track.id);
+                return Err(e);
             }
         };
         let same = found
@@ -348,7 +348,7 @@ impl MatchLookup {
                 Some(owned) => {
                     let _turn = CHANGING.lock().await;
                     match services.download_service.keep_copy(conn, owned, id).await {
-                        Ok(_) => return Ok(NEXT_BLOCKED),
+                        Ok(_) => return Ok(true),
                         // It stays a card, and doesn't hold up the others.
                         Err(e) => tracing::warn!("Could not merge blocked track {id}: {e}"),
                     }
@@ -369,7 +369,31 @@ impl MatchLookup {
             }
         }
         services.match_service.save(conn, &track, &candidates)?;
-        Ok(NEXT_BLOCKED)
+        Ok(true)
+    }
+
+    /// Look on Spotify for the next track that is blocked or in review. Returns when to go
+    /// on.
+    async fn look_on_spotify(
+        &self,
+        conn: &mut SqliteConnection,
+        services: &ServiceLayer,
+    ) -> SoundomeResult<Duration> {
+        if tasks_active(conn, services)? || !downloader::spotify::is_available() {
+            return Ok(IDLE);
+        }
+        if self.queue_blocked(conn, services).await? {
+            return Ok(NEXT_ON_SPOTIFY);
+        }
+        let skip = self.state().not_on_spotify.clone();
+        let Some(track) = services.on_spotify_service.next(conn, &skip)? else {
+            return Ok(RECHECK_LIST_FOR);
+        };
+        if let Err(e) = services.on_spotify_service.look(conn, &track).await {
+            self.state().not_on_spotify.extend(track.id);
+            return Err(e);
+        }
+        Ok(NEXT_ON_SPOTIFY)
     }
 
     fn take_wanted(&self) -> Option<i32> {
@@ -423,8 +447,9 @@ impl MatchLookup {
         let mut recheck = Recheck::default();
         // The newest track when identical copies were last looked for.
         let mut newest = None;
-        // When to look for the next blocked song on Spotify.
-        let mut blocked_at: Option<Instant> = None;
+        // When to look for the next track on Spotify, and the errors since the last one.
+        let mut spotify_at: Option<Instant> = None;
+        let mut spotify_errors = 0;
         loop {
             if self.auto_approve_due() {
                 if let Err(e) = self.auto_approve(conn, services, false) {
@@ -440,15 +465,23 @@ impl MatchLookup {
                     tracing::warn!("Could not keep liked songs: {e}");
                 }
             }
-            if blocked_at.is_none_or(|at| Instant::now() >= at) {
-                let pause = self
-                    .queue_blocked(conn, services)
-                    .await
-                    .unwrap_or_else(|e| {
-                        tracing::warn!("Could not queue a blocked song: {e}");
-                        REST_SPOTIFY
-                    });
-                blocked_at = Some(Instant::now() + pause);
+            if spotify_at.is_none_or(|at| Instant::now() >= at) {
+                let pause = match self.look_on_spotify(conn, services).await {
+                    Ok(pause) => {
+                        spotify_errors = 0;
+                        pause
+                    }
+                    Err(e) => {
+                        tracing::warn!("Could not look for a track on Spotify: {e}");
+                        spotify_errors += 1;
+                        if spotify_errors < MAX_FAILURES {
+                            NEXT_ON_SPOTIFY
+                        } else {
+                            REST_SPOTIFY
+                        }
+                    }
+                };
+                spotify_at = Some(Instant::now() + pause);
             }
             match self.take_queued(conn, services, &mut recheck) {
                 Ok(Some(track)) => {
@@ -474,7 +507,10 @@ impl MatchLookup {
                         self.state().resting = false;
                     }
                 }
-                Ok(None) => tokio::time::sleep(IDLE).await,
+                Ok(None) => {
+                    let next = spotify_at.map(|at| at.saturating_duration_since(Instant::now()));
+                    tokio::time::sleep(next.unwrap_or(IDLE).min(IDLE)).await;
+                }
                 Err(e) => {
                     tracing::warn!("Match lookup: could not read the queue: {e}");
                     tokio::time::sleep(IDLE).await;

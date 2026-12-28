@@ -36,7 +36,7 @@
   function ask(card: Card): { question: string; no: string; yes: string } {
     switch (card.kind) {
       case 'match': return { question: 'Same track?', no: 'No, keep mine', yes: 'Yes, use match' };
-      case 'keep': return { question: 'Keep this track?', no: 'Remove', yes: 'Keep' };
+      case 'keep': return { question: 'Keep this track?', no: 'Remove', yes: card.track.on_spotify ? 'Keep and upgrade' : 'Keep' };
       case 'blocked': {
         const found = deck.versions.get(card.track.id);
         const more = Array.isArray(found) && card.at + 1 < found.length;

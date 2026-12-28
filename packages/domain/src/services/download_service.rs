@@ -2354,6 +2354,9 @@ impl DownloadService {
         if let Some(label) = patch.label {
             track.label = Some(label);
         }
+        if let Some(cover) = patch.cover.filter(|url| url.starts_with("https://")) {
+            track.cover = Some(cover);
+        }
 
         if let Some(names) = patch.artists {
             let mut artists: Vec<Artist> = Vec::with_capacity(names.len());
@@ -3733,7 +3736,7 @@ const CHROMAPRINT_PREFIX: &str = "soundome:chromaprint:";
 
 /// Cap acoustic-fingerprint decoding to the opening of each track. Chromaprint
 /// matches on the first couple of minutes, so decoding whole files is wasted work.
-const FINGERPRINT_MAX_SECS: &str = "120";
+const FINGERPRINT_MAX_SECS: u32 = 120;
 
 /// Everything needed to commit one ingested file, computed off the DB/network so
 /// it can run on a blocking thread in parallel (see `ingest_local_dir`).
@@ -3847,13 +3850,18 @@ const METADATA_DEDUP_DURATION_SECS: i32 = 20;
 /// acoustic fingerprint. Decoding leans on the ffmpeg binary already required for
 /// downloads, so every ingestable format (opus, m4a, ...) is handled uniformly.
 fn compute_fingerprint(path: &Path) -> SoundomeResult<Vec<u32>> {
+    fingerprint_of(path, FINGERPRINT_MAX_SECS)
+}
+
+/// Of the first `secs` seconds.
+pub(crate) fn fingerprint_of(path: &Path, secs: u32) -> SoundomeResult<Vec<u32>> {
     let output = std::process::Command::new("ffmpeg")
         .args([
             "-hide_banner",
             "-loglevel",
             "error",
             "-t",
-            FINGERPRINT_MAX_SECS,
+            &secs.to_string(),
             "-i",
         ])
         .arg(path)

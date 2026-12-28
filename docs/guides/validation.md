@@ -17,7 +17,7 @@ Open **Data quality** in the web UI. It is one stack of cards, dealt in rounds o
 | Card | Yes | No |
 |---|---|---|
 | Same track? | Apply the match and add the track | Add it with its current details |
-| Keep this track? (no match found) | Add it as it is | Remove it |
+| Keep this track? (no match found) | Add it as it is, or with the details and audio of Spotify | Remove it |
 | Same track? (blocked on SoundCloud; play both to compare) | Download this version | Show the next version, or remove the track after the last one |
 | Same artist, album or track? | Merge them; tap a side to choose which one stays | Remember that they are different |
 | Better version found | Use the artist's own file | Keep yours |
@@ -63,6 +63,10 @@ The track appears in your library.
 ### Listening
 
 The play button on a card, and **Space**, start at the best part instead of the beginning: the loudest half minute, leaning towards the middle of the track, which is usually the chorus or the drop. Drag the bar in the player to hear the rest. A track that SoundCloud blocks starts at the beginning.
+
+### Better audio from Spotify
+
+Tracks in review that came from somewhere else are looked up on Spotify, one every 10 seconds or so. What it finds is compared with your file by sound, using the half minute that Spotify lets anyone hear. When it is the same recording, the card says **Keep and upgrade**: the track gets the title, artists, album and cover from Spotify right away, and its audio with the nightly downloads. If the download turns out not to be better, your file stays. A track with a match gets better audio the same way once you add it. Lossless files are left alone.
 
 ### Songs you have twice
 

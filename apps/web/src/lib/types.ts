@@ -40,6 +40,8 @@ export interface PendingValidationDto {
   file_path: string | null;
   validation_reason: string | null;
   references: ReferenceDto[];
+  /** The same recording on Spotify, with better audio. */
+  on_spotify?: MatchCandidateDto | null;
 }
 
 export interface PatchValidationBody {
@@ -51,6 +53,8 @@ export interface PatchValidationBody {
   track_number?: number;
   disc_number?: number;
   label?: string;
+  /** Address of a better cover than its own. */
+  cover?: string;
   /** YouTube or YouTube Music URL to download from (required for DRM-protected SoundCloud tracks). */
   provider_url?: string;
 }

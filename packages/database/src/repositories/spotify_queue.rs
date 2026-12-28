@@ -60,6 +60,13 @@ impl SpotifyQueueRepository for DieselSpotifyQueueRepository {
         Ok(())
     }
 
+    fn waits(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<bool> {
+        let there = spotify_queue::table.filter(spotify_queue::url.eq(url));
+        diesel::select(diesel::dsl::exists(there))
+            .get_result(conn)
+            .map_err(map_error)
+    }
+
     fn keep_only(
         &self,
         conn: &mut SqliteConnection,
