@@ -461,8 +461,8 @@ pub struct DownloaderConfig {
     #[serde(default = "DownloaderConfig::default_upgrade_existing")]
     pub upgrade_existing: bool,
 
-    /// Look for the artist's own free download of SoundCloud tracks on Hypeddit, and offer
-    /// it in Data quality when it sounds better. Follows and reposts that a page asks for
+    /// Look for the artist's own free download of SoundCloud tracks on Hypeddit, and use
+    /// it when it sounds better. Other versions of a track are offered in Data quality. Follows and reposts that a page asks for
     /// are skipped, also when the artist didn't make them optional.
     /// ENV: SOUNDOME__DOWNLOADER__FREE_VERSIONS
     #[serde(default)]

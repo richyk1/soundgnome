@@ -145,6 +145,19 @@ impl FreeVersionService {
     }
 }
 
+impl Offer {
+    /// Whether nothing speaks for the file in the library: the version is the same
+    /// recording, and doesn't lack any of its high tones.
+    pub fn is_certain(&self) -> bool {
+        let highest = |track| sound::measure(track).map(|s| s.highest_hz);
+        self.same_recording
+            && matches!(
+                (highest(&self.track), highest(&self.version)),
+                (Some(yours), Some(theirs)) if theirs >= yours
+            )
+    }
+}
+
 /// The track as it would be with this file.
 pub(crate) fn version_of(track: &Track, file: &Path, url: &str) -> Track {
     let mut version = track.clone();

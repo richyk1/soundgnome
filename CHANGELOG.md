@@ -70,7 +70,7 @@ changed after that point.
 - Fixed: the sidebar and **Data quality** showed different numbers, and a track waiting for
   review was counted twice when you also have another copy of it.
 - Copies of a song with exactly the same audio are merged without asking.
-- Data quality: when the artist gives away a better file of a SoundCloud track on Hypeddit, a card lets you listen to both and choose. Off by default; see `free_versions` in `config.example.toml`.
+- Data quality: when the artist gives away a better file of a SoundCloud track on Hypeddit, it replaces yours. Another version of the song gets a card that lets you listen to both and choose. Off by default; see `free_versions` in `config.example.toml`.
 - Songs you liked on Spotify or SoundCloud are added without asking. Those that SoundCloud blocks come from Spotify with the nightly downloads, when it clearly has them.
 - A track you unlike, or take out of a playlist, also leaves that playlist here at the next sync. It stays in the library.
 - Tracks in the library show whether you liked them on Spotify or SoundCloud, and which of your synced playlists they are in.

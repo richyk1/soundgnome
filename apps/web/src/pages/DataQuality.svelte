@@ -11,7 +11,7 @@
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import CardFace from '../lib/sort/CardFace.svelte';
   import SwipeCard from '../lib/sort/SwipeCard.svelte';
-  import { deck, nameOf, ROUND, type Answer, type Card, type Tally } from '../lib/sort/deck.svelte';
+  import { deck, isBetter, nameOf, ROUND, type Answer, type Card, type Tally } from '../lib/sort/deck.svelte';
   import { heard, sounds } from '../lib/sort/listen';
 
   let { onReviewed }: {
@@ -45,7 +45,7 @@
       }
       case 'pair': return { question: `Same ${card.type}?`, no: 'No, different', yes: 'Yes, merge' };
       case 'copies': return { question: 'You have this song twice', no: 'Keep both', yes: card.keep !== card.sides[0].track.id ? 'Keep this one' : card.sides[1].worse ? 'Keep the best' : 'Keep one' };
-      case 'better': return { question: card.offer.same_recording ? 'Better version found' : 'Another version found', no: 'Keep mine', yes: 'Use this one' };
+      case 'better': return { question: isBetter(card.offer) ? 'Better version found' : card.offer.same_recording ? 'Another file found' : 'Another version found', no: 'Keep mine', yes: 'Use this one' };
       case 'rename': return { question: 'Use the online name?', no: 'Keep mine', yes: 'Rename' };
       case 'sure': return { question: `Add ${n(card.items.length)} sure matches?`, no: 'One by one', yes: 'Add all' };
       case 'auto': return { question: 'Approve ones like these for you?', no: 'Not now', yes: 'Turn on' };

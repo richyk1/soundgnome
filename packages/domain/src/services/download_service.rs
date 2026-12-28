@@ -1140,7 +1140,7 @@ impl DownloadService {
         )
     }
 
-    /// Replace the file of a track with the version the user chose.
+    /// Replace the file of a track with a better version.
     pub async fn use_free_version(
         &self,
         conn: &mut SqliteConnection,

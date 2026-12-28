@@ -313,8 +313,8 @@ ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 # ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
 # upgrade_existing = true
 
-# Look for the artist's own free download of SoundCloud tracks on Hypeddit, and offer it in
-# Data quality when it sounds better. Follows and reposts that a page asks for are skipped,
+# Look for the artist's own free download of SoundCloud tracks on Hypeddit, and use it when
+# it sounds better. Other versions of a track are offered in Data quality. Follows and reposts that a page asks for are skipped,
 # also when the artist didn't make them optional. Pages that need an email or a login are
 # left alone.
 # free_versions = false

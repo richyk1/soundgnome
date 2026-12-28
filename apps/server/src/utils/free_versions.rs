@@ -1,18 +1,24 @@
-//! Looks for the artist's own free download of SoundCloud tracks, one after another.
+//! Looks for the artist's own free download of SoundCloud tracks, one after another, and
+//! uses those that are certainly better.
 
 use std::{sync::Arc, time::Duration};
 
 use config::Config;
 use diesel::SqliteConnection;
 use domain::services::{
-    download_service::FreeVersionCheck, free_version_service::FreeVersionService, ServiceLayer,
+    download_service::FreeVersionCheck,
+    free_version_service::{FreeVersionService, Offer},
+    ServiceLayer,
 };
 use downloader::hypeddit::{self, Found};
 use fetcher::soundcloud::Soundcloud;
 use rand::Rng;
-use shared::types::SoundomeResult;
+use shared::{
+    models::{TaskTrackValidation, Track},
+    types::SoundomeResult,
+};
 
-use crate::utils::match_lookup::tasks_active;
+use crate::utils::{match_approval::CHANGING, match_lookup::tasks_active};
 
 /// How often to look for tracks that are new.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -49,6 +55,56 @@ pub fn start(services: Arc<ServiceLayer>) {
         .expect("failed to spawn free-versions thread");
 }
 
+/// Give a track the better file that was found for it.
+pub async fn accept(
+    services: &ServiceLayer,
+    conn: &mut SqliteConnection,
+    offer: &Offer,
+) -> SoundomeResult<Track> {
+    let track = services
+        .download_service
+        .use_free_version(conn, offer)
+        .await?;
+    if let Some(id) = track.id {
+        services
+            .free_version_service
+            .note(conn, id, "accepted", Some(&offer.url))?;
+    }
+    Ok(track)
+}
+
+/// Use every version that leaves nothing to choose. The others are asked about in Data
+/// quality, and so is one that can't be put in place.
+async fn use_certain(services: &ServiceLayer, conn: &mut SqliteConnection) -> SoundomeResult<()> {
+    let versions = &services.free_version_service;
+    let certain = versions.offers(conn)?.into_iter().filter(Offer::is_certain);
+    let ids: Vec<i32> = certain.filter_map(|offer| offer.track.id).collect();
+    let mut improved = Vec::new();
+    for id in ids {
+        let _turn = CHANGING.lock().await;
+        // Answered in the meantime, perhaps.
+        let Some(offer) = versions.get(conn, id)? else {
+            continue;
+        };
+        match accept(services, conn, &offer).await {
+            Ok(track) => improved.push(TaskTrackValidation {
+                track: track.display(),
+                track_id: track.id,
+                reason: None,
+            }),
+            Err(e) => tracing::warn!("Could not use the better version of track {id}: {e}"),
+        }
+    }
+    if !improved.is_empty() {
+        let label = match improved.as_slice() {
+            [one] => format!("Better file for {}", one.track),
+            all => format!("Better files for {} tracks", all.len()),
+        };
+        services.task_service.record_change(conn, label, improved);
+    }
+    Ok(())
+}
+
 /// Go through the next tracks. Returns how long to wait before the ones after them.
 async fn look(services: &ServiceLayer, conn: &mut SqliteConnection) -> SoundomeResult<Duration> {
     if tasks_active(conn, services)? {
@@ -56,6 +112,7 @@ async fn look(services: &ServiceLayer, conn: &mut SqliteConnection) -> SoundomeR
     }
     let versions = &services.free_version_service;
     versions.sweep(conn)?;
+    use_certain(services, conn).await?;
     let tracks = versions.unchecked(conn, Soundcloud::IDS_AT_ONCE)?;
     if tracks.is_empty() {
         return Ok(IDLE);
@@ -83,8 +140,9 @@ async fn look(services: &ServiceLayer, conn: &mut SqliteConnection) -> SoundomeR
                 Some("failed")
             }
         };
-        if let Some(outcome) = outcome {
-            versions.note(conn, track_id, outcome, Some(&url))?;
+        match outcome {
+            Some(outcome) => versions.note(conn, track_id, outcome, Some(&url))?,
+            None => use_certain(services, conn).await?,
         }
         if failures >= MAX_FAILURES {
             return Ok(REST);

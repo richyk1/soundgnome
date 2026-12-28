@@ -7,7 +7,7 @@
   import { GLOBAL_PLAYER, type GlobalPlayer, type PlayerTrack } from '../player';
   import type { CopyDto, MatchCandidateDto, PendingValidationDto } from '../types';
   import AutoLimit from './AutoLimit.svelte';
-  import { clock, deck, names, type Card } from './deck.svelte';
+  import { clock, deck, isBetter, names, type Card } from './deck.svelte';
   import { offered, original, playable, toPlayer } from './listen';
 
   let { card, question }: { card: Card; question: string } = $props();
@@ -165,6 +165,7 @@
   {@const { yours, version, same_recording: same } = card.offer}
   {@const longer = (version.track.duration ?? 0) - (yours.track.duration ?? 0)}
   {@const profile = artistPage(yours.track)}
+  {@const better = isBetter(card.offer)}
   <div class="sides">
     {#each [yours, version] as side (side)}
       {@const { track } = side}
@@ -176,9 +177,10 @@
           <span class="side-art"><PixelCover size="large" src={usable(track.cover)} seed="track:{track.id}" loading="eager" /><span class="source"><SourceTag references={track.references} /></span></span>
           <span class="t">{own ? track.title : "Artist's own file"}</span>
           <span class="sub">{own ? names(track.artists) : 'Free download'}</span>
-          <span class="verdict" class:better={!own}>{own ? (same ? 'Lower quality' : 'Yours') : same ? 'Better quality' : 'Other version'}</span>
+          <span class="verdict" class:better={!own && better}>{own ? (better ? 'Lower quality' : 'Yours') : better ? 'Better quality' : same ? 'Higher bitrate' : 'Other version'}</span>
           <span class="sub facts">{[clock(track.duration), format(side)].filter(Boolean).join(' · ')}</span>
           {#if own && (version.highest_hz ?? 0) - (yours.highest_hz ?? 0) >= 1500}<span class="sub why">Sounds duller</span>
+          {:else if !own && same && !better}<span class="sub why">Sounds slightly duller</span>
           {:else if !own && !same && longer !== 0}<span class="sub why">{clock(Math.abs(longer))} {longer > 0 ? 'longer' : 'shorter'}</span>{/if}
         </div>
         {#if player && playable(track)}

@@ -117,6 +117,10 @@ const patchFrom = (c: MatchCandidateDto): PatchValidationBody => ({
   label: c.label ?? undefined,
 });
 
+/** Of the same recording, one that lacks some high tones may not be the better file. */
+export const isBetter = ({ yours, version, same_recording }: BetterVersionDto) =>
+  same_recording && (version.highest_hz ?? 0) >= (yours.highest_hz ?? 0);
+
 export const versionUrl = (c: MatchCandidateDto) =>
   c.references.find((r) => r.ref_type === 'Provider' && r.external_url)?.external_url ?? null;
 

@@ -18,6 +18,7 @@ use crate::routes::{tracks::TrackQualityDto, validations::PendingValidationDto};
 use crate::utils::{
     database::Db,
     error::CustomError,
+    free_versions,
     match_approval::CHANGING,
     response::Success,
     task_executor::{TaskExecutor, Work},
@@ -702,9 +703,7 @@ pub async fn answer_better_version(
             return Ok(Success { success: true });
         };
         if body.accept {
-            let track =
-                runtime.block_on(services.download_service.use_free_version(conn, &offer))?;
-            versions.note(conn, track_id, "accepted", Some(&offer.url))?;
+            let track = runtime.block_on(free_versions::accept(&services, conn, &offer))?;
             services.task_service.record_change(
                 conn,
                 format!("Better file for {}", track.title),

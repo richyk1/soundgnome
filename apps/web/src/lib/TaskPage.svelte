@@ -50,6 +50,10 @@
     await load();
   }
 
+  /** What a change did to the tracks it lists; its label starts with that. */
+  const changed = (label: string | null) =>
+    label?.startsWith('Merged') ? 'Merged' : label?.startsWith('Added') ? 'Added' : label?.startsWith('Better') ? 'Improved' : 'Deleted';
+
   interface Line { name: string; note?: string; url?: string | null; error?: boolean }
   const groups = $derived.by(() => {
     const s = task?.stats;
@@ -61,7 +65,7 @@
       { title: 'Failed', total: s.errors.length, lines: s.errors.map((e): Line => ({ name: trackName(e.track), note: plain(e.reason), url: e.provider_url, error: true })) },
       { title: 'To review', total: s.to_validate, lines: lines(s.to_validate_tracks, reviewReason) },
       { title: task.task_type === 'FindImages' ? 'Found' : 'Added', total: s.downloaded, lines: lines(s.added_tracks) },
-      { title: change && task.label?.startsWith('Merged') ? 'Merged' : change ? 'Deleted' : 'Removed', total: s.removed, lines: lines(s.removed_tracks) },
+      { title: change ? changed(task.label) : 'Removed', total: s.removed, lines: lines(s.removed_tracks) },
       { title: 'Already in your library', total: s.skipped, lines: lines(s.skipped_tracks, (r) => (r?.startsWith('Upgraded') ? 'Replaced with a better file' : undefined)) },
     ].filter((g) => g.lines.length > 0);
   });

@@ -69,7 +69,7 @@ Copies with exactly the same audio are merged without asking, shortly after the 
 
 ### Better versions
 
-Many artists on SoundCloud give away the original file of a song on Hypeddit. With `free_versions = true` under `[downloader]`, Soundome looks for that link behind the buy button and in the description of your SoundCloud tracks, once they are in the library. It downloads the file, and compares it by sound. When it is the same song in better quality, a card shows both: listen, then **Use this one** or **Keep mine**. Nothing is replaced before you answer. Another version of the song, like an extended mix, is offered too and marked as one. The details, rating and playlists of the track stay.
+Many artists on SoundCloud give away the original file of a song on Hypeddit. With `free_versions = true` under `[downloader]`, Soundome looks for that link behind the buy button and in the description of your SoundCloud tracks, once they are in the library. It downloads the file, and compares it by sound. When it is the same recording and the file is better, it replaces yours without asking; **Activity** lists which tracks got one. Another version of the song, like an extended mix, gets a card that plays both: **Use this one** or **Keep mine**. So does a file that is better on paper but lacks high tones yours has. The details, rating and playlists of the track stay.
 
 Only pages whose steps can be skipped are used. That includes follows and reposts the artist asks for without making them optional, so the card links to their SoundCloud page. Pages that need an email address or a login are left alone. New tracks are looked up within minutes, at most one page every 20 to 60 seconds; tracks without a link again after 90 days.
 
