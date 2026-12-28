@@ -105,6 +105,8 @@
     carryOn(() => deck.answer(value));
   }
 
+  const undo = () => carryOn(() => deck.undo());
+
   function swiped(value: Answer) {
     haptic();
     answer(value);
@@ -119,7 +121,7 @@
     if (event.ctrlKey && key !== 'z') return;
     const track = heard(top);
     const run =
-      key === 'z' ? () => deck.undo()
+      key === 'z' ? undo
         : deck.finished ? (key === 'enter' && deck.cards.length > 0 && !target.closest('button, a') ? () => deck.nextRound() : undefined)
           : key === 'arrowright' ? () => answer('yes')
             : key === 'arrowleft' ? () => answer('no')
@@ -174,7 +176,7 @@
           {/each}
         </ul>
         <div class="end-actions">
-          {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={() => deck.undo()}>Undo last<kbd class="key" aria-hidden="true">Z</kbd></button>{/if}
+          {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={undo}>Undo last<kbd class="key" aria-hidden="true">Z</kbd></button>{/if}
           {#if deck.cards.length > 0}
             <button type="button" class="btn-primary" title="Next round (Enter)" onclick={() => deck.nextRound()}>Next {ROUND}<kbd class="key" aria-hidden="true">Enter</kbd></button>
           {:else if deck.aside > 0}
@@ -234,7 +236,7 @@
           </button>
         </div>
         <div class="more">
-          <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={() => deck.undo()}>Undo<kbd class="key" aria-hidden="true">Z</kbd></button>
+          <button type="button" class="quiet" disabled={!deck.canUndo} title="Undo (Z)" onclick={undo}>Undo<kbd class="key" aria-hidden="true">Z</kbd></button>
           <button type="button" class="quiet" disabled={!top} title="Later (down arrow)" onclick={() => answer('later')}>Later<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-down"></i></kbd></button>
           <button type="button" class="quiet" disabled={!editable} title="{top?.kind === 'match' ? 'More' : 'Edit'} (E)" onclick={() => (editing = true)}>{top?.kind === 'match' ? 'More' : 'Edit'}<kbd class="key" aria-hidden="true">E</kbd></button>
           <button type="button" class="quiet" disabled={!top || !deck.canSay(top, 'remove')} title="{removeLabel}, with the {top?.kind === 'copies' ? 'files' : 'file'} (up arrow)" onclick={() => answer('remove')}>{removeLabel}<kbd class="key" aria-hidden="true"><i class="pxi pxi-arrow-up"></i></kbd></button>
