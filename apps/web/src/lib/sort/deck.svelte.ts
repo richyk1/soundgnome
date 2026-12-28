@@ -113,11 +113,12 @@ const patchFrom = (c: MatchCandidateDto): PatchValidationBody => ({
   track_number: c.track_number ?? undefined,
   disc_number: c.disc_number ?? undefined,
   label: c.label ?? undefined,
+  cover: c.cover ?? undefined,
 });
 
 /** The details of a track on Spotify. Its audio waits there already, until the track is kept. */
 const upgradeOf = ({ on_spotify: found }: PendingValidationDto): PatchValidationBody =>
-  found ? { ...patchFrom(found), cover: found.cover ?? undefined } : {};
+  found ? patchFrom(found) : {};
 
 /** Of the same recording, one that lacks some high tones may not be the better file. */
 export const isBetter = ({ yours, version, same_recording }: BetterVersionDto) =>

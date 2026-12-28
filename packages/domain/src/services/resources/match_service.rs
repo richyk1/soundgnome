@@ -50,6 +50,10 @@ pub async fn search(track: &Track) -> CandidateSearch {
     let by_name = enricher::get_candidates_for_track(track).await;
 
     let mut candidates = by_sound.candidates;
+    let by_name = CandidateSearch {
+        candidates: plausible(track, by_name.candidates),
+        ..by_name
+    };
     let recording =
         |c: &MatchCandidate| c.track.get_metadata().and_then(|r| r.external_url.clone());
     let heard = candidates.first().and_then(recording);
@@ -163,6 +167,42 @@ pub(crate) fn is_other_version(track: &Track, found: &Track) -> bool {
                 && (VERSIONS.contains(&w.as_str()) || MORE.contains(&w.as_str()))
                 && !explained.contains(w)
         })
+}
+
+/// Leaves out matches by name that are of another song or version: their title says more
+/// than that of the track, like "Song (Someone Remix)" for "Song", or the other way around.
+fn plausible(track: &Track, mut candidates: Vec<MatchCandidate>) -> Vec<MatchCandidate> {
+    candidates.retain(|c| {
+        // Found by sound, whatever they are called.
+        if matches!(c.provider.as_str(), "acoustid" | "spotify") {
+            return true;
+        }
+        let mut found = c.track.clone();
+        found.title = without_guests(&found.title);
+        // Part of the name there, though it says nothing in the title of an upload.
+        let has_song = |t: &Track| words(&t.title).contains("song");
+        !says_more(&found, track)
+            && !(has_song(&found) && !has_song(track))
+            && !is_other_version(track, &c.track)
+    });
+    candidates
+}
+
+/// A title without "feat. someone", as long as nothing comes after it.
+fn without_guests(title: &str) -> String {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let guests = words.iter().position(|w| {
+        let w = w.to_lowercase();
+        let w = w.trim_start_matches(['(', '[']);
+        ["feat", "featuring", "ft"].contains(&w) || w.starts_with("feat.") || w.starts_with("ft.")
+    });
+    match guests {
+        // The rest is only names when a bracket doesn't open again.
+        Some(at) if !words[at + 1..].iter().any(|w| w.starts_with(['(', '['])) => {
+            words[..at].join(" ")
+        }
+        _ => title.to_string(),
+    }
 }
 
 fn same_length(ours: Option<i32>, theirs: Option<i32>) -> bool {
@@ -311,7 +351,8 @@ impl MatchService {
             .filter_map(|entry| {
                 // Written by a version with other fields: look it up again.
                 let candidates = serde_json::from_str(&entry.candidates).ok()?;
-                Some((entry.track_id, candidates))
+                let track = tracks.iter().find(|t| t.id == Some(entry.track_id))?;
+                Some((entry.track_id, plausible(track, candidates)))
             })
             .collect())
     }
@@ -642,5 +683,36 @@ mod tests {
         ] {
             assert!(!is_same_song(&ours, &other), "{}", other.display());
         }
+    }
+
+    #[test]
+    fn a_match_that_says_more_is_another_song() {
+        let fits = |ours: &str, theirs: &str| {
+            let match_ = MatchCandidate {
+                track: track("NRG", theirs),
+                score: 0.8,
+                provider: "bandcamp".to_string(),
+            };
+            !plausible(&track("NRG", ours), vec![match_]).is_empty()
+        };
+        assert!(!fits(
+            "I Need Your Lovin",
+            "I Need Your Lovin (Old Boots 'Gotta Learn' Revibe)"
+        ));
+        assert!(!fits("Redemption", "Redemption Song"));
+        assert!(!fits("Life Is A Highway", "Life Is a Highway (karaoke)"));
+        assert!(!fits(
+            "People of Eve (Nvctve Remix)",
+            "People of Eve (Tom Finster remix)"
+        ));
+        assert!(!fits("Fallaway (Khaos Flip)", "Fallaway"));
+        assert!(!fits("Song", "Song (feat. Someone) [Other Remix]"));
+        assert!(fits(
+            "Give Up The Goods (Just Step)",
+            "Give Up The Goods (Just Step) ft.Noyd"
+        ));
+        assert!(fits("Hall Of Fame", "Hall of Fame (feat. Nika)"));
+        assert!(fits("Wings (Nu:Logic Remix)", "Wings (Nu:Logic remix)"));
+        assert!(fits("NRG - Song (Official Video)", "Song"));
     }
 }

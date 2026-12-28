@@ -80,7 +80,7 @@
     <h2>{question}</h2>
     <dl>
       {@render line('Yours', card.track.title, facts(card.track), page(card.track)?.external_url ?? null)}
-      {@render line('Match', card.candidate.title, facts(card.candidate), matchPage(card.candidate))}
+      {@render line(card.candidate.provider === 'acoustid' ? 'MusicBrainz' : platformLabel(card.candidate.provider), card.candidate.title, facts(card.candidate), matchPage(card.candidate))}
     </dl>
     <p class="note">{Math.round(card.candidate.score * 100)}% sure{card.candidate.provider === 'acoustid' ? ' by sound' : ''}</p>
   </div>

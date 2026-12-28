@@ -60,6 +60,10 @@ When you add a track, Soundome will:
 
 The track appears in your library.
 
+### Matches
+
+A match by name whose title says more than yours is left out: "Song (Someone Remix)" is not a match for "Song", nor the other way around. Using a match takes its title, artists, album and other details, and its cover when it has one. Otherwise the track keeps its own cover, or the picture of the YouTube video it came from.
+
 ### Listening
 
 The play button on a card, and **Space**, start at the best part instead of the beginning: the loudest half minute, leaning towards the middle of the track, which is usually the chorus or the drop. Drag the bar in the player to hear the rest. A track that SoundCloud blocks starts at the beginning.

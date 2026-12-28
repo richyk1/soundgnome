@@ -104,19 +104,24 @@ fn embedded_cover_url(id: i32) -> String {
     format!("/api/tracks/{id}/cover")
 }
 
+/// The picture of the video a track comes from.
+pub fn youtube_cover(references: &[Reference]) -> Option<String> {
+    let id = references.iter().find_map(|r| {
+        let url = r.external_url.as_deref()?;
+        let youtube = url.contains("youtube.com") || url.contains("youtu.be");
+        youtube.then(|| youtube_video_id(url))?
+    })?;
+    Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
+}
+
 /// Best-effort cover-art URL for a track whose source metadata carried none,
 /// derived from its references. YouTube -> thumbnail built from the video id;
 /// Spotify -> album art via the public, auth-free oEmbed endpoint. Used so
 /// downloads can embed artwork into the file (offline-safe) rather than relying
 /// on the client to fetch it at play time.
 async fn resolve_cover_url(track: &Track) -> Option<String> {
-    for r in &track.references {
-        let url = r.external_url.as_deref().unwrap_or_default();
-        if url.contains("youtube.com") || url.contains("youtu.be") {
-            if let Some(id) = youtube_video_id(url) {
-                return Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
-            }
-        }
+    if let Some(url) = youtube_cover(&track.references) {
+        return Some(url);
     }
 
     let spotify_url = track.references.iter().find_map(|r| {

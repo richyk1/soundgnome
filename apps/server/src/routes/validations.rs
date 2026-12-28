@@ -3,7 +3,7 @@ use std::sync::Arc;
 use domain::{
     ports::repositories::ReviewGroup,
     services::{
-        download_service::MatchCandidate,
+        download_service::{youtube_cover, MatchCandidate},
         match_service::{self, Certain},
         track_service::ValidationPatch,
         ServiceLayer,
@@ -96,7 +96,8 @@ impl PendingValidationDto {
             }),
             date: track.date,
             genre: track.genre,
-            cover: track.cover,
+            // What it gets when it is added.
+            cover: track.cover.or_else(|| youtube_cover(&track.references)),
             duration: track.duration,
             track_number: track.track_number,
             disc_number: track.disc_number,

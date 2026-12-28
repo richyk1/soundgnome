@@ -206,6 +206,10 @@ fn search_result_to_track(item: bandcamp::SearchResultItemTrack) -> Track {
             .unwrap_or_default(),
     });
 
+    // 1200 pixels wide: the original can be a file of many megabytes.
+    let cover = item.image.get_url();
+    let cover = cover.and_then(|url| Some(format!("{}_10.jpg", url.rsplit_once('_')?.0)));
+
     Track {
         id: None,
         needs_validation: false,
@@ -216,7 +220,7 @@ fn search_result_to_track(item: bandcamp::SearchResultItemTrack) -> Track {
         album,
         date: None,
         genre: None,
-        cover: None,
+        cover,
         duration: None,
         track_number: None,
         disc_number: None,
