@@ -83,19 +83,32 @@
   });
 
   let lastHeard: ReturnType<typeof heard> = null;
+  /** What played until a card without sound, or the end of a round. */
+  let interrupted: ReturnType<typeof heard> = null;
+  /** Or about to: it can take a moment to start. */
+  const plays = (t: NonNullable<ReturnType<typeof heard>>) =>
+    !!player && (player.isPlaying(t.id, t.source) || player.isResolving(t.id, t.source));
   /** While you listen, the next card plays by itself. */
   function carryOn(step: () => void) {
     // Either side, when a card has two.
     const all = sounds(top);
-    const before = all.find((t) => player?.isPlaying(t.id, t.source)) ?? all[0] ?? lastHeard;
+    const before = interrupted ?? all.find(plays) ?? all[0] ?? lastHeard;
     lastHeard = before;
-    const listening = !!before && !!player?.isPlaying(before.id, before.source);
+    const playing = !!before && plays(before);
+    // Unless something else was put on in the meantime.
+    const waiting = !!interrupted && !playing && !!player?.isCurrent(interrupted.id, interrupted.source);
+    interrupted = null;
     step();
-    if (!player || !listening || !before) return;
+    if (!player || !before || !(playing || waiting)) return;
     if (deck.cards[0]?.kind === 'auto') return;
     const next = deck.finished ? null : heard(deck.cards[0]);
-    if (next?.id === before.id && next.source === before.source) return;
-    player.play(next ?? before);
+    if (!next) {
+      interrupted = before;
+      if (playing) player.play(before);
+      return;
+    }
+    if (playing && next.id === before.id && next.source === before.source) return;
+    player.play(next);
   }
 
   function answer(value: Answer) {
@@ -105,6 +118,7 @@
   }
 
   const undo = () => carryOn(() => deck.undo());
+  const nextRound = () => carryOn(() => deck.nextRound());
 
   function swiped(value: Answer) {
     haptic();
@@ -121,7 +135,7 @@
     const track = heard(top);
     const run =
       key === 'z' ? undo
-        : deck.finished ? (key === 'enter' && deck.cards.length > 0 && !target.closest('button, a') ? () => deck.nextRound() : undefined)
+        : deck.finished ? (key === 'enter' && deck.cards.length > 0 && !target.closest('button, a') ? nextRound : undefined)
           : key === 'arrowright' ? () => answer('yes')
             : key === 'arrowleft' ? () => answer('no')
               : key === 'arrowdown' ? () => answer('later')
@@ -177,7 +191,7 @@
         <div class="end-actions">
           {#if deck.canUndo}<button type="button" class="btn-secondary" onclick={undo}>Undo last<kbd class="key" aria-hidden="true">Z</kbd></button>{/if}
           {#if deck.cards.length > 0}
-            <button type="button" class="btn-primary" title="Next round (Enter)" onclick={() => deck.nextRound()}>Next {ROUND}<kbd class="key" aria-hidden="true">Enter</kbd></button>
+            <button type="button" class="btn-primary" title="Next round (Enter)" onclick={nextRound}>Next {ROUND}<kbd class="key" aria-hidden="true">Enter</kbd></button>
           {:else if deck.aside > 0}
             <button type="button" class="btn-primary" onclick={() => void deck.restart()}>Go through the {n(deck.aside)} set aside</button>
           {/if}
