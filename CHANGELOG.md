@@ -44,6 +44,8 @@ changed after that point.
 - **Auto approve matches** in Tools adds tracks whose match is certain enough, 90% by
   default, without asking. **Data quality** offers it after three such matches in a row.
   Other versions, other lengths and songs you already have are still asked about.
+- Fixed: the included `docker-compose.yml` hid the web app behind the data folder and
+  needed an `.env` file. It works without any setup now.
 - Matches of another song or version are no longer suggested, and using a match also
   takes its cover.
 - **Data quality** finds tracks on Spotify by their sound, and offers to keep them with
