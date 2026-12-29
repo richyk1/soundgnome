@@ -54,6 +54,9 @@
       heading: 'Anywhere',
       keys: [
         ['Space', 'Play or pause'],
+        ['L', 'Like the track that is playing, or take the like back'],
+        ['D', 'Dislike the track that is playing, or take the dislike back'],
+        ['Delete', 'Delete the track that is playing and its file, except on Data quality'],
         ['?', 'Open or close help'],
       ],
     },

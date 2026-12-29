@@ -12,7 +12,7 @@ changed after that point.
 ### Added
 
 - The player has a delete button for the track that is playing. The next track
-  takes over.
+  takes over. `L`, `D` and `Delete` like, dislike and delete it from anywhere.
 - Behind Cloudflare Access, an account menu shows who is signed in, links to
   passkey management, and signs out. When the session ends, the app goes to the
   login page instead of showing "Failed to fetch".

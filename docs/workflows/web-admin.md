@@ -109,6 +109,15 @@ Everything is synchronized in one pass on a single global cron schedule.
 
 ## Keyboard shortcuts
 
+### Anywhere
+
+| Key | Action |
+|---|---|
+| `Space` | Play or pause |
+| `L` | Like the playing track, or take the like back |
+| `D` | Dislike the playing track, or take the dislike back |
+| `Delete` | Delete the playing track and its file, after a confirmation (not on Data quality) |
+
 ### Library
 
 | Key | Action |

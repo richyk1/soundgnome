@@ -137,6 +137,11 @@
         player?.playPause();
         return;
       }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || document.querySelector('dialog[open]')) return;
+      const key = e.key.toLowerCase();
+      if (key === 'l') player?.rateCurrent('liked');
+      else if (key === 'd') player?.rateCurrent('disliked');
+      else if (key === 'delete') player?.deleteCurrent();
     }
     document.addEventListener('keydown', onKeydown);
 
@@ -357,6 +362,7 @@
         bind:this={player}
         bind:active={hasTrack}
         bind:upNext
+        canDelete={page !== 'data-quality'}
         resolveSrc={resolveSrc}
         onError={(_track, msg) => toasts.show({ id: 'player', kind: 'error', text: msg })}
       />

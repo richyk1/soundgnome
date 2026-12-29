@@ -47,6 +47,7 @@
     onError,
     active = $bindable(false),
     upNext = $bindable([]),
+    canDelete = true,
   }: {
     /** Returns a playable URL for a track. May be async when the URL has to be resolved. */
     resolveSrc: (track: PlayerTrack) => string | Promise<string>;
@@ -56,6 +57,8 @@
     active?: boolean;
     /** Upcoming tracks (queue after the current one), for the sidebar queue. */
     upNext?: PlayerTrack[];
+    /** False where the page has its own way to remove a track. */
+    canDelete?: boolean;
   } = $props();
 
   // -- Equalizer (opt-in Web Audio graph on the shared <audio> element) --------
@@ -1168,9 +1171,13 @@
   function fillPct(value: number, max: number): number {
     return max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
   }
-  function rateCurrent(rating: 'liked' | 'disliked') {
+  /** Exposed, like `deleteCurrent`, so the shell can bind keys to it. */
+  export function rateCurrent(rating: 'liked' | 'disliked') {
     const t = currentLibTrack;
     if (t) lib.setRating(t, t.rating === rating ? null : rating);
+  }
+  export function deleteCurrent() {
+    if (canDelete && currentLibTrack) void lib.handleDeleteTrack(currentLibTrack.id);
   }
   let likeLabel = $derived(currentLibTrack?.rating === 'liked' ? 'Unlike' : 'Like');
   let dislikeLabel = $derived(currentLibTrack?.rating === 'disliked' ? 'Remove dislike' : 'Dislike');
@@ -1251,9 +1258,11 @@
       </button>
       {#if currentLibTrack}
         <div class="pl-rate">
-          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} title={likeLabel} aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
-          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} title={dislikeLabel} aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
-          <button class="btn-rate" onclick={() => lib.handleDeleteTrack(currentLibTrack.id)} title="Delete track" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
+          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} title="{likeLabel} (L)" aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
+          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} title="{dislikeLabel} (D)" aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+          {#if canDelete}
+            <button class="btn-rate" onclick={deleteCurrent} title="Delete track (Delete)" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -1403,7 +1412,9 @@
         <div class="np-rate">
           <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
           <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
-          <button class="btn-rate" onclick={() => lib.handleDeleteTrack(currentLibTrack.id)} title="Delete track" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
+          {#if canDelete}
+            <button class="btn-rate" onclick={deleteCurrent} title="Delete track (Delete)" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
+          {/if}
         </div>
       {/if}
     </div>
