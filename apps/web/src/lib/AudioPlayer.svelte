@@ -1258,10 +1258,10 @@
       </button>
       {#if currentLibTrack}
         <div class="pl-rate">
-          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} title="{likeLabel} (L)" aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
-          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} title="{dislikeLabel} (D)" aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} title="{likeLabel} (L)" aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i><kbd class="key" aria-hidden="true">L</kbd></button>
+          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} title="{dislikeLabel} (D)" aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i><kbd class="key" aria-hidden="true">D</kbd></button>
           {#if canDelete}
-            <button class="btn-rate" onclick={deleteCurrent} title="Delete track (Delete)" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
+            <button class="btn-rate" onclick={deleteCurrent} title="Delete track (Delete)" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i><kbd class="key" aria-hidden="true">Del</kbd></button>
           {/if}
         </div>
       {/if}
@@ -1410,10 +1410,10 @@
       </div>
       {#if currentLibTrack}
         <div class="np-rate">
-          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
-          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i><kbd class="key" aria-hidden="true">L</kbd></button>
+          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i><kbd class="key" aria-hidden="true">D</kbd></button>
           {#if canDelete}
-            <button class="btn-rate" onclick={deleteCurrent} title="Delete track (Delete)" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
+            <button class="btn-rate" onclick={deleteCurrent} title="Delete track (Delete)" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i><kbd class="key" aria-hidden="true">Del</kbd></button>
           {/if}
         </div>
       {/if}
@@ -1552,7 +1552,9 @@
     gap: 2px;
     flex-shrink: 0;
   }
-  .pl-rate .btn-rate { width: 32px; height: 32px; color: var(--muted-2); }
+  .pl-rate .btn-rate { min-width: 32px; height: 32px; gap: 6px; color: var(--muted-2); }
+  /* A narrow window needs the room for the title; the tooltip still names the key. */
+  @media (max-width: 1439px) { .pl-rate .key { display: none; } }
   .pl-rate .btn-rate:hover { color: var(--text-bright); }
   .pl-rate .btn-rate.active-like { color: var(--accent); }
   .pl-rate .btn-rate.active-dislike { color: var(--text-bright); }
@@ -1971,7 +1973,7 @@
     text-overflow: ellipsis;
   }
   .np-rate { display: flex; flex-shrink: 0; margin-right: -10px; }
-  .np-rate .btn-rate { width: 44px; height: 44px; color: var(--muted-2); }
+  .np-rate .btn-rate { min-width: 44px; height: 44px; gap: 6px; color: var(--muted-2); }
   .np-rate .btn-rate:hover { color: var(--text-bright); }
   .np-rate .btn-rate.active-like { color: var(--accent); }
   .np-rate .btn-rate.active-dislike { color: var(--text-bright); }
