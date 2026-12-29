@@ -83,7 +83,25 @@ It started as a fork of [Soundome](https://github.com/barthofu/soundome) by [@ba
 
 ## Get started
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose, and Git.
+You need [Docker](https://docs.docker.com/get-docker/) with Compose, on an x86-64 machine.
+
+```bash
+mkdir soundgnome && cd soundgnome
+curl -O https://raw.githubusercontent.com/richyk1/soundgnome/main/docker-compose.yml
+mkdir -p data library temp ingest
+docker compose up -d
+```
+
+Then open <http://localhost:8777> and paste a SoundCloud or YouTube Music link.
+
+Your music ends up in `library/`, and the database and your logins in `data/`. On Linux, those four folders have to belong to user id 1000, which the first user usually is. To update later: `docker compose pull`, then the last command again.
+
+<details>
+<summary><b>Build it yourself instead</b></summary>
+
+<br />
+
+The first build takes a while, because it compiles everything.
 
 ```bash
 git clone --recurse-submodules https://github.com/richyk1/soundgnome.git
@@ -92,9 +110,7 @@ mkdir -p data library temp ingest
 docker compose up -d --build
 ```
 
-The first build takes a while, because it compiles everything. Then open <http://localhost:8777> and paste a SoundCloud or YouTube Music link.
-
-Your music ends up in `library/`, and the database and your logins in `data/`. On Linux, those four folders have to belong to user id 1000, which the first user usually is. To update later: `git pull --recurse-submodules`, then the last command again.
+</details>
 
 > [!IMPORTANT]
 > Soundgnome has no login of its own. Keep it on your home network, or put it behind something that has one, like a VPN or Cloudflare Access.

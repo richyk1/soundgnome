@@ -1,6 +1,8 @@
 services:
 
   soundgnome:
+    image: ghcr.io/richyk1/soundgnome:latest
+    # Used by `docker compose up -d --build` in a clone of the repository.
     build: .
     ports:
       - "8777:8777"

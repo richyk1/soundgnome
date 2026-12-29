@@ -99,6 +99,25 @@ jobs:
       release_tag: ${{ github.ref_name }}
     secrets: inherit
 
+  docker-main:
+    name: Docker latest
+    needs:
+      - rust
+      - web
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A newer commit replaces a build that is still running.
+    concurrency:
+      group: docker-latest
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yaml
+    with:
+      ref: ${{ github.sha }}
+      latest: true
+    secrets: inherit
+
   docker-develop:
     name: Docker develop
     needs:

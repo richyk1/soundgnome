@@ -11,6 +11,11 @@ on:
         description: "Release tag to publish with semver tags"
         required: false
         type: string
+      latest:
+        description: "Publish as latest"
+        required: false
+        default: false
+        type: boolean
 
   # Manual test build: any branch, no latest tag
   workflow_dispatch:
@@ -79,7 +84,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # --- Non-release build (branch push or manual dispatch): no latest ---
+      # --- Non-release build: latest only when the caller asks for it ---
       - name: Derive branch Docker tags
         id: meta-branch
         if: inputs.release_tag == ''
@@ -92,10 +97,15 @@ jobs:
 
           {
             echo 'tags<<EOF'
-            if [[ "${{ github.event_name }}" != 'workflow_dispatch' ]]; then
-              echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:'"$SAFE_REF"
+            if [[ "${{ inputs.latest }}" == 'true' ]]; then
+              echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest'
+              echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:'"main-${SHA}"
+            else
+              if [[ "${{ github.event_name }}" != 'workflow_dispatch' ]]; then
+                echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:'"$SAFE_REF"
+              fi
+              echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:'"${SAFE_REF}-${SHA}"
             fi
-            echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:'"${SAFE_REF}-${SHA}"
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
