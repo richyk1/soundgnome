@@ -2,7 +2,7 @@ import { loadLabels } from './labels.svelte';
 import { placeParts } from '../place';
 import {
   getLibraryCounts,
-  getTracksPage, updateTrack, cleanTrackWithAI, deleteTrack, setTrackRating,
+  getTrack, getTracksPage, updateTrack, cleanTrackWithAI, deleteTrack, setTrackRating,
   getAlbumsPage, getAlbum, getAlbumNames, getAlbumTracks, updateAlbum, deleteAlbum, mergeAlbums,
   getArtistsPage, getArtist, getArtistNames, getArtistAlbums, getArtistTracks, updateArtist, deleteArtist, mergeArtists,
   uploadArtistImage, uploadAlbumImage, uploadTrackImage,
@@ -162,6 +162,7 @@ function createLibraryStore() {
   let artistSearch = $state('');
 
   let onTrackDisliked: ((id: number) => void) | null = null;
+  let onTrackDeleted: ((id: number) => void) | null = null;
 
   // ── Global lightweight counts (never wiped to 0 on refresh/tab switch) ─────
   let counts: LibraryCountsDto = $state({
@@ -1091,13 +1092,17 @@ function createLibraryStore() {
   }
 
   async function handleDeleteTrack(id: number) {
-    if (!confirm("Delete this track and its file? A sync won't download it again.")) return;
+    const title = entityCache.getTrack(id)?.title;
+    const name = title ? `“${title}”` : 'this track';
+    if (!confirm(`Delete ${name} and its file? A sync won't download it again.`)) return;
     try {
       await deleteTrack(id);
+      onTrackDeleted?.(id);
       entityCache.removeTrack(id);
       trackIds = trackIds.filter((x) => x !== id);
       drillArtistTrackIds = drillArtistTrackIds.filter((x) => x !== id);
       drillAlbumTrackIds = drillAlbumTrackIds.filter((x) => x !== id);
+      drillPlaylistTracks = drillPlaylistTracks.filter((t) => t.id !== id);
       tracksTotal = Math.max(0, tracksTotal - 1);
       void loadCounts(true);
     } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
@@ -1290,6 +1295,14 @@ function createLibraryStore() {
   function getCachedTrack(id: number): LibraryTrackDto | undefined {
     return entityCache.getTrack(id);
   }
+  /** The track from the cache, or fetched into it when no list has loaded it yet. */
+  async function loadTrack(id: number): Promise<LibraryTrackDto> {
+    const cached = entityCache.getTrack(id);
+    if (cached) return cached;
+    const track = await getTrack(id);
+    entityCache.upsertTrack(track);
+    return track;
+  }
 
   // ── Public API ─────────────────────────────────────────────────────────────
   return {
@@ -1367,6 +1380,7 @@ function createLibraryStore() {
     get artistTracksByAlbum() { return artistTracksByAlbum; },
     get filteredTracks() { return filteredTracks; },
     set onTrackDisliked(fn: ((id: number) => void) | null) { onTrackDisliked = fn; },
+    set onTrackDeleted(fn: ((id: number) => void) | null) { onTrackDeleted = fn; },
     get needsReviewCount() { return needsReviewCount; },
     get hiddenReviewMatches() { return hiddenReviewMatches; },
     get likedTracks() { return likedTracks; },
@@ -1424,7 +1438,7 @@ function createLibraryStore() {
     handleDeleteTrack, handleDeleteAlbum, handleDeleteArtist, handleDeletePlaylist,
     toggleArtistSelection, clearArtistSelection, startMergePicking, cancelMergePicking, pickMergeTarget,
     toggleAlbumSelection, clearAlbumSelection, startAlbumMergePicking, cancelAlbumMergePicking, pickAlbumMergeTarget,
-    fmtDuration, isRemote, getCachedTrack,
+    fmtDuration, isRemote, getCachedTrack, loadTrack,
     addReference, deleteReference,
   };
 }

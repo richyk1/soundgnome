@@ -779,6 +779,31 @@
   };
   lib.onTrackDisliked = onTrackDisliked;
 
+  /** A deleted track leaves the queue. When it was the current one, the next takes over. */
+  function onTrackDeleted(id: number) {
+    const gone = (t: PlayerTrack | null | undefined) => t?.source === 'library' && t.id === id;
+    const wasCurrent = gone(current);
+    let keep = current;
+    if (wasCurrent) {
+      const pos = stepTarget(1);
+      const following = pos === null ? null : queue[order[pos]];
+      keep = gone(following) ? null : following;
+    }
+    const idx = queue.findIndex(gone);
+    if (idx >= 0) {
+      queue = queue.filter((_, i) => i !== idx);
+      order = order.filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i));
+      qIndex = Math.max(0, queue.findIndex((t) => t.id === keep?.id && t.source === keep?.source));
+      orderPos = Math.max(0, order.indexOf(qIndex));
+    }
+    if (!wasCurrent) return;
+    if (!keep) return unload();
+    if (wantsPlayback) return void playTrack(keep, 1);
+    current = keep;
+    void restoreTrack(keep, 0, true);
+  }
+  lib.onTrackDeleted = onTrackDeleted;
+
   export function isCurrent(id: number, source?: TrackSource): boolean {
     return current?.id === id && (source === undefined || current?.source === source);
   }
@@ -1094,6 +1119,18 @@
     if (!c || c.source !== 'library') return null;
     return lib.getCachedTrack(c.id) ?? null;
   });
+  // A queue from a playlist holds tracks that no library list has loaded, so their
+  // rating is unknown until they play.
+  $effect(() => {
+    const c = current;
+    if (!c || c.source !== 'library' || untrack(() => lib.getCachedTrack(c.id))) return;
+    lib.loadTrack(c.id).then(
+      (track) => {
+        if (track.rating === 'disliked' && trackDir && wantsPlayback && current === c) advance(trackDir);
+      },
+      (err: unknown) => console.warn('Loading the playing track failed', err),
+    );
+  });
   // Prefer the live library track's metadata so edits (e.g. AI cleanup) show up
   // in the now-playing widget immediately; the snapshot `current` is only a
   // fallback for non-library sources.
@@ -1135,6 +1172,8 @@
     const t = currentLibTrack;
     if (t) lib.setRating(t, t.rating === rating ? null : rating);
   }
+  let likeLabel = $derived(currentLibTrack?.rating === 'liked' ? 'Unlike' : 'Like');
+  let dislikeLabel = $derived(currentLibTrack?.rating === 'disliked' ? 'Remove dislike' : 'Dislike');
 
   /** Clicking never leaves a control selected, or its focus ring would show at the next
    *  key. A slider needs the focus while it is dragged. Tabbing still selects. */
@@ -1149,6 +1188,7 @@
     requestId++;
     audio?.pause();
     lib.onTrackDisliked = null;
+    lib.onTrackDeleted = null;
     void eq.destroy().catch((err: unknown) => console.error('Closing audio processing failed', err));
   });
 </script>
@@ -1211,8 +1251,9 @@
       </button>
       {#if currentLibTrack}
         <div class="pl-rate">
-          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} title="Like" aria-label="Like"><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
-          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} title="Dislike" aria-label="Dislike"><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} title={likeLabel} aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
+          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} title={dislikeLabel} aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+          <button class="btn-rate" onclick={() => lib.handleDeleteTrack(currentLibTrack.id)} title="Delete track" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
         </div>
       {/if}
     </div>
@@ -1360,8 +1401,9 @@
       </div>
       {#if currentLibTrack}
         <div class="np-rate">
-          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} aria-label="Like"><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
-          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} aria-label="Dislike"><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+          <button class="btn-rate" class:active-like={currentLibTrack.rating === 'liked'} onclick={() => rateCurrent('liked')} aria-label={likeLabel}><i class="pxi pxi-thumbs-up" aria-hidden="true" use:pop={currentLibTrack.rating === 'liked'}></i></button>
+          <button class="btn-rate" class:active-dislike={currentLibTrack.rating === 'disliked'} onclick={() => rateCurrent('disliked')} aria-label={dislikeLabel}><i class="pxi pxi-thumbs-down" aria-hidden="true" use:pop={currentLibTrack.rating === 'disliked'}></i></button>
+          <button class="btn-rate" onclick={() => lib.handleDeleteTrack(currentLibTrack.id)} title="Delete track" aria-label="Delete track"><i class="pxi pxi-trash" aria-hidden="true"></i></button>
         </div>
       {/if}
     </div>

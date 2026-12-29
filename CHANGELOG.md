@@ -11,6 +11,8 @@ changed after that point.
 
 ### Added
 
+- The player has a delete button for the track that is playing. The next track
+  takes over.
 - Behind Cloudflare Access, an account menu shows who is signed in, links to
   passkey management, and signs out. When the session ends, the app goes to the
   login page instead of showing "Failed to fetch".
@@ -130,6 +132,8 @@ changed after that point.
 
 ### Fixed
 
+- The like and dislike buttons were missing in the player, and disliked tracks were
+  not skipped, when a playlist was opened directly.
 - Slow match lookups no longer use up the database connections, which could stall
   the whole app while scrolling through Review.
 - A busy MusicBrainz is no longer shown as "No match found" in Review; the lookup
